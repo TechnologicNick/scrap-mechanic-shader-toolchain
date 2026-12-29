@@ -32,6 +32,7 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
         "CB_COLOR": "material-color",
         "CB_IMPOSTORS_INFO": "material-impostor",
         "CB_TEXTURE_ARRAY_INDICES": "material-layers",
+        "CB_TECH_DATA_PS": "particle-techniques",
     }
     buffers = [
         {"slot": r["bind_point"], "profile": profiles.get(r["name"], "material")}
@@ -81,7 +82,8 @@ def material_vertex(
 ) -> bytes:
     from .recipes.common import asset
 
-    source = asset("material_varyings.hlsl") + "\n" + asset("material_fixture.hlsl")
+    layout = "main_particles" if source_name == "main_particles" else "material"
+    source = asset(layout + "_varyings.hlsl") + "\n" + asset(layout + "_fixture.hlsl")
     flags = [name for name in defines if name != "PIXEL_SHADER"]
     if source_name != "main_part":
         flags.append("SM_" + source_name.removeprefix("main_").upper())

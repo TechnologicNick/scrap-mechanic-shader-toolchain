@@ -69,7 +69,7 @@ _GUARD = {
     "tLaserMask": "PS_LASER_MASK",
     "tLaserRefraction": "PS_LASER_REFRACTION_TEXTURE",
     "tLaserFog": "PS_LASER_FOG",
-    "taDif": "PS_TEXTURE_ARRAYS",
+    "taDif": "PS_TEXTURE_ARRAYS || SM_PARTICLES",
     "taAsg": "PS_TEXTURE_ARRAYS",
     "taNor": "PS_TEXTURE_ARRAYS",
     "tDir": "PS_DIRECTIONAL_MAP",

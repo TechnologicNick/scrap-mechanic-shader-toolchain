@@ -176,10 +176,31 @@ LIGHT_PROBES = [
     ("orthographic translation", "SM_SHADER_4F6D00B4C380182B", " + cb_vViewTranslate;", ";"),
 ]
 
+LIT_PARTICLE = "SM_SHADER_4CFAC907FFFDED87"
+BLENDED_PARTICLE = "SM_SHADER_C163D56E152BC62E"
+PARTICLE_PROBES = [
+    ("quad corner", LIT_PARTICLE, "pivot * 4 + vertex.vertexId", "pivot * 4"),
+    ("ninth pivot", LIT_PARTICLE, "pivot * 4 + vertex.vertexId", "(pivot % 8) * 4 + vertex.vertexId"),
+    ("quaternion", LIT_PARTICLE, "OrientedSprite(orientation, offset)", "float3(offset, 0)"),
+    ("axial fade", LIT_PARTICLE, "tint * fade", "tint"),
+    ("particle fog", LIT_PARTICLE, "output.tint.a *= 1.0 - fog.a;", "output.tint.a *= 0.0;"),
+    ("sun shadows", LIT_PARTICLE, "0.65 * FilterCascade(shadow, 2, 0.0)", "0.0"),
+    ("spot atlas", LIT_PARTICLE, "cone *= ParticleSpotVisibility(id, world);", "cone = 0.0;"),
+    ("point illumination", LIT_PARTICLE, "PointIntensity(id, view, direction);",
+     "PointIntensity(id, view, direction) * 0.0;"),
+    ("soft intersection", BLENDED_PARTICLE, "if (separation < 0.0) discard;", "discard;"),
+    ("particle cutoff", BLENDED_PARTICLE, "fade *= CutoffFade(texel.a, input.cutoff, packed);",
+     "fade *= 0.0;"),
+    ("atlas normals", BLENDED_PARTICLE, "lighting *= ParticleLighting(", "lighting *= 0.0 * ParticleLighting("),
+    ("mixed blend", BLENDED_PARTICLE, "lerp(additive, premultiplied, color.a)", "premultiplied"),
+    ("masked glow", BLENDED_PARTICLE, "glow *= peak * peak;", "glow = 0.0;"),
+    ("unlit override", BLENDED_PARTICLE, "output.color.rgb = color.rgb;", "output.color.rgb = 0.0;"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
-    "main_light": LIGHT_PROBES,
+    "main_light": LIGHT_PROBES, "main_particles": PARTICLE_PROBES,
 }
 
 

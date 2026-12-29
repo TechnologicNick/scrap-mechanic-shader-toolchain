@@ -2,6 +2,8 @@
 // clipping, interpolation, depth tests or pixel shader discard would hide.
 // Included inside gpu_diff's private namespace alongside the comparison helpers.
 
+#include "particle_fixture.h"
+
 struct VertexStream {
     struct Field {
         std::string label;
@@ -9,6 +11,8 @@ struct VertexStream {
     };
     struct VertexMap {
         UINT slot;
+        UINT slices;
+        UINT channels;
         std::vector<float> texels;
         ComPtr<ID3D11Texture2D> texture;
         ComPtr<ID3D11ShaderResourceView> view;
@@ -16,6 +20,7 @@ struct VertexStream {
 
     ID3D11Device* device;
     ID3D11DeviceContext* context;
+    ParticleFixture particles;
     ComPtr<ID3D11ShaderReflection> reflection;
     ComPtr<ID3D11Buffer> inputs, stream, staging;
     std::vector<D3D11_INPUT_ELEMENT_DESC> layout;
@@ -39,8 +44,8 @@ struct VertexStream {
         return result;
     }
 
-    VertexStream(const Runner& runner, const std::vector<uint8_t>& original)
-        : device(runner.device()), context(runner.context()) {
+    VertexStream(const Runner& runner, const std::vector<uint8_t>& original, uint64_t seed)
+        : device(runner.device()), context(runner.context()), particles(runner, seed, map_size) {
         check(D3DReflect(original.data(), original.size(),
                          IID_PPV_ARGS(&reflection)), "D3DReflect(vertex)");
         D3D11_SHADER_DESC desc{};
@@ -48,21 +53,27 @@ struct VertexStream {
         for (UINT i = 0; i < desc.BoundResources; ++i) {
             D3D11_SHADER_INPUT_BIND_DESC resource{};
             check(reflection->GetResourceBindingDesc(i, &resource), "GetResourceBindingDesc");
-            if (resource.Type == D3D_SIT_CBUFFER) continue;
+            if (particles.bind(resource)) continue;
             const std::string name = resource.Name;
-            if (resource.Type != D3D_SIT_TEXTURE || resource.Dimension != D3D_SRV_DIMENSION_TEXTURE2D
-                || resource.BindCount != 1 ||
-                (name != "tPushMap" && name != "tPusher" && name != "tHeight")) {
+            const bool cascades = name == "taCascades";
+            const bool shadow = cascades || name == "tShadowAtlas";
+            const auto dimension = cascades ? D3D_SRV_DIMENSION_TEXTURE2DARRAY : D3D_SRV_DIMENSION_TEXTURE2D;
+            if (resource.Type != D3D_SIT_TEXTURE || resource.Dimension != dimension ||
+                resource.BindCount != 1 ||
+                (!shadow && name != "tPushMap" && name != "tPusher" && name != "tHeight")) {
                 throw std::runtime_error("unsupported vertex fixture resource " + name);
             }
             D3D11_TEXTURE2D_DESC image{};
             image.Width = image.Height = map_size;
-            image.ArraySize = image.MipLevels = image.SampleDesc.Count = 1;
-            image.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+            image.ArraySize = cascades ? 4 : 1;
+            image.MipLevels = image.SampleDesc.Count = 1;
+            image.Format = shadow ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT;
             image.BindFlags = D3D11_BIND_SHADER_RESOURCE;
             VertexMap map;
             map.slot = resource.BindPoint;
-            map.texels.resize(map_size * map_size * 4);
+            map.slices = image.ArraySize;
+            map.channels = shadow ? 1 : 4;
+            map.texels.resize(map_size * map_size * map.channels * map.slices);
             check(device->CreateTexture2D(&image, nullptr, &map.texture), "CreateTexture2D(vertex)");
             check(device->CreateShaderResourceView(map.texture.Get(), nullptr, &map.view),
                   "CreateShaderResourceView(vertex)");
@@ -76,8 +87,9 @@ struct VertexStream {
                 ? DXGI_FORMAT_R32G32B32A32_UINT
                 : param.ComponentType == D3D_REGISTER_COMPONENT_SINT32
                 ? DXGI_FORMAT_R32G32B32A32_SINT : DXGI_FORMAT_R32G32B32A32_FLOAT;
-            layout.push_back({param.SemanticName, param.SemanticIndex, format,
-                0, input_stride, D3D11_INPUT_PER_VERTEX_DATA, 0});
+            layout.push_back({param.SemanticName, param.SemanticIndex, format, 0, input_stride,
+                particles.enabled ? D3D11_INPUT_PER_INSTANCE_DATA : D3D11_INPUT_PER_VERTEX_DATA,
+                particles.enabled ? 1u : 0u});
             input_stride += 16;
         }
         for (UINT i = 0; i < desc.OutputParameters; ++i) {
@@ -134,7 +146,12 @@ struct VertexStream {
         const D3D11_QUERY_DESC query_desc{D3D11_QUERY_SO_STATISTICS, 0};
         check(device->CreateQuery(&query_desc, &query), "CreateQuery(stream output)");
         context->Begin(query.Get());
-        context->Draw(count, 0);
+        if (particles.enabled) {
+            if (count >= 4) context->DrawInstanced(4, count / 4, 0, 0);
+            if (count % 4) context->DrawInstanced(count % 4, 1, 0, count / 4);
+        } else {
+            context->Draw(count, 0);
+        }
         context->End(query.Get());
         context->SOSetTargets(0, nullptr, nullptr);
         context->CopyResource(staging.Get(), stream.Get());
@@ -159,10 +176,14 @@ struct VertexStream {
     // One coherent constant set per batch. Only the original binding names
     // determine the fixture, independent of how the lift spells the resources.
     void constants(SplitMix64& random, UINT batch) {
+        particles.update_grid(batch);
         for (auto& map : maps) {
             for (float& x : map.texels) x = random.unit();
-            context->UpdateSubresource(map.texture.Get(), 0, nullptr, map.texels.data(),
-                                       map_size * 4 * sizeof(float), 0);
+            const UINT row = map_size * map.channels;
+            for (UINT slice = 0; slice < map.slices; ++slice) {
+                context->UpdateSubresource(map.texture.Get(), slice, nullptr,
+                    map.texels.data() + row * map_size * slice, row * sizeof(float), 0);
+            }
             context->VSSetShaderResources(map.slot, 1, map.view.GetAddressOf());
         }
         D3D11_SHADER_DESC desc{};
@@ -180,7 +201,9 @@ struct VertexStream {
                 std::memcpy(&data.at(offset), &value, sizeof(value));
             };
             const std::string name = resource.Name;
-            if (name == "CB_TRANSFORMS" || name == "CB_BONES" || name == "CB_PROJECTION") {
+            if (particles.enabled) {
+                particles.constants(data, name, resource.BindPoint, batch, random);
+            } else if (name == "CB_TRANSFORMS" || name == "CB_BONES" || name == "CB_PROJECTION") {
                 if (name == "CB_PROJECTION" && data.size() < 12 * 16)
                     throw std::runtime_error("short mesh projection buffer");
                 const size_t matrices = name == "CB_PROJECTION" ? 12 : data.size() / 16;
@@ -253,7 +276,9 @@ struct VertexStream {
                 auto bits = [&]() { return static_cast<uint32_t>(random.next()); };
                 auto signed_unit = [&]() { return random.unit() * 2.0f - 1.0f; };
                 const UINT sizeY = 1 + (i % 8), sizeZ = 1 + (i / 8);
-                if (name == "POSITION" && input.Format == DXGI_FORMAT_R32G32B32A32_SINT) {
+                if (name == "VS_TECH_INDEX") {
+                    dest[0] = i % (batch_size / 4);
+                } else if (name == "POSITION" && input.Format == DXGI_FORMAT_R32G32B32A32_SINT) {
                     // Quarter-unit block grid with all six faces and four corners.
                     for (int j = 0; j < 3; ++j) dest[j] = bits() % 65u - 32u;
                     dest[3] = (bits() & 1023u) | ((i % 6) << 10) | (((i / 6) % 4) << 14);
@@ -308,6 +333,21 @@ struct VertexStream {
                     std::array<float, 4> v{random.unit(), random.unit(), random.unit(), random.unit()};
                     if (name == "POSITION") {
                         v = {signed_unit() * 3, signed_unit() * 2, signed_unit() * 2, 1};
+                    } else if (name == "POS_ROT") {
+                        v = {signed_unit() * 3, signed_unit() * 3, signed_unit() * 2,
+                             signed_unit() * 3.14159265f};
+                        if (i == 2 && batch == 0) v = {0, 0, 1.5f, v[3]};
+                        if ((i + batch) % 7 == 6) v[2] -= 140.0f;
+                    } else if (name == "SIZE") {
+                        v[0] = signed_unit() * 2;
+                        v[1] = signed_unit() * 2;
+                    } else if (name == "ORIENTATION") {
+                        float norm = 0.0f;
+                        for (auto& x : v) { x = signed_unit(); norm += x * x; }
+                        for (auto& x : v) x /= std::sqrt(norm);
+                        // Line up with the viewer closely enough to produce
+                        // a partial axial fade without degenerating the cross.
+                        if (i == 2 && batch == 0) v = {0, 0.2f, std::sqrt(0.96f), 0};
                     } else if (name == "WORLD_POSITION_XY") {
                         v = {signed_unit() * 4, signed_unit() * 4, 0, 0};
                     } else if (name == "WORLD_NORMAL_POSITION_Z") {
@@ -335,7 +375,7 @@ struct VertexStream {
 
 int run_vertex_cases(const Options& options, const Runner& runner) {
     const auto original = read_binary(options.baseline);
-    VertexStream stream(runner, original);
+    VertexStream stream(runner, original, options.seed);
     const auto baseline = stream.program(original);
     const auto candidate = stream.program(read_binary(options.candidate));
     SplitMix64 random{options.seed};
@@ -374,6 +414,10 @@ int run_vertex_cases(const Options& options, const Runner& runner) {
                               stream.blocks[slot]);
                 }
                 write_raw(options.failure_dir / "vertices.bin", input);
+                if (!stream.particles.words.empty()) {
+                    auto file = "t" + std::to_string(stream.particles.grid_slot) + ".bin";
+                    write_raw(options.failure_dir / file, stream.particles.words);
+                }
                 for (const auto& map : stream.maps) {
                     write_raw(options.failure_dir / ("t" + std::to_string(map.slot) + ".bin"),
                               map.texels);

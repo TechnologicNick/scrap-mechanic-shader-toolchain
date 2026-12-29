@@ -22,6 +22,23 @@ void set_material_constants(
         for (size_t i = 0; i < 4; ++i) values[i] = float((index + i) % 6);
         return;
     }
+    if (binding.profile == ConstantProfile::particle_techniques) {
+        // Eight addressable techniques, six atlas slices, and independent
+        // switches for blend mode, mapped normals, unlit color and glow.
+        for (uint32_t i = 0; i < 8; ++i) {
+            uint32_t flags = (index + i) % 6;
+            flags |= (index & 3u) << 20;
+            if (index & 4u) flags |= 0x00800000u;
+            if (index & 8u) flags |= 0x08000000u;
+            if (index & 16u) flags |= 0x10000000u;
+            set_uint(i * 4, flags);
+            values[i * 4 + 1] = 0.02f + random.unit() * 1.5f;
+            uint32_t packed = uint32_t(random.next());
+            if (index % 7 == 0) packed &= 0xff00ffffu;
+            set_uint(i * 4 + 2, packed);
+        }
+        return;
+    }
     if (binding.profile == ConstantProfile::projection) {
         // Reverse Z, looking down -Z. A perspective projection must set
         // clip.w = -view.z for passes that reproject their own vertices.

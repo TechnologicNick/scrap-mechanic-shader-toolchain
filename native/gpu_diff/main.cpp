@@ -31,6 +31,7 @@ enum class ConstantProfile {
     material_color,
     material_impostor,
     material_layers,
+    particle_techniques,
     composition,
     composition_fog,
     hdr,
@@ -230,6 +231,7 @@ ConstantProfile parse_constant_profile(const std::string& profile) {
     if (profile == "material-color") return ConstantProfile::material_color;
     if (profile == "material-impostor") return ConstantProfile::material_impostor;
     if (profile == "material-layers") return ConstantProfile::material_layers;
+    if (profile == "particle-techniques") return ConstantProfile::particle_techniques;
     if (profile == "composition") return ConstantProfile::composition;
     if (profile == "composition-fog") return ConstantProfile::composition_fog;
     if (profile == "hdr") return ConstantProfile::hdr;
@@ -281,6 +283,7 @@ const char* constant_profile_name(ConstantProfile profile) {
     case ConstantProfile::material_color: return "material-color";
     case ConstantProfile::material_impostor: return "material-impostor";
     case ConstantProfile::material_layers: return "material-layers";
+    case ConstantProfile::particle_techniques: return "particle-techniques";
     case ConstantProfile::composition: return "composition";
     case ConstantProfile::composition_fog: return "composition-fog";
     case ConstantProfile::hdr: return "hdr";
