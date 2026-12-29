@@ -108,7 +108,7 @@ MaterialVaryings mainVS(AssetVertex vertex)
 #endif
 
 #if VS_UV0_ADAPTIVE_SCALE || VS_UV1_ADAPTIVE_SCALE
-    const float3 diagonal = float3(0.577350269, 0.577350269, 0.577350269);
+    const float3 diagonal = normalize(float3(1, 1, 1));
     float scale = 4.0 * length(mul((float3x3)placement, diagonal));
 #endif
 #if TRANSFER_UV0

@@ -105,7 +105,11 @@ float3 MaterialNormal(MaterialVaryings input)
     float3 normal = mul(TangentNormal(input), basis);
 #elif PS_NOR_TEX
     float3x3 basis = float3x3(input.tangent, input.bitangent, input.normal);
-    float3 normal = normalize(mul(TangentNormal(input), basis));
+    float3 normal = mul(TangentNormal(input), basis);
+#if PS_FLIP_BACKFACE_NORMALS
+    // Two-sided materials normalize both before and after the face selection.
+    normal = normalize(normal);
+#endif
 #else
     float3 normal = input.normal;
 #endif

@@ -54,7 +54,7 @@ MaterialVaryings mainVS(CharacterVertex vertex)
 #endif
 #endif
 #if VS_WAVE
-    const float3 diagonal = float3(0.577350269, 0.577350269, 0.577350269);
+    const float3 diagonal = normalize(float3(1, 1, 1));
     float scale = length(mul((float3x3)placement, diagonal));
     position += WaveOffset(position, normal, scale);
 #endif

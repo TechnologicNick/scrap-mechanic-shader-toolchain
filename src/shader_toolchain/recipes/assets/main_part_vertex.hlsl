@@ -1,5 +1,4 @@
 // Part vertices carry either three affine rows or a compact grid placement.
-// The last attribute packs paint, the parent and bone offsets, and animation.
 struct PartVertex
 {
     float3 position : POSITION0;
@@ -37,6 +36,10 @@ struct PartVertex
 #else
     int4 grid : LTWPACKED;
 #endif
+    // X is packed RGBA. Y holds the parent (bits 0-9), accent (10-15),
+    // bone offset (16-25) and shake weight (26-31). The texture-array
+    // permutation reads bits 16-29 as a single layer index instead.
+    // Z and W are reused for pose weights, UV animation and dissolve.
     uint4 instance : INSTANCE_DATA;
 };
 
@@ -62,7 +65,7 @@ float4x4 PartPlacement(PartVertex vertex)
 #if VS_WAVE
 float PartScale(float4x4 placement)
 {
-    const float3 diagonal = float3(0.577350269, 0.577350269, 0.577350269);
+    const float3 diagonal = normalize(float3(1, 1, 1));
     return length(mul(placement, float4(diagonal, 0)));
 }
 #endif
@@ -81,7 +84,7 @@ float2 PartUv(PartVertex vertex, float4x4 placement, float3 worldPosition, float
 #else
     float2 uv = vertex.uv;
 #if VS_UV0_ADAPTIVE_SCALE
-    const float3 diagonal = float3(0.577350269, 0.577350269, 0.577350269);
+    const float3 diagonal = normalize(float3(1, 1, 1));
     uv *= 4.0 * length(mul((float3x3)placement, diagonal));
 #endif
 #if VS_UV_ANIM
@@ -131,11 +134,14 @@ MaterialVaryings mainVS(PartVertex vertex)
     result.color = UnpackPaint(vertex.instance.x);
 #endif
 #endif
+#if VS_SKIP_OPTIMIZATION
+    // The unoptimized skinning path extracts the high half before masking.
     uint upper = (vertex.instance.y >> 16) & 65535u;
-#if INDEX_IN_UV0 || VS_SKEL_ANIM
     uint meshIndex = upper & 16383u;
+    float shakeWeight = float(upper >> 10) * (1.0 / 63.0);
+#else
+    float shakeWeight = float(vertex.instance.y >> 26) * (1.0 / 63.0);
 #endif
-    float shake = float(upper >> 10) * (1.0 / 63.0);
 #if !VS_FULL_TRANSFORM || VS_TRANSFORM_BUFFER
     placement = mul(transformArray[parent], placement);
 #endif
@@ -175,7 +181,12 @@ MaterialVaryings mainVS(PartVertex vertex)
     float3 bitangent = cross(restNormal, tangent) * handedness;
 #endif
 #if VS_SKEL_ANIM
+#if VS_SKIP_OPTIMIZATION
     uint4 bones = vertex.indices + (meshIndex & 1023u);
+#else
+    uint boneBase = (vertex.instance.y >> 16) & 1023u;
+    uint4 bones = vertex.indices + boneBase;
+#endif
     position = SkinVertex(float4(position, 1.0), bones, vertex.weights);
 #if TRANSFER_TANGENTS
     normal = SkinVertex(float4(normal, 0.0), bones, vertex.weights, true);
@@ -198,7 +209,7 @@ MaterialVaryings mainVS(PartVertex vertex)
     result.objectTangent = ObjectTangent(placement, normal);
 #endif
 
-    float3 worldPosition = mul(placement, float4(position, 1.0)).xyz + cb_vShake * shake;
+    float3 worldPosition = mul(placement, float4(position, 1.0)).xyz + cb_vShake * shakeWeight;
     float4 viewPosition = mul(worldToView, float4(worldPosition, 1.0));
     result.position = mul(cb_xViewToProjection, viewPosition);
 #if TRANSFER_VIEW_POSITION
@@ -226,7 +237,7 @@ MaterialVaryings mainVS(PartVertex vertex)
     result.uv.xy = vertex.uv;
 #endif
 #if INDEX_IN_UV0
-    result.uv.z = float(meshIndex);
+    result.uv.z = float((vertex.instance.y >> 16) & 16383u);
 #endif
 #endif
 #if TRANSFER_UV1

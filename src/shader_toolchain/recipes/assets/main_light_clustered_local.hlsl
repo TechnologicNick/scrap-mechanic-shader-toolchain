@@ -18,8 +18,8 @@ void AmbientLights(MaterialCluster cluster, DeferredSurface surface, inout Light
             float3 offset = cb_arrAmbient[id].vPosition - surface.viewPosition;
             float radius = saturate(length(offset) * cb_arrAmbient[id].fRcpRadius);
             float facing = dot(normalize(offset), surface.normal) * 0.5 + 0.5;
-            float r2 = radius * radius;
-            float falloff = (1.0 - r2 * r2) * surface.materialVisibility;
+            float radiusSquared = radius * radius;
+            float falloff = (1.0 - radiusSquared * radiusSquared) * surface.materialVisibility;
             float intensity = cb_arrAmbient[id].fIntensity * falloff * fade * facing;
             float3 color = cb_arrAmbient[id].vColor * surface.albedo.rgb;
             lights.maximum = max(lights.maximum, color * intensity);
