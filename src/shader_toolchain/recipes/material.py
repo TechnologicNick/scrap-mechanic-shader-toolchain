@@ -5,10 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..hlsl import FEATURE_MARKER
 from ..material_fixture import material_execution
 from .common import asset, emit_validated_module, ensure_asset_include
-from .material_bindings import material_bindings
+from .material_bindings import feature_header
 
 PIXEL_PASSES = (
     "material_features",
@@ -44,23 +43,13 @@ CLUTTER_PASSES = (
 
 def material_source(staging: Path, source_name: str, definitions: dict[str, list[str]]) -> str:
     """Keep both entry points in the module, with reusable helpers in include/."""
-    root = staging / "semantic" / "include"
-    root.mkdir(parents=True, exist_ok=True)
-    raw = (staging / "hlsl" / f"{source_name}.hlsl").read_text(encoding="utf-8")
-    header = f"{source_name}_bindings.hlsl"
-    (root / header).write_text(
-        material_bindings(raw, definitions), encoding="utf-8", newline="\n"
-    )
-
     def include(name: str) -> str:
         ensure_asset_include(staging, name + ".hlsl")
         return f'#include "include/{name}.hlsl"'
 
-    lines = [FEATURE_MARKER]
-    if source_name != "main_part":
-        lines.append(f"#define SM_{source_name.removeprefix('main_').upper()} 1")
+    flag = "" if source_name == "main_part" else f"SM_{source_name.removeprefix('main_').upper()}"
+    lines = feature_header(staging, source_name, definitions, flag=flag)
     lines.extend([
-        f'#include "include/{header}"',
         include("material_varyings"),
         "",
         "#if VERTEX_SHADER",

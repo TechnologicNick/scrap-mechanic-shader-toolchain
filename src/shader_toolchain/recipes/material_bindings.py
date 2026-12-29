@@ -12,8 +12,9 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 from graphlib import TopologicalSorter
+from pathlib import Path
 
-from ..hlsl import BINDINGS_BEGIN, BINDINGS_END, module_variants
+from ..hlsl import BINDINGS_BEGIN, BINDINGS_END, FEATURE_MARKER, module_variants
 
 _DECLARATION = re.compile(
     r"^(?:cbuffer\s+(\w+)\s*:\s*register\(b(\d+)\)\s*\{.*?^\}"
@@ -75,6 +76,9 @@ _GUARD = {
     "tAgs": "PS_AGS_TEX",
     "tGbufferNormal": "PS_BEND_GBUFFER_NORMAL",
     "tParallaxPlane": "PARALLAX_PLANE",
+    "taCookiesFlow": "PS_FLOW_COOKIE",
+    "tSSS": "PS_SSS",
+    "tShadowAtlas": "!PS_SHADOW_QUALITY_OFF",
 }
 
 
@@ -158,3 +162,20 @@ def material_bindings(raw_module: str, definitions: dict[str, list[str]]) -> str
             lines.extend([f"#if {stage}", declarations, "#endif"])
     lines.append(BINDINGS_END)
     return "\n".join(lines) + "\n"
+
+
+def feature_header(
+    staging: Path, source_name: str, definitions: dict[str, list[str]], *, flag: str = ""
+) -> list[str]:
+    """Write the recovered ABI once and start a shared, feature-specialized module."""
+    root = staging / "semantic" / "include"
+    root.mkdir(parents=True, exist_ok=True)
+    raw = (staging / "hlsl" / f"{source_name}.hlsl").read_text(encoding="utf-8")
+    header = f"{source_name}_bindings.hlsl"
+    (root / header).write_text(
+        material_bindings(raw, definitions), encoding="utf-8", newline="\n"
+    )
+    lines = [FEATURE_MARKER]
+    if flag:
+        lines.append(f"#define {flag} 1")
+    return [*lines, f'#include "include/{header}"']

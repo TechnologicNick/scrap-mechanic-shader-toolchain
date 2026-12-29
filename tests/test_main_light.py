@@ -1,88 +1,77 @@
 from pathlib import Path
 
-from shader_toolchain.recipes.main_light import (
-    _execution,
-    _emit_variant_snippets,
-    _is_clustered_local_compact,
-    _lift_clustered_local_compact,
-    _lift_main_light_abi,
-)
+import pytest
+
+from shader_toolchain.dataflow import ValueGraph
+from shader_toolchain.features import specialize_features
+from shader_toolchain.hlsl import resolve_local_includes
+from shader_toolchain.recipes.common import asset
+from shader_toolchain.recipes.main_light import _execution, light_source
+from shader_toolchain.sbc import D3DCompiler
 
 
-def test_main_light_abi_lift_names_each_recovered_buffer() -> None:
-    source = """cbuffer CB_PROJECTION : register(b5) { float4 projection; }
-cbuffer CB_PERFRAME : register(b12) { float4 perFrame; }
-cbuffer Cluster : register(b0) { float4 cluster; }
-cbuffer LightProps : register(b1) { float4 light; }
-void mainPS() {}
+def test_feature_program_replaces_mechanical_main_light_snippets(tmp_path: Path) -> None:
+    raw = tmp_path / "hlsl"
+    raw.mkdir()
+    flags = {
+        "SM_SHADER_0000000000000001": [
+            "PIXEL_SHADER", "PS_SHADER_QUALITY_LOW", "PS_SHADOW_QUALITY_OFF",
+        ],
+        "SM_SHADER_0000000000000002": [
+            "PIXEL_SHADER", "PS_SHADER_QUALITY_HIGH", "PS_DIRECTIONAL_LIGHT", "ORTHO",
+        ],
+        "SM_SHADER_0000000000000003": [
+            "PIXEL_SHADER", "PS_SHADER_QUALITY_MEDIUM", "PS_DIRECTIONAL_LIGHT",
+            "PS_TEMPORAL_AO_CASCADE", "PS_SSS", "PS_FLOW_COOKIE",
+        ],
+    }
+    source = "#if " + "#elif ".join(
+        f"defined({selector})\n"
+        "Texture2D<float4> tDif : register(t0);\n"
+        "// 3Dmigoto declarations\nvoid mainPS() { discard; }\n"
+        for selector in flags
+    ) + "#endif\n"
+    (raw / "main_light.hlsl").write_text(source)
+    program = light_source(tmp_path, flags)
+    assert "SM_SHADER_" not in program
+    assert "mainPS(" in program and "SpotLights(" in program
+    root = tmp_path / "semantic"
+    flattened = resolve_local_includes(program, root / "main_light.hlsl", root)
+    assert flattened.count("Texture2D<float4> tDif") == 1
+    assert "3Dmigoto" not in flattened and "discard" not in flattened
+    low, high, medium = specialize_features(flattened, flags).values()
+    assert "cb_xViewToProjection._m23" in low and "cb_vViewTranslate" not in low
+    assert "cb_vViewTranslate" in high and "cb_xViewToProjection._m23" not in high
+    assert "ShadeProfileLight" in high and "ShadeProfileLight" not in medium
+    assert "FilterSpot" in medium and "FilterSpot" not in low
+    assert "CascadeVisibility(" in high and "CascadeVisibility(" not in medium
+    assert "tSSS.Load" in medium and "taCookiesFlow.SampleGrad" in medium
+    assert "tSSS.Load" not in low and "taCookiesFlow.SampleGrad" not in low
+
+
+@pytest.mark.parametrize(("quality", "limit"), [("MEDIUM", 12), ("HIGH", 24)])
+def test_spot_shadow_selects_between_nine_quads_and_a_single_compare(quality, limit):
+    source = """
+struct Cluster { float2 vShadowAtlasDims, vShadowAtlasPixelSize; };
+Cluster cb_cluster;
+Texture2D<float> tShadowAtlas : register(t6);
+SamplerComparisonState sShadowSamplerLinear_s : register(s12);
 """
-
-    lifted = _lift_main_light_abi(source)
-
-    assert '#include "include/main_light_projection_abi.hlsl"' in lifted
-    assert '#include "include/main_light_perframe_abi.hlsl"' in lifted
-    assert '#include "include/main_light_cluster_abi.hlsl"' in lifted
-    assert '#include "include/main_light_lightprops_abi.hlsl"' in lifted
-    assert "cbuffer " not in lifted
-
-
-def test_clustered_local_low_lift_is_a_semantic_entry_point() -> None:
-    source = """Texture2D<float4> tDif : register(t0);
-// 3Dmigoto declarations
-#define cmp -
-void mainPS(float4 v0, float2 v1, out float3 o0) { o0 = 0; }
+    flags = ["SM_DEFERRED_LIGHT", "PS_SHADER_QUALITY_" + quality]
+    source += specialize_features(asset("material_shadows.hlsl"), {"test": flags})["test"]
+    source += """
+float main(float4 uv : UV0) : SV_Target {
+    return FilterSpot(uv.xy, uv.z, uv.w);
+}
 """
-
-    lifted = _lift_clustered_local_compact(source)
-
-    assert '#include "../main_light_clustered_local.hlsl"' in lifted
-    assert "EvaluateMainLightClusteredLocal(v1)" in lifted
-    assert "3Dmigoto" not in lifted
-
-
-def test_clustered_local_ortho_lift_selects_orthographic_reconstruction() -> None:
-    source = """Texture2D<float4> tDif : register(t0);
-// 3Dmigoto declarations
-#define cmp -
-void mainPS(float4 v0, float2 v1, out float3 o0) { o0 = 0; }
-"""
-
-    lifted = _lift_clustered_local_compact(
-        source, high_quality=True, orthographic=True
-    )
-
-    assert "#define MAIN_LIGHT_COMPACT_HIGH 1" in lifted
-    assert "#define MAIN_LIGHT_COMPACT_ORTHO 1" in lifted
-
-
-def test_clustered_local_lift_covers_low_and_medium_feature_policies() -> None:
-    features = [
-        "PS_CAMERA_LIGHT",
-        "PS_DIRECTIONAL_LIGHT",
-        "PS_FLOW_COOKIE",
-        "PS_HORIZON_LIGHT",
-        "PS_SSS",
-        "PS_TEMPORAL_AO_CASCADE",
-    ]
-    assert _is_clustered_local_compact([
-        "PIXEL_SHADER",
-        "PS_SHADER_QUALITY_LOW",
-        *features,
-    ])
-    assert _is_clustered_local_compact([
-        "PIXEL_SHADER",
-        "PS_SHADER_QUALITY_MEDIUM",
-        "PS_SHADOW_QUALITY_OFF",
-    ])
-    assert _is_clustered_local_compact([
-        "PIXEL_SHADER",
-        "PS_SHADER_QUALITY_HIGH",
-    ])
-    assert _is_clustered_local_compact([
-        "PIXEL_SHADER",
-        "PS_SHADER_QUALITY_HIGH",
-        "ORTHO",
-    ])
+    compiler = D3DCompiler()
+    code = compiler.compile(source, "main", "ps_5_0")
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    assert len([v for v in graph.values if v.operation.startswith("gather4_c")]) == 9
+    assert any(v.operation.startswith("sample_c_lz:t6") for v in graph.values)
+    root = graph.format(trace.outputs["SV_TARGET0.x"], 3)
+    assert ("0x41400000" if limit == 12 else "0x41c00000") in root
 
 
 def test_main_light_fuzz_fixture_activates_clustered_lights(
@@ -111,59 +100,4 @@ def test_main_light_fuzz_fixture_activates_clustered_lights(
         1: "main-light-lights",
         5: "projection",
         12: "index",
-    }
-
-
-def test_main_light_variants_are_emitted_as_independent_snippets(
-    tmp_path: Path,
-) -> None:
-    bodies = _emit_variant_snippets(
-        tmp_path,
-        {
-            "SM_SHADER_A": """cbuffer Test : register(b0) { float4 value; }
-Texture2D<float4> textureA : register(t0);
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS(
-  float4 v0 : SV_Position0,
-  float2 v1 : UNSCALED_UV0,
-  out float3 o0 : SV_Target0)
-{
-  o0 = value.xyz;
-}
-""",
-            "SM_SHADER_B": """cbuffer Test : register(b0) { float4 value; }
-Texture2D<float4> textureB : register(t1);
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS(
-  float4 v0 : SV_Position0,
-  float2 v1 : UNSCALED_UV0,
-  out float3 o0 : SV_Target0)
-{
-  o0 = value.zyx;
-}
-""",
-        },
-    )
-
-    root = tmp_path / "semantic" / "include" / "main_light"
-    assert (root / "SM_SHADER_A.hlsl").is_file()
-    assert (root / "SM_SHADER_B.hlsl").is_file()
-    assert "Semantic phase map" in (
-        root / "SM_SHADER_A.hlsl"
-    ).read_text(encoding="utf-8")
-    assert "o0 = value.xyz" in (
-        root / "SM_SHADER_A.hlsl"
-    ).read_text(encoding="utf-8")
-    assert "o0 = value.zyx" in (
-        root / "SM_SHADER_B.hlsl"
-    ).read_text(encoding="utf-8")
-    assert bodies == {
-        "SM_SHADER_A": '#include "include/main_light/SM_SHADER_A.hlsl"\n',
-        "SM_SHADER_B": '#include "include/main_light/SM_SHADER_B.hlsl"\n',
     }
