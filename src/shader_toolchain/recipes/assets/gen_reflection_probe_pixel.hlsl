@@ -42,7 +42,7 @@ static const float HEMISPHERE_RADII[32] = {
 };
 
 // cos/sin of successive golden-angle rotations. These are precomputed in the
-// original program rather than evaluated with GPU trigonometry.
+// original program and shared by every roughness level.
 static const float2 GOLDEN_ANGLE_DIRECTIONS[32] = {
     float2(1, 0),
     float2(-0.737368822, 0.675490379),
@@ -78,17 +78,7 @@ static const float2 GOLDEN_ANGLE_DIRECTIONS[32] = {
     float2(0.540835202, -0.841128588),
 };
 
-float3 DecodeDestinationDirection(float2 uv)
-{
-    float2 octahedral = uv * 2.0 - 1.0;
-    float middle = 1.0 - abs(octahedral.x) - abs(octahedral.y);
-    float fold = saturate(-middle);
-    float2 adjustment = octahedral >= 0.0 ? -fold : fold;
-    float3 direction = float3(octahedral.x + adjustment.x,
-                              middle,
-                              octahedral.y + adjustment.y);
-    return direction * rsqrt(dot(direction, direction));
-}
+#include "include/probe_frame.hlsl"
 
 float2 EncodeOctahedralMirror(float3 direction)
 {
@@ -147,35 +137,19 @@ float4 SampleProbeLinear(float3 direction)
 #endif
 }
 
-void BuildHemisphereBasis(float3 normal, out float3 tangent, out float3 bitangent)
-{
-    float signY = normal.y >= 0.0 ? 1.0 : -1.0;
-    float inverseDenominator = -rcp(normal.y + signY);
-    tangent = float3(
-        1.0 + signY * normal.x * normal.x * inverseDenominator,
-        -signY * normal.x,
-        signY * normal.x * normal.z * inverseDenominator
-    );
-    bitangent = float3(
-        normal.x * normal.z * inverseDenominator,
-        -normal.z,
-        signY + normal.z * normal.z * inverseDenominator
-    );
-}
-
 float SampleWeight(float4 sampleValue, float accumulatedAlpha)
 {
     float luminance = dot(sampleValue.rgb, LUMINANCE_WEIGHTS);
     float luminanceCubed = luminance * luminance * luminance;
     float alphaFade = saturate(accumulatedAlpha * (1.0 / 128.0));
     alphaFade = 1.0 - alphaFade * alphaFade;
-    return 1.0 + alphaFade * (1.0 + 25.0 * luminanceCubed);
+    return 1.0 + (25.0 * (alphaFade * luminanceCubed) + alphaFade);
 }
 
 float4 mainPS(float4 position : SV_Position0, float2 uv : UNSCALED_UV0)
     : SV_Target0
 {
-    float3 normal = DecodeDestinationDirection(uv);
+    float3 normal = DecodeProbeDirection(uv);
     float roughness = saturate(0.25 * cb_param.fMipLevel);
     if (roughness == 0.0)
         return SampleProbePoint(normal);
@@ -199,18 +173,15 @@ float4 mainPS(float4 position : SV_Position0, float2 uv : UNSCALED_UV0)
             cosineRange * HEMISPHERE_RADII[sampleIndex] + roughnessCosine;
         float sampleSine = sqrt(1.0 - sampleCosine * sampleCosine);
         float2 azimuth = GOLDEN_ANGLE_DIRECTIONS[sampleIndex] * sampleSine;
-        float3 sampleDirection = normal * sampleCosine;
-        sampleDirection = tangent * azimuth.x + sampleDirection;
-        sampleDirection = bitangent * azimuth.y + sampleDirection;
-        sampleDirection *= rsqrt(dot(sampleDirection, sampleDirection));
-
+        float3 local = tangent * azimuth.x + bitangent * azimuth.y;
+        float3 sampleDirection = normalize(local + normal * sampleCosine);
         float4 sampleValue = SampleProbeLinear(sampleDirection);
         float weight = SampleWeight(sampleValue, accumulatedAlpha);
         float encodedAlpha = sampleValue.a * sampleValue.a;
         encodedAlpha = encodedAlpha * 127.5 + 0.5;
         totalWeight = weight + totalWeight;
         accumulatedAlpha = encodedAlpha * weight + accumulatedAlpha;
-        accumulatedColor = sampleValue.rgb * weight + accumulatedColor;
+        accumulatedColor = accumulatedColor + sampleValue.rgb * weight;
     }
 
     float normalization = max(0.001, totalWeight);

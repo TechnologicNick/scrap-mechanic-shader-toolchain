@@ -18,46 +18,21 @@ struct ProbeResult
     float ambientOcclusion : SV_Target1;
 };
 
-float3 DecodeOctahedralDirection(float2 uv)
-{
-    float2 projected = uv * 2.0 - 1.0;
-    float vertical = 1.0 - abs(projected.x) - abs(projected.y);
-    float fold = saturate(-vertical);
-    projected += float2(
-        projected.x >= 0.0 ? -fold : fold,
-        projected.y >= 0.0 ? -fold : fold
-    );
-    return normalize(float3(projected.x, vertical, projected.y));
-}
-
-void BuildHemisphereBasis(float3 normal, out float3 tangentX, out float3 tangentY)
-{
-    float hemisphereSign = normal.y >= 0.0 ? 1.0 : -1.0;
-    float denominator = -1.0 / (normal.y + hemisphereSign);
-    tangentX = float3(
-        normal.x * normal.z * denominator,
-        -normal.z,
-        normal.z * normal.z * denominator + hemisphereSign
-    );
-    tangentY = float3(
-        1.0 + hemisphereSign * normal.x * normal.x * denominator,
-        -hemisphereSign * normal.x,
-        hemisphereSign * normal.x * normal.z * denominator
-    );
-}
+#include "include/probe_frame.hlsl"
 
 ProbeResult mainPS(
     float4 position : SV_Position,
     float2 uv : UNSCALED_UV0
 )
 {
-    float3 normal = DecodeOctahedralDirection(uv);
-    float3 tangentX;
-    float3 tangentY;
-    BuildHemisphereBasis(normal, tangentX, tangentY);
+    float3 normal = DecodeProbeDirection(uv);
+    float3 tangent;
+    float3 bitangent;
+    BuildHemisphereBasis(normal, tangent, bitangent);
 
     float minimumColorScale = cb_fTodFactor * 0.5 + 0.5;
-    float colorScaleRange = cb_fTodFactor * 0.5 + 6.0;
+    float maximumColorScale = (cb_fTodFactor * 2.0 + 4.0) * 0.5 + 4.5;
+    float colorScaleRange = maximumColorScale - minimumColorScale;
     float minimumSampleWeight = cb_fTodFactor * cb_fTodFactor * -0.5 + 0.5;
     float3 weightedColorSum = 0.0;
     float weightedOcclusionSum = 0.0;
@@ -65,20 +40,16 @@ ProbeResult mainPS(
     float occlusionSum = 0.0;
 
     [loop]
-    for (uint sampleIndex = 0; sampleIndex < 1024; ++sampleIndex)
+    for (int sampleIndex = 0; sampleIndex < 1024; ++sampleIndex)
     {
         float angle = 2.39996314 * float(sampleIndex);
-        float cosine = sqrt((float(sampleIndex) + 0.5) * 0.0009765625);
-        float radial = sqrt(mad(
-            -(float(sampleIndex) + 0.5), 0.0009765625, 1.0
-        ));
+        float cosine = sqrt((float(sampleIndex) + 0.5) * (1.0 / 1024.0));
+        float radial = sqrt(1.0 - (float(sampleIndex) + 0.5) / 1024.0);
         float sineAngle;
         float cosineAngle;
         sincos(angle, sineAngle, cosineAngle);
-        float3 tangentContribution = tangentX * (sineAngle * radial);
-        tangentContribution = mad(
-            tangentY, cosineAngle * radial, tangentContribution
-        );
+        float3 tangentContribution = tangent * (cosineAngle * radial)
+            + bitangent * (sineAngle * radial);
         float3 sampleDirection = mad(normal, cosine, tangentContribution);
         sampleDirection = normalize(sampleDirection);
 
@@ -104,7 +75,7 @@ ProbeResult mainPS(
         occlusionSum += encodedOcclusion;
     }
 
-    float3 irradiance = weightedColorSum * 0.0009765625;
+    float3 irradiance = weightedColorSum * (1.0 / 1024.0);
     float weightedOcclusion = weightedOcclusionSum / sampleWeightSum;
     float2 accumulatedOcclusion = saturate(
         float2(0.000122070312, 0.0000305175781) * occlusionSum

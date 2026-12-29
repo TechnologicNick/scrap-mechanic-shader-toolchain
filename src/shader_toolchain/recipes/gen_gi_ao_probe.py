@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module, ensure_recovered_cbuffer_include
+from .common import asset, emit_validated_module, ensure_asset_include, ensure_recovered_cbuffer_include
 
 
 def apply_gen_gi_ao_probe_recipe(
@@ -19,17 +19,19 @@ def apply_gen_gi_ao_probe_recipe(
     ]
     if len(shaders) != 1 or shaders[0]["entry_point"] != "mainPS":
         return None
+    ensure_asset_include(staging, "probe_frame.hlsl")
     ensure_recovered_cbuffer_include(
         staging, "gen_gi_ao_probe", "CB_PERFRAME", "perframe_abi.hlsl"
     )
     shader = shaders[0]
     execution = {
         "kind": "fullscreen_gi_probe",
+        "fixture": "probe",
         "vertex_harness": "fullscreen_uv",
         "width": 8,
         "height": 8,
         "texture_slots": [0],
-        "texture_kinds": ["cube"],
+        "texture_kinds": ["cubearray"],
         "samplers": [{"slot": 1, "filter": "point"}],
         "constant_buffers": [
             {"slot": 0, "profile": "random"},
@@ -45,6 +47,7 @@ def apply_gen_gi_ao_probe_recipe(
         blobs,
         compiler,
         recipe_name="gen_gi_ao_probe",
+        check_traces=True,
         bodies={shader["selector"]: asset("gen_gi_ao_probe_pixel.hlsl")},
         executions={shader["selector"]: execution},
     )

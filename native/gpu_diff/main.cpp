@@ -1361,7 +1361,14 @@ public:
             constants[60 * 4] = 1.0f;
             constants[60 * 4 + 1] = 1.0f;
         }
-        if (options_.fixture == "push-map" && binding.slot == 0) {
+        if (options_.fixture == "probe" && binding.slot == 0) {
+            // Cube arrays contain two probes. Cycle through point conversion
+            // and four progressively wider cones on both layers.
+            constants[0] = float((case_index / 5) % 2);
+            constants[1] = float(case_index % 5);
+        } else if (options_.fixture == "probe" && binding.slot == 12) {
+            constants[8 * 4 + 3] = float(case_index % 17) / 16.0f;
+        } else if (options_.fixture == "push-map" && binding.slot == 0) {
             constants[0] = case_index % 2 ? 0.0f : -0.125f;
             constants[1] = case_index % 3 ? 0.0f : 0.25f;
             constants[2] = 0.25f;
@@ -1788,7 +1795,10 @@ private:
             sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
             sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
             sampler_description.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-            if (is_mesh_material(options_) || is_deferred_light(options_)) {
+            if (options_.fixture == "probe" && (binding.slot == 2 || binding.slot == 11)) {
+                sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR;
+                sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR;
+            } else if (is_mesh_material(options_) || is_deferred_light(options_)) {
                 if (binding.slot == 0 || binding.slot == 3 || binding.slot == 4) {
                     sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
                     if (binding.slot != 4) {

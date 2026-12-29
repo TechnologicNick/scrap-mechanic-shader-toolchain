@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..reflect import ShaderReflector
-from .common import asset, emit_validated_module
+from .common import asset, emit_validated_module, ensure_asset_include
 
 
 def _execution(blob: bytes) -> dict[str, Any]:
@@ -16,6 +16,7 @@ def _execution(blob: bytes) -> dict[str, Any]:
     samplers = [resource for resource in abi["resources"] if resource["type"] == 3]
     return {
         "kind": "fullscreen_reflection_probe",
+        "fixture": "probe",
         "vertex_harness": "fullscreen_unscaled",
         "width": 8,
         "height": 8,
@@ -46,6 +47,7 @@ def apply_gen_reflection_probe_recipe(
     ]
     if len(shaders) != 4 or any(shader["stage"] != "pixel" for shader in shaders):
         return None
+    ensure_asset_include(staging, "probe_frame.hlsl")
     body = asset("gen_reflection_probe_pixel.hlsl")
     return emit_validated_module(
         staging,
@@ -53,14 +55,8 @@ def apply_gen_reflection_probe_recipe(
         blobs,
         compiler,
         recipe_name="gen_reflection_probe",
-        bodies={
-            shader["selector"]: "".join(
-                f"#define {definition} 1\n"
-                for definition in shader["defines"]
-                if definition in {"PS_ARRAY", "PS_OCTAHEDRAL"}
-            ) + body
-            for shader in shaders
-        },
+        check_traces=True,
+        shared_source=body,
         executions={
             shader["selector"]: _execution(blobs[shader["bundle_index"]])
             for shader in shaders
