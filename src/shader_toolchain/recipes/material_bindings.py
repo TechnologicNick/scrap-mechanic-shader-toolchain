@@ -15,6 +15,7 @@ from graphlib import TopologicalSorter
 from pathlib import Path
 
 from ..hlsl import BINDINGS_BEGIN, BINDINGS_END, FEATURE_MARKER, module_variants
+from ..specialize_calls import SPECIALIZE_MARKER
 from ..slice_hlsl import ENTRY_MARKER
 
 _DECLARATION = re.compile(
@@ -137,7 +138,7 @@ def feature_header(
     (root / header).write_text(
         material_bindings(raw, definitions), encoding="utf-8", newline="\n"
     )
-    lines = [FEATURE_MARKER, ENTRY_MARKER + " ".join(entries)]
+    lines = [FEATURE_MARKER, ENTRY_MARKER + " ".join(entries), SPECIALIZE_MARKER]
     if flag:
         lines.append(f"#define {flag} 1")
     return [*lines, f'#include "include/{header}"']
