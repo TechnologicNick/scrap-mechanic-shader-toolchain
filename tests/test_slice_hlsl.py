@@ -1,0 +1,98 @@
+import pytest
+
+from shader_toolchain.hlsl import hlsl_token_sha256, semantic_module_variants
+from shader_toolchain.sbc import D3DCompiler
+from shader_toolchain.slice_hlsl import slice_entry_point
+
+
+MODULE = """\
+// SM_SHARED_MODULE 1
+// SM_FEATURE_MODULE 1
+// SM_ENTRY_POINTS mainVS shade
+// SM_BINDINGS_BEGIN
+cbuffer Tile : register(b5)
+{
+    struct {
+        float4 color;
+        struct { float4 value; } nested;
+    } tiles[2] : packoffset(c0);
+    float4 unused : packoffset(c4);
+}
+cbuffer Frame : register(b6) { float4 time : packoffset(c0); }
+SamplerState linearSampler : register(s2);
+Texture2D<float4> paint : register(t0);
+// SM_BINDINGS_END
+static const float2 coords[2] = { float2(0, 0), float2(1, 1) };
+struct Varyings { float4 position : SV_Position; };
+float4 Tint(int index) { return tiles[index].color; }
+float4 Tint(float blend) { return lerp(Tint(0), Tint(1), blend); }
+// Retain this comment with the lookup. Ignore the words time, unused and braces }.
+float4 Lookup(float2 uv)
+{
+    if (uv.x > 0) { uv *= 0.5; }
+    return paint.Sample(linearSampler, uv) * Tint(uv.y);
+}
+#if VERTEX_SHADER
+Varyings mainVS(float4 pos : POSITION)
+{
+    Varyings v;
+    v.position = pos + time;
+    return v;
+}
+#else
+float4 shade(Varyings v) : SV_Target0 { return Lookup(coords[1]); }
+#endif
+"""
+DEFINITIONS = {"vs": ["VERTEX_SHADER"], "ps": ["PIXEL_SHADER"]}
+
+
+def test_follow_functions_types_overloads_and_arrays_after_selecting_a_stage() -> None:
+    variants = semantic_module_variants(MODULE, DEFINITIONS)
+    vs, ps = variants["vs"], variants["ps"]
+    assert "struct Varyings" in vs and "struct Varyings" in ps
+    assert "Frame" in vs and "Frame" not in ps
+    assert "lookup" in ps and "lookup" not in vs
+    for declaration in ("Texture2D", "SamplerState", "cbuffer Tile", "coords", "Lookup", "Tint"):
+        assert declaration not in vs and declaration in ps
+    assert ps.count("float4 Tint(") == 2
+    assert "float4 unused : packoffset(c4);" in ps
+    assert "struct { float4 value; } nested;" in ps
+    compiler = D3DCompiler()
+    assert compiler.compile(vs, "mainVS", "vs_5_0")
+    assert compiler.compile(ps, "shade", "ps_5_0")
+
+
+def test_changes_only_affect_the_permutations_reaching_the_edited_symbol() -> None:
+    def changed(edit: str) -> set[str]:
+        before = semantic_module_variants(MODULE, DEFINITIONS)
+        after = semantic_module_variants(edit, DEFINITIONS)
+        return {
+            k for k in before if hlsl_token_sha256(before[k]) != hlsl_token_sha256(after[k])
+        }
+
+    assert changed(MODULE.replace("register(s2)", "register(s3)")) == {"ps"}
+    assert changed(MODULE.replace("uv *= 0.5", "uv *= 0.25")) == {"ps"}
+    assert changed(MODULE.replace("register(b6)", "register(b7)")) == {"vs"}
+    assert changed(MODULE.replace("float4 position", "float3 position")) == {"ps", "vs"}
+
+
+@pytest.mark.parametrize("extra", [
+    "typedef float4 Paint;", "#define PAINT(a) (a)", "struct Missing { float a;",
+    "static const int a = 1, b = 2;", "#include \"unknown.hlsl\"",
+    "/* comment */", "#if UNKNOWN\n#endif", "void mainVS() {}",
+])
+def test_unrecognized_or_ambiguous_source_survives_unchanged(extra: str) -> None:
+    source = MODULE.partition("#if VERTEX_SHADER")[0] + "void shade() {}\n" + extra
+    assert slice_entry_point(source) == source
+
+
+def test_slicing_requires_opt_in_and_understood_layouts() -> None:
+    source = MODULE.partition("#if VERTEX_SHADER")[0] + "void shade() {}\n"
+    assert "cbuffer" not in slice_entry_point(source)
+    for variant in (
+        source.replace("// SM_ENTRY_POINTS", "// scope"),
+        source.replace("shade()", "different()"),
+        source.replace("tiles[2] : packoffset(c0);", "tiles[2];"),
+        source.replace("// SM_BINDINGS_END", "// SM_BINDINGS_BEGIN"),
+    ):
+        assert slice_entry_point(variant) == variant

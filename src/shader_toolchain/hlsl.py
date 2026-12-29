@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .features import specialize_features
+from .slice_hlsl import BINDINGS_BEGIN, BINDINGS_END, slice_entry_point
 
 
 SELECTOR_LINE = re.compile(
@@ -18,8 +19,6 @@ END_MODULE = re.compile(r"(?m)^#endif\r?$")
 FACTORED_MARKER = "// SM_FACTORED_MODULE 1"
 SHARED_MARKER = "// SM_SHARED_MODULE 1"
 FEATURE_MARKER = "// SM_FEATURE_MODULE 1"
-BINDINGS_BEGIN = "// SM_BINDINGS_BEGIN"
-BINDINGS_END = "// SM_BINDINGS_END"
 VARIANT_MARKER = re.compile(r"^// SM_VARIANT (SM_SHADER_[0-9A-F]{16}):")
 SELECT_MARKER = re.compile(
     r"^#(if|elif|else)(?: (.*?))? // SM_SELECT: "
@@ -71,7 +70,7 @@ def semantic_module_variants(
     if FEATURE_MARKER in source:
         specialized = specialize_features(source, definitions)
         return {
-            selector: _definition_preamble(tokens) + specialized[selector]
+            selector: _definition_preamble(tokens) + slice_entry_point(specialized[selector])
             for selector, tokens in definitions.items()
         }
     return {

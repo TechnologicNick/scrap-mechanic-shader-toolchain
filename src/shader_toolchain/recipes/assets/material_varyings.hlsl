@@ -1,10 +1,9 @@
-// Blocks always pass their texture layer through UV0. Parts can opt into it.
 #if SM_BLOCK
+// Blocks always pass their texture layer through UV0.
 #define INDEX_IN_UV0 1
 #endif
 
-// Both stages use the same interface. Keep the engine's ACCSENTCOLOR spelling.
-// The two UV sets share a register. A spare lane carries occlusion or laser data.
+// The vertex and pixel stages share this interface.
 struct MaterialVaryings
 {
     float4 position : SV_Position;
@@ -22,6 +21,7 @@ struct MaterialVaryings
 #endif
 #endif
 #if TRANSFER_UV1
+    // Both UV sets fit in one register.
     float2 detailUv : UV1;
 #endif
 #if TRANSFER_OCCLUSION
@@ -53,6 +53,7 @@ struct MaterialVaryings
     float4 color : VERTEXCOLOR;
 #endif
 #if TRANSFER_ACCENT_COLOR
+    // The engine spells this semantic ACCSENTCOLOR.
     nointerpolation uint accentColor : ACCSENTCOLOR;
 #endif
 #if TRANSFER_DITHER

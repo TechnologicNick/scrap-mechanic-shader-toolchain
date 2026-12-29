@@ -85,7 +85,9 @@ def material_source(
     if pipeline is None:
         features = {name for flags in definitions.values() for name in flags}
         pipeline = _material_pipeline(source_name, features)
-    lines = feature_header(staging, source_name, definitions, flag=flag)
+    lines = feature_header(
+        staging, source_name, definitions, flag=flag, entries=("mainVS", pipeline.pixel_entry)
+    )
     lines.append(include(pipeline.varyings))
     for condition, passes in (
         ("#if VERTEX_SHADER", pipeline.vertex), ("#elif PIXEL_SHADER", pipeline.pixel)

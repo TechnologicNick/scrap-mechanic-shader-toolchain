@@ -1,0 +1,135 @@
+"""Slice a feature-specialized HLSL module at its declared entry point.
+
+Only the subset emitted by the shared recipes opts in. Keep whole declarations
+in source order, including all overloads of a referenced name and the complete
+layout of any referenced cbuffer. Unknown syntax leaves the module intact.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from functools import lru_cache
+
+BINDINGS_BEGIN = "// SM_BINDINGS_BEGIN"
+BINDINGS_END = "// SM_BINDINGS_END"
+ENTRY_MARKER = "// SM_ENTRY_POINTS "
+_ENTRIES = re.compile(r"^// SM_ENTRY_POINTS (\w+(?: +\w+)*)$", re.MULTILINE)
+_COMMENT = re.compile(r"//[^\n]*")
+_IDENTIFIER = re.compile(r"\b[A-Za-z_]\w*")
+_BOUNDARY = re.compile(r"#.*|[{};]")
+_RESOURCE = re.compile(
+    r"(?:Sampler\w*|Texture\w*|StructuredBuffer)(?:<\w+>)?\s+(\w+)"
+    r"\s*:\s*register\([st]\d+\)\s*;"
+)
+_FIELD = re.compile(r"\w+\s+(\w+)(?:\[\d+\])?\s*:\s*packoffset\(c\d+(?:\.\w+)?\)")
+_CONSTANT = re.compile(
+    r"static\s+const\s+\w+\s+(\w+)(?:\[\w+\])?\s*=\s*(?:[^,;{}]+|\{[^{}]*\})\s*;"
+)
+
+
+class _Unsupported(Exception):
+    pass
+
+
+def _declarations(source: str) -> Iterator[tuple[str, str]]:
+    """Pair original text (including leading comments) with comment-free code."""
+    code = _COMMENT.sub(lambda match: " " * len(match[0]), source)
+    if any(token in code for token in ('"', "'", "/*", "\\", "*/")):
+        raise _Unsupported
+    start = depth = 0
+    for match in _BOUNDARY.finditer(code):
+        token = match[0]
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth -= 1
+            if depth < 0:
+                raise _Unsupported
+        elif token.startswith("#") and (depth or not re.fullmatch(r"#define\s+\w+\s+1\s*", token)):
+            raise _Unsupported
+        if depth:
+            continue
+        end = match.end()
+        if token == "}" and code[end:end + 1] == ";":
+            continue
+        yield source[start:end].strip(), code[start:end].strip()
+        start = end
+    if depth or code[start:].strip():
+        raise _Unsupported
+
+
+@lru_cache(maxsize=512)
+def _exports(declaration: str) -> frozenset[str]:
+    """Recover the global names exported by one reflected resource or cbuffer."""
+    resource = _RESOURCE.fullmatch(declaration)
+    if resource:
+        return frozenset([resource[1]])
+    buffer = re.fullmatch(
+        r"cbuffer\s+(\w+)\s*(?::\s*register\(b\d+\))?\s*\{(.*)\}", declaration, re.S
+    )
+    if not buffer:
+        raise _Unsupported
+    names = {buffer[1]}
+    fields = buffer[2]
+    # Anonymous nested struct members are scoped to their containing object.
+    while "{" in fields:
+        fields = re.sub(r"\{[^{}]*\}", "", fields)
+    for field in fields.strip().removesuffix(";").split(";"):
+        match = _FIELD.fullmatch(field.strip())
+        if not match:
+            raise _Unsupported
+        names.add(match[1])
+    return frozenset(names)
+
+
+def _reachable(body: str, entries: set[str]) -> tuple[str, set[str]]:
+    declarations = []
+    dependencies: dict[str, set[str]] = {}
+    functions = set()
+    for source, code in _declarations(body):
+        if function := re.match(r"\w+\s+(\w+)\s*\(", code):
+            name = function[1]
+            functions.add(name)
+        elif other := re.match(r"(?:struct|#define)\s+(\w+)\b", code):
+            name = other[1]
+        elif constant := _CONSTANT.fullmatch(code):
+            name = constant[1]
+        else:
+            raise _Unsupported
+        declarations.append((name, source))
+        dependencies.setdefault(name, set()).update(_IDENTIFIER.findall(code))
+
+    pending = list(functions & entries)
+    if len(pending) != 1:
+        raise _Unsupported
+    live: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name not in live:
+            live.add(name)
+            pending.extend(dependencies.get(name, ()))
+    return "\n\n".join(text for name, text in declarations if name in live), live
+
+
+def slice_entry_point(source: str) -> str:
+    """Follow transitive name references after feature selection, before hashing."""
+    if ENTRY_MARKER not in source or source.count(BINDINGS_BEGIN) != 1:
+        return source
+    before, _, rest = source.partition(BINDINGS_BEGIN)
+    header, _, body = rest.partition(BINDINGS_END)
+    entries = _ENTRIES.findall(before)
+    if len(entries) != 1 or not body or source.count(BINDINGS_END) != 1:
+        return source
+    try:
+        # The preamble can contain only comments and the recipe's feature flag.
+        if any(not code.startswith("#define") for _, code in _declarations(before)):
+            return source
+        body, live = _reachable(body, set(entries[0].split()))
+        bindings = [
+            text for text, code in _declarations(header) if not _exports(code).isdisjoint(live)
+        ]
+    except _Unsupported:
+        return source
+    header = "\n\n".join(bindings)
+    return f"{before}{BINDINGS_BEGIN}\n{header}\n{BINDINGS_END}\n\n{body}\n"

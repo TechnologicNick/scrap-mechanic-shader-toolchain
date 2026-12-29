@@ -1,4 +1,3 @@
-// Shared choices across the material passes.
 #if PS_PERM_TRANSPARANT_SURFACE || PS_PERM_TRANSPARANT_BEHIND
 #define SM_TRANSPARENT 1
 #endif

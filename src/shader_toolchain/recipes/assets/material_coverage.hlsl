@@ -1,5 +1,3 @@
-// The depth and ID passes read only coverage. Surface passes reuse the alpha
-// channel of the filtered material samples they also need for shading.
 #if PS_TEXTURE_ARRAYS
 float3 MaterialLayers(MaterialVaryings input)
 {
@@ -33,6 +31,7 @@ FlowCoordinates FlowUv(float2 uv)
 #endif
 
 #if PS_PERM_DEPTH || PS_PERM_PICKING || PS_PERM_VISUALIZATION
+// Depth, ID and visualization passes need coverage without the full surface.
 void TestCoverage(MaterialVaryings input)
 {
 #if PS_LASER

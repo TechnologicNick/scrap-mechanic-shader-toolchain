@@ -67,7 +67,8 @@ float PartScale(float4x4 placement)
 }
 #endif
 
-#if TRANSFER_UV0
+#if TRANSFER_UV0 && (VS_UV0_PLANAR_WORLD_SPACE || VS_UV0_ADAPTIVE_SCALE || VS_UV_ANIM || VS_UV0_SCROLL || VS_UV0_STEP)
+#define SM_TRANSFORM_UV 1
 float2 PartUv(PartVertex vertex, float4x4 placement, float3 worldPosition, float3 normal)
 {
 #if VS_UV0_PLANAR_WORLD_SPACE
@@ -120,7 +121,9 @@ MaterialVaryings mainVS(PartVertex vertex)
 {
     MaterialVaryings result;
     float4x4 placement = PartPlacement(vertex);
+#if !VS_FULL_TRANSFORM || VS_TRANSFORM_BUFFER || VS_PICKING_BUFFER
     uint parent = vertex.instance.y & 1023u;
+#endif
 #if TRANSFER_COLOR
 #if VS_PICKING_BUFFER
     result.color = PickingColor(parent);
@@ -129,7 +132,9 @@ MaterialVaryings mainVS(PartVertex vertex)
 #endif
 #endif
     uint upper = (vertex.instance.y >> 16) & 65535u;
+#if INDEX_IN_UV0 || VS_SKEL_ANIM
     uint meshIndex = upper & 16383u;
+#endif
     float shake = float(upper >> 10) * (1.0 / 63.0);
 #if !VS_FULL_TRANSFORM || VS_TRANSFORM_BUFFER
     placement = mul(transformArray[parent], placement);
@@ -215,7 +220,11 @@ MaterialVaryings mainVS(PartVertex vertex)
 #endif
 
 #if TRANSFER_UV0
+#if SM_TRANSFORM_UV
     result.uv.xy = PartUv(vertex, placement, worldPosition, normal);
+#else
+    result.uv.xy = vertex.uv;
+#endif
 #if INDEX_IN_UV0
     result.uv.z = float(meshIndex);
 #endif
