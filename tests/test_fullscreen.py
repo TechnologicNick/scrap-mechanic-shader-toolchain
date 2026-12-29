@@ -40,7 +40,28 @@ float mainPS(float2 uv : UV0) : SV_Target0 {
     assert execution["structured_inputs"] == [
         {"slot": 7, "elements": 16, "stride": 4, "profile": "zero"}
     ]
-    assert "vertex_harness" not in draw.execution(code, triangle=True)
+
+
+def test_fullscreen_draw_uses_both_stages_and_allows_viewport_override() -> None:
+    compiler = D3DCompiler()
+    vertex = compiler.compile("""
+cbuffer Projection : register(b5) { float2 scale; }
+cbuffer Frame : register(b12) { float aspect; }
+float4 mainVS(uint id : SV_VertexID) : SV_Position {
+    return float4(id * scale, aspect, 1);
+}
+""", "mainVS", "vs_5_0")
+    pixel = compiler.compile("""
+cbuffer Frame : register(b12) { float aspect; }
+float mainPS() : SV_Target { return aspect; }
+""", "mainPS", "ps_5_0")
+    draw = FullscreenPass("test", {5: "projection", 12: "random"}, size=None)
+    execution = draw.execution(pixel, vertex=vertex)
+    assert "vertex_harness" not in execution
+    assert "width" not in execution and "height" not in execution
+    assert execution["constant_buffers"] == [
+        {"slot": 5, "profile": "projection"}, {"slot": 12, "profile": "random"},
+    ]
 
 
 @pytest.mark.parametrize("stage", ["vertex", "compute", "pixel"])

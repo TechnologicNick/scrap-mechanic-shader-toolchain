@@ -21,23 +21,32 @@ class FullscreenPass:
 
     fixture: str
     constants: dict[int, str]
-    size: tuple[int, int] = (16, 12)
+    size: tuple[int, int] | None = (16, 12)
     mips: dict[str, int] = field(default_factory=dict)
     smooth: bool = True
     structured: dict[int, tuple[int, str]] = field(default_factory=dict)
     texture_sizes: dict[str, tuple[int, int]] = field(default_factory=dict)
+    vertex_harness: str = "fullscreen_uv"
 
-    def execution(self, blob: bytes, *, triangle: bool = False) -> dict[str, Any]:
-        resources = ShaderReflector().abi(blob, include_bindings=True)["resources"]
+    def execution(self, blob: bytes, *, vertex: bytes | None = None) -> dict[str, Any]:
+        reflector = ShaderReflector()
+        resources = reflector.abi(blob, include_bindings=True)["resources"]
         textures = [r for r in resources if r["type"] == 2]
         slots = [r["bind_point"] for r in textures]
         structured = []
         samplers = []
-        constants = []
+        constant_slots = set()
+        if vertex is not None:
+            # The runner binds the same constants to VS and PS. A vertex-only
+            # transform (e.g. cube face UV scaling) still needs its own buffer.
+            for resource in reflector.abi(vertex, include_bindings=True)["resources"]:
+                if resource["type"] != 0:
+                    raise ValueError(f"unsupported fullscreen vertex input {resource['name']}")
+                constant_slots.add(resource["bind_point"])
         for resource in resources:
             slot = resource["bind_point"]
             if resource["type"] == 0:
-                constants.append({"slot": slot, "profile": self.constants[slot]})
+                constant_slots.add(slot)
             elif resource["type"] == 3:
                 samplers.append({
                     "slot": slot,
@@ -54,17 +63,22 @@ class FullscreenPass:
         execution = {
             "kind": "fullscreen_uv",
             "fixture": self.fixture,
-            **({} if triangle else {"vertex_harness": "fullscreen_uv"}),
-            "width": self.size[0], "height": self.size[1],
+            **({"vertex_harness": self.vertex_harness} if vertex is None else {}),
             "texture_slots": slots,
             "texture_kinds": [_TEXTURE_KIND[r["dimension"]] for r in textures],
             "texture_mips": [self.mips.get(r["name"], 1) for r in textures],
             "smooth_texture_slots": slots if self.smooth else [],
             "structured_inputs": structured,
             "samplers": samplers,
-            "constant_buffers": constants,
+            "constant_buffers": [
+                {"slot": slot, "profile": self.constants[slot]} for slot in sorted(constant_slots)
+            ],
         }
+        if self.size is not None:
+            execution["width"], execution["height"] = self.size
         if self.texture_sizes:
+            if self.size is None:
+                raise ValueError("per-texture dimensions require a fixed viewport")
             execution["texture_sizes"] = [
                 list(self.texture_sizes.get(r["name"], self.size)) for r in textures
             ]
@@ -113,6 +127,10 @@ def apply_fullscreen_recipe(
         expected.add(("vertex", "triangleVS"))
     if {(s["stage"], s["entry_point"]) for s in shaders} != expected:
         return None
+    vertices = [s for s in shaders if s["stage"] == "vertex"]
+    if len(vertices) != int(triangle):
+        return None
+    vertex = blobs[vertices[0]["bundle_index"]] if vertices else None
     definitions = {s["selector"]: s["defines"] for s in shaders}
     if len(definitions) != len(shaders) or any(
         f'{s["stage"].upper()}_SHADER' not in s["defines"] for s in shaders
@@ -142,7 +160,7 @@ def apply_fullscreen_recipe(
             lines.append("#endif")
     executions = {
         s["selector"]: (draw(s["defines"]) if callable(draw) else draw).execution(
-            blobs[s["bundle_index"]], triangle=triangle,
+            blobs[s["bundle_index"]], vertex=vertex,
         )
         for s in shaders if s["stage"] == "pixel"
     }
