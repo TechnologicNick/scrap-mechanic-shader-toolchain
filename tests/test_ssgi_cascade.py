@@ -3,7 +3,7 @@ import pytest
 from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.hlsl import FEATURE_MARKER, render_shared_module, semantic_module_variants
 from shader_toolchain.recipes.common import asset, replace_cbuffer_with_include
-from shader_toolchain.recipes.ssgi_cascade import _execution
+from shader_toolchain.recipes.ssgi_cascade import CASCADE
 from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
 
@@ -91,7 +91,7 @@ def test_cascade_stages_compile_and_retain_the_correct_filter_inputs(
     inputs = {i["semantic"]: (i["register"], i["mask"]) for i in abi["inputs"]}
     assert inputs["UV"] == (1, 3) and inputs["UNSCALED_UV"] == (1, 12)
     assert [o["mask"] for o in abi["outputs"]] == [3]
-    profile = _execution(code)
+    profile = CASCADE.execution(code)
     assert set(profile["texture_slots"]) == textures
     assert (3 in profile["texture_mips"]) == ("PS_FINAL" in flags)
     graph = ValueGraph()
