@@ -1,10 +1,10 @@
 #if PS_PERM_PREVIEW || (SM_SURFACE && (PS_GLASS || PS_GLASS_OPAQUE))
-float3 DirectionalColor(float nDotL, float distance, float occlusion)
+float3 DirectionalColor(float nDotL, float distance, float occlusion, float visibility)
 {
     float angle = nDotL * 0.5 + 0.5;
     float2 uv = float2(cb_fTimeOfDay, saturate(angle));
     float3 sunlight = tLightColorMap.SampleLevel(LinearWrapClamp_s, uv, 0).rgb;
-    float3 gradient = lerp(cb_vDirectionalShadowColor.rgb, sunlight, angle);
+    float3 gradient = lerp(cb_vDirectionalShadowColor.rgb, sunlight, angle * visibility);
 
     float far = min(1.0, distance * 0.004);
     float nearFactor = 1.0 - far;
@@ -25,7 +25,8 @@ struct GlassLighting
     float transmitted;
 };
 
-GlassLighting GlassSun(MaterialSurface surface, float3 view, float3 light, float distance, float occlusion)
+GlassLighting GlassSun(MaterialSurface surface, float3 position, float3 view, float3 light,
+                       float distance, float occlusion, float visibility)
 {
     GlassLighting sun = (GlassLighting)0;
 #if SM_SIMPLE_OPAQUE_GLASS
@@ -34,14 +35,17 @@ GlassLighting GlassSun(MaterialSurface surface, float3 view, float3 light, float
     if (cb_fDirectionalLightIntensity != 0.0)
     {
         float nDotL = dot(surface.normal, light);
+#if SM_GLASS_PASS && PS_SHADER_QUALITY_HIGH
+        visibility = GlassVisibility(position, nDotL);
+#endif
 #if PS_TRANSMISSION
         float transmission = max(0.0, nDotL) * cb_glass.fTransmissionRange;
-        transmission = min(1.0, transmission + cb_glass.fTransmissionBase);
+        transmission = min(visibility, transmission + cb_glass.fTransmissionBase);
 #else
-        float transmission = min(1.0, abs(nDotL));
+        float transmission = min(visibility, abs(nDotL));
 #endif
-        sun.illumination = DirectionalColor(nDotL, distance, occlusion) * cb_fDirectionalLightIntensity;
-        sun.transmitted = cb_fDirectionalLightIntensity * transmission;
+        sun.illumination = DirectionalColor(nDotL, distance, occlusion, visibility) * cb_fDirectionalLightIntensity;
+        sun.transmitted = (cb_fDirectionalLightIntensity * visibility) * transmission;
         float3 halfVector = normalize(light + view);
         float highlight = dot(halfVector, surface.normal) * 0.5 + 0.5;
         float exponent = surface.gloss * surface.gloss * 750.0 + 35.0;

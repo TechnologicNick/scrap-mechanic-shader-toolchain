@@ -9,7 +9,7 @@ float3 PreviewLight()
 #if PS_GLASS_OPAQUE
 float3 PreviewGlass(MaterialSurface surface, float3 view, float distance)
 {
-    GlassLighting sun = GlassSun(surface, view, PreviewLight(), distance, 1.0);
+    GlassLighting sun = GlassSun(surface, input.viewPosition, view, PreviewLight(), distance, 1.0, 1.0);
     float response = saturate(sun.transmitted) * cb_glass.fResponsiveGlowRange + cb_glass.fResponsiveGlowBase;
     float3 illumination = lerp(sun.illumination, 1.0, response * surface.glow);
     float highlight = sun.highlight + GlassFresnel(surface, view);
@@ -21,7 +21,7 @@ float3 PreviewSolid(MaterialSurface surface, float3 view)
 {
     float3 light = PreviewLight();
     float nDotL = dot(surface.normal, light);
-    float3 illumination = DirectionalColor(nDotL, 1.0, 1.0);
+    float3 illumination = DirectionalColor(nDotL, 1.0, 1.0, 1.0);
     float3 highlight = 0.0;
 #if PS_SHADER_QUALITY_LOW
     float visibility = min(1.0, nDotL * 0.5 + 0.5);

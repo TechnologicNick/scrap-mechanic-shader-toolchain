@@ -1,4 +1,13 @@
 #if SM_FORWARD_PASS
+#if SM_CLUSTERED && PS_SHADER_QUALITY_HIGH
+float3 IndirectLight(float2 uv)
+{
+    float3 indirect = tIndirect.SampleLevel(PointClampClamp_s, uv, 0).rgb;
+    float luminance = dot(indirect, float3(0.299, 0.587, 0.114));
+    return (indirect * 1.13) * (luminance * 0.2 + 1.4);
+}
+#endif
+
 #if PS_PERM_TRANSPARANT_BEHIND
 struct ForwardOutput
 {

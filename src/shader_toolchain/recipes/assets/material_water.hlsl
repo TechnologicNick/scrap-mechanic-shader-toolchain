@@ -81,9 +81,7 @@ ForwardOutput commonPS(MaterialVaryings input)
     float3 illumination = lights.strongest + lights.additive;
 #if PS_SHADER_QUALITY_HIGH
     float distance = length(input.viewPosition);
-    float3 indirect = tIndirect.SampleLevel(PointClampClamp_s, input.screen.xy, 0).rgb;
-    float luminance = dot(indirect, float3(0.299, 0.587, 0.114));
-    indirect = (indirect * 1.13) * (luminance * 0.2 + 1.4);
+    float3 indirect = IndirectLight(input.screen.xy);
     float average = dot(indirect, 1.0 / 3.0);
     float near = min(1.0, (distance + 1.5) * (1.0 / 6.0));
     float range = near * 1.25 + saturate((distance - 6.0) * 0.01);

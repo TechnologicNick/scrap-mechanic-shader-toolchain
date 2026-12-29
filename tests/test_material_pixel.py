@@ -144,3 +144,42 @@ float3 cb_vDirectionalLightDirectionView, cb_vDirectionalLightColor;
     execution = material_execution({"stage": "pixel", "defines": flags}, code)
     assert execution["output_target_components"] == [3, 2]
     assert "tFrame" not in body and "taReflection" not in body
+
+
+def test_shadow_filter_preserves_comparison_gathers_and_offsets() -> None:
+    declarations = """
+float3 cb_vDirectionalLightDirectionWorld;
+float2 cb_vCascadeSize, cb_vCascadePixelSize, cb_vInverseCameraRange;
+float4x4 viewToWorld, cb_arrCascades[4];
+float4 cb_vCascadeSplits;
+float cb_fTransparentUseCascade;
+struct Clouds {
+    float3 vPlanetCenter;
+    float fAtmosphereRadiusSqr;
+    float2 vRawScroll;
+    float fCloudCoveragesInv, fCloudShadowCoveragesInv;
+};
+Clouds cb_clouds;
+Texture2DArray<float4> taCascades : register(t12);
+SamplerComparisonState sShadowSamplerLinear_s : register(s12);
+Texture2D<float> tCloudMap;
+SamplerState LinearWrapWrap_s;
+"""
+    entry = """
+float main(float3 uv : UV0, uint layer : SV_PrimitiveID) : SV_Target {
+    return FilterCascade(uv, layer, 1.0);
+}
+"""
+    flags = ["PS_SHADER_QUALITY_HIGH", "SM_GLASS_PASS"]
+    body = specialize_features(asset("material_shadows.hlsl"), {"test": flags})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(declarations + body + entry, "main", "ps_5_0")
+    graph = ValueGraph()
+    graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    gathers = [v for v in graph.values if v.operation.startswith("gather4_c")]
+    assert len(gathers) == 9
+    assert len({v.operands for v in gathers}) == 1
+    for x in (-2, 0, 2):
+        for y in (-2, 0, 2):
+            name = f"gather4_c_aoffimmi:t12({x},{y},0)" if x or y else "gather4_c:t12("
+            assert any(v.operation.startswith(name) for v in gathers)

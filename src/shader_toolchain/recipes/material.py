@@ -8,6 +8,7 @@ PIXEL_PASSES = (
     "material_visualization",
     "material_surface",
     "material_gbuffer",
+    "material_shadows",
     "material_lighting",
     "material_preview",
     "material_forward",
