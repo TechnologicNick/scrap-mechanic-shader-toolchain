@@ -16,8 +16,7 @@ from .hlsl import (
     hlsl_token_sha256,
     module_variants,
     render_factored_module,
-    resolve_local_includes,
-    semantic_module_variants,
+    load_semantic_variants,
 )
 from .sbc import D3DCompiler, parse_cache, parse_payload, safe_stem
 
@@ -132,16 +131,12 @@ def verify_output(
                     errors.append(
                         f"semantic variant sidecar differs from manifest: {sidecar.name}"
                     )
-        variants = semantic_module_variants(
-            path.read_text(encoding="utf-8", errors="strict"),
+        semantic_modules[relative] = load_semantic_variants(
+            path, semantic_root,
             {
                 shader["selector"]: shader["defines"] for shader in records
             },
         )
-        semantic_modules[relative] = {
-            selector: resolve_local_includes(source, path, semantic_root)
-            for selector, source in variants.items()
-        }
 
     if verify_hlsl_fingerprints and manifest.get("corpus_format_version", 1) >= 2:
         expanded_modules = {

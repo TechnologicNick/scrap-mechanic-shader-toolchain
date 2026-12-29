@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .hlsl import resolve_local_includes, semantic_module_variants
+from .hlsl import load_semantic_variants
 from .reconstruct import ToolchainError
 
 
@@ -46,21 +46,17 @@ def select_semantic_record(
 
 
 def expand_semantic_records(
-    corpus: Path, records: list[dict[str, Any]]
+    corpus: Path, records: list[dict[str, Any]], *, selector: str | None = None
 ) -> dict[str, str]:
     relative_paths = {record["semantic_hlsl_path"] for record in records}
     if len(relative_paths) != 1:
         raise ToolchainError("semantic records do not share one source module")
     module_path = corpus / next(iter(relative_paths))
-    source = module_path.read_text(encoding="utf-8")
-    variants = semantic_module_variants(
-        source,
+    return load_semantic_variants(
+        module_path, corpus / "semantic",
         {record["selector"]: record["defines"] for record in records},
+        selector=selector,
     )
-    return {
-        selector: resolve_local_includes(body, module_path, corpus / "semantic")
-        for selector, body in variants.items()
-    }
 
 
 def materialize_semantic_variant(
@@ -75,7 +71,7 @@ def materialize_semantic_variant(
     record = select_semantic_record(
         records, selector=selector, required_defines=required_defines
     )
-    variants = expand_semantic_records(corpus, records)
+    variants = expand_semantic_records(corpus, records, selector=record["selector"])
     if output.exists():
         raise ToolchainError(f"output path already exists: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)

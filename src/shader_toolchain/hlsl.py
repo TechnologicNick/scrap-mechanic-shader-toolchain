@@ -8,6 +8,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from .features import specialize_features
+
 
 SELECTOR_LINE = re.compile(
     r"(?m)^#(?:if|elif) defined\((SM_SHADER_[0-9A-F]{16})\)\r?$"
@@ -15,6 +17,7 @@ SELECTOR_LINE = re.compile(
 END_MODULE = re.compile(r"(?m)^#endif\r?$")
 FACTORED_MARKER = "// SM_FACTORED_MODULE 1"
 SHARED_MARKER = "// SM_SHARED_MODULE 1"
+FEATURE_MARKER = "// SM_FEATURE_MODULE 1"
 VARIANT_MARKER = re.compile(r"^// SM_VARIANT (SM_SHADER_[0-9A-F]{16}):")
 SELECT_MARKER = re.compile(
     r"^#(if|elif|else)(?: (.*?))? // SM_SELECT: "
@@ -63,9 +66,43 @@ def semantic_module_variants(
     """Expand a shared semantic source or parse a factored semantic module."""
     if SHARED_MARKER not in source:
         return module_variants(source, definitions)
+    if FEATURE_MARKER in source:
+        specialized = specialize_features(source, definitions)
+        return {
+            selector: _definition_preamble(tokens) + specialized[selector]
+            for selector, tokens in definitions.items()
+        }
     return {
         selector: _definition_preamble(tokens) + source
         for selector, tokens in definitions.items()
+    }
+
+
+def load_semantic_variants(
+    path: Path,
+    root: Path,
+    definitions: dict[str, list[str]],
+    *,
+    selector: str | None = None,
+) -> dict[str, str]:
+    """Resolve shared includes once before specializing their feature guards.
+
+    Factored sources still need the complete selector set to validate the
+    dispatch tree, even when only one permutation will be compiled.
+    """
+    source = path.read_text(encoding="utf-8")
+    if SHARED_MARKER in source:
+        if selector is not None:
+            definitions = {selector: definitions[selector]}
+        return semantic_module_variants(
+            resolve_local_includes(source, path, root), definitions
+        )
+    variants = module_variants(source, definitions)
+    if selector is not None:
+        variants = {selector: variants[selector]}
+    return {
+        key: resolve_local_includes(body, path, root)
+        for key, body in variants.items()
     }
 
 

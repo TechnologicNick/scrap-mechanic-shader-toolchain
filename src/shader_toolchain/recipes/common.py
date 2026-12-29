@@ -15,11 +15,9 @@ from tqdm import tqdm
 from ..compare import compare_bytecodes
 from ..hlsl import (
     hlsl_token_sha256,
-    module_variants,
+    load_semantic_variants,
     render_factored_module,
     render_shared_module,
-    semantic_module_variants,
-    resolve_local_includes,
 )
 from ..reflect import ShaderReflector
 from ..sbc import D3DCompiler
@@ -185,9 +183,7 @@ def emit_validated_module(
         newline="\n",
     )
     definitions = {shader["selector"]: shader["defines"] for shader in shaders}
-    expanded = semantic_module_variants(
-        module_path.read_text(encoding="utf-8"), definitions
-    )
+    expanded = load_semantic_variants(module_path, semantic_root, definitions)
     metadata_dir = staging / "metadata" / "semantic-variants"
     metadata_dir.mkdir(parents=True, exist_ok=True)
     (metadata_dir / f"{recipe_name}.json").write_text(
@@ -209,9 +205,7 @@ def emit_validated_module(
     )
     tasks = []
     for index, shader in enumerate(shaders):
-        source = resolve_local_includes(
-            expanded[shader["selector"]], module_path, semantic_root
-        )
+        source = expanded[shader["selector"]]
         tasks.append((index, shader, source))
 
     thread_state = threading.local()

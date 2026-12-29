@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .hlsl import module_variants, resolve_local_includes, semantic_module_variants
+from .hlsl import load_semantic_variants
 from .reconstruct import ToolchainError, repository_root, verify_output
 from .sbc import D3DCompiler
 
@@ -781,16 +781,15 @@ def compile_semantic_shader(
         for record in manifest["shaders"]
         if record.get("semantic_hlsl_path") == relative
     }
-    variants = semantic_module_variants(
-        module_path.read_text(encoding="utf-8"), definitions
-    )
     try:
+        variants = load_semantic_variants(
+            module_path, semantic_root, definitions, selector=shader["selector"]
+        )
         source = variants[shader["selector"]]
     except KeyError as error:
         raise ToolchainError(
             f"semantic module does not contain {shader['selector']}"
         ) from error
-    source = resolve_local_includes(source, module_path, semantic_root)
     profiles = {"pixel": "ps_5_0", "compute": "cs_5_0", "vertex": "vs_5_0"}
     return compiler.compile(
         source, shader["entry_point"], profiles[shader["stage"]]
