@@ -1,9 +1,11 @@
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 
 SamplerState PointClampClamp : register(s1);
 SamplerState LinearClampClamp : register(s6);
 Texture2D<float3> lowResolutionBloom : register(t0);
 Texture2D<float> hierarchicalDepth : register(t1);
+// SM_BINDINGS_END
 
 float3 SampleBloom(float2 uv)
 {

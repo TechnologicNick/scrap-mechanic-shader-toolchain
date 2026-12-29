@@ -1,7 +1,9 @@
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 
 SamplerState LinearClampClamp : register(s6);
 Texture2D<float3> inputColor : register(t0);
+// SM_BINDINGS_END
 
 float3 SampleInput(float2 uv)
 {

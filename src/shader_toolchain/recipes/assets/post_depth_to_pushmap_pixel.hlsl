@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 #include "include/perframe_abi.hlsl"
 
@@ -18,6 +19,7 @@ SamplerState PointClampClamp_s : register(s1);
 SamplerState LinearClampClamp_s : register(s6);
 Texture2D<float> tDepth : register(t0);
 Texture2D<float3> tPrevPushMap : register(t1);
+// SM_BINDINGS_END
 
 float MaximumGatheredDepth(float2 uv)
 {

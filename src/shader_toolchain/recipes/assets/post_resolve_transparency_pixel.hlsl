@@ -1,6 +1,8 @@
+// SM_BINDINGS_BEGIN
 SamplerState PointClampClamp : register(s1);
 Texture2D<float3> accumulatedColor : register(t0);
 Texture2D<float2> accumulatedAlphaWeight : register(t1);
+// SM_BINDINGS_END
 
 float4 mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
 {

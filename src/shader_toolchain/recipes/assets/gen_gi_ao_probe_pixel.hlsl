@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 #include "include/perframe_abi.hlsl"
 
 cbuffer CB_PARAMS : register(b0)
@@ -11,6 +12,7 @@ cbuffer CB_PARAMS : register(b0)
 
 SamplerState PointClampClamp_s : register(s1);
 TextureCubeArray<float4> taCubes : register(t0);
+// SM_BINDINGS_END
 
 struct ProbeResult
 {

@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 cbuffer CB_RECT : register(b0)
 {
     struct
@@ -10,6 +11,7 @@ cbuffer CB_RECT : register(b0)
 }
 
 Texture2D<float> inputDepth : register(t0);
+// SM_BINDINGS_END
 
 float mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
 {

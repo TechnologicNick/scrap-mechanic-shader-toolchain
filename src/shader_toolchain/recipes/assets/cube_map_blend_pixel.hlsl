@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 cbuffer CB_PARAMS : register(b0)
 {
     struct
@@ -10,6 +11,7 @@ cbuffer CB_PARAMS : register(b0)
 SamplerState PointWrapWrap_s : register(s0);
 TextureCubeArray<float3> tA : register(t0);
 TextureCubeArray<float3> tB : register(t1);
+// SM_BINDINGS_END
 
 struct CubeFaces
 {

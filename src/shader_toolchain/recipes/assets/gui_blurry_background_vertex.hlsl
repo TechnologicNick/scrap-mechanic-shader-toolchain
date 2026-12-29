@@ -1,3 +1,6 @@
+// SM_BINDINGS_BEGIN
+// SM_BINDINGS_END
+
 void mainVS(
     float3 position : POSITION0,
     float4 color : COLOR0,

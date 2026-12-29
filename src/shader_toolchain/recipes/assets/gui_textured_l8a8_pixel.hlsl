@@ -1,5 +1,7 @@
+// SM_BINDINGS_BEGIN
 SamplerState guiSampler : register(s3);
 Texture2D<float4> guiTexture : register(t0);
+// SM_BINDINGS_END
 
 float4 mainPS_TexturedL8A8(
     float4 position : SV_Position0,

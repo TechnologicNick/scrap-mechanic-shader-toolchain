@@ -1,3 +1,6 @@
+// SM_BINDINGS_BEGIN
+// SM_BINDINGS_END
+
 #include "include/fullscreen_triangle.hlsl"
 
 struct FullscreenVertexOutput

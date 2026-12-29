@@ -1,10 +1,12 @@
+// SM_BINDINGS_BEGIN
 cbuffer CB_COLOR : register(b0)
 {
-    float4 silhouetteColor;
+    float4 silhouetteColor : packoffset(c0);
 }
 
 SamplerState guiSampler : register(s3);
 Texture2D<float4> guiTexture : register(t0);
+// SM_BINDINGS_END
 
 float4 mainPS(
     float4 position : SV_Position0,

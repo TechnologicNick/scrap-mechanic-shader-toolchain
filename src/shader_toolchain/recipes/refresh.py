@@ -11,12 +11,7 @@ from pathlib import Path
 from ..hlsl import LOCAL_INCLUDE, hlsl_token_sha256, load_semantic_variants
 from ..reconstruct import ToolchainError
 from ..sbc import D3DCompiler
-from . import RECIPES
-
-REGISTRY = {
-    recipe.__name__.removeprefix("apply_").removesuffix("_recipe"): recipe
-    for recipe in RECIPES
-}
+from . import REGISTRY
 
 
 def _consumers(root: Path, changed: set[Path]) -> set[str]:

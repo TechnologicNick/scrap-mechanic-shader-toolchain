@@ -1,11 +1,13 @@
+// SM_BINDINGS_BEGIN
 cbuffer CB_TEXTURE_DATA : register(b0)
 {
-    float4 backgroundColor;
-    float arrayIndex;
+    float4 backgroundColor : packoffset(c0);
+    float arrayIndex : packoffset(c1);
 }
 
 SamplerState guiSampler : register(s3);
 Texture2D<float4> guiTexture : register(t0);
+// SM_BINDINGS_END
 
 float4 mainPS_TexturedBackground(
     float4 position : SV_Position0,

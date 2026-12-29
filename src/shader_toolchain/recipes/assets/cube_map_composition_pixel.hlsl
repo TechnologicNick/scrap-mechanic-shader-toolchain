@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 #include "include/perframe_abi.hlsl"
 
 SamplerState PointClampClamp_s : register(s1);
@@ -6,10 +7,13 @@ Texture2D<float4> tSkyColorMap : register(t0);
 Texture2D<float4> tLightColorMap : register(t1);
 Texture2DArray<float4> tSky : register(t2);
 Texture2DArray<float4> tDetail : register(t3);
+// SM_BINDINGS_END
+
+#include "include/luminance.hlsl"
 
 float3 DetailLighting(float3 detail)
 {
-    float luminance = dot(detail, float3(0.299, 0.587, 0.114));
+    float luminance = Luminance(detail);
     return tLightColorMap.Sample(
         LinearWrapClamp_s, float2(cb_fTimeOfDay, luminance * 0.5 + 0.5)
     ).rgb;

@@ -1,19 +1,18 @@
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 
 SamplerState PointClampClamp : register(s1);
 Texture2D<float4> colorTexture : register(t0);
 Texture2D<float4> depthTexture : register(t1);
+// SM_BINDINGS_END
+
+#include "include/luminance.hlsl"
 
 float ViewDepth(float2 uv)
 {
     float deviceDepth = depthTexture.Sample(PointClampClamp, uv).r;
     return cb_xViewToProjection._m23
         / (cb_xViewToProjection._m22 + deviceDepth);
-}
-
-float Luminance(float3 color)
-{
-    return dot(color, float3(0.298999995, 0.587000012, 0.114));
 }
 
 float FocusResponse(float viewDepth, float ring)

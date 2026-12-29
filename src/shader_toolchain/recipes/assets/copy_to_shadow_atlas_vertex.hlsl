@@ -1,3 +1,6 @@
+// SM_BINDINGS_BEGIN
+// SM_BINDINGS_END
+
 void mainVS(
     float4 rectangle : RECT0,
     uint vertexId : SV_VertexID0,

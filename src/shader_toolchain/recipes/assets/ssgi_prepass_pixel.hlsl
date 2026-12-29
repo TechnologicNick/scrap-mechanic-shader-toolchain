@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 #include "include/perframe_abi.hlsl"
 #include "include/hdr_abi.hlsl"
@@ -6,6 +7,7 @@ SamplerState PointClampClamp_s : register(s1);
 Texture2D<float3> tColor : register(t0);
 Texture2D<float> tGlow : register(t1);
 Texture2D<float> tHzb : register(t2);
+// SM_BINDINGS_END
 
 struct WeightedColor
 {

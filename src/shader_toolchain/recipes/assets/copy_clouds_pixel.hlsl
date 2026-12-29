@@ -1,8 +1,10 @@
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 
 SamplerState LinearClampClamp : register(s6);
 Texture2D<float4> inputClouds : register(t0);
 Texture2D<float> screenNoise : register(t1);
+// SM_BINDINGS_END
 
 float4 SampleClouds(float2 uv)
 {

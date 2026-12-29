@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 cbuffer CB_PARAMS : register(b0)
 {
     struct
@@ -10,6 +11,7 @@ cbuffer CB_PARAMS : register(b0)
 SamplerState PointClampClamp : register(s1);
 Texture2D<float4> firstInput : register(t0);
 Texture2D<float4> secondInput : register(t1);
+// SM_BINDINGS_END
 
 float4 mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
 {

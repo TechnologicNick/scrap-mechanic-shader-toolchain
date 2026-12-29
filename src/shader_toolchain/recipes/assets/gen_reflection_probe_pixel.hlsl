@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 cbuffer CB_PARAMS : register(b0)
 {
     struct
@@ -25,8 +26,9 @@ TextureCubeArray<float4> probeTexture : register(t0);
 TextureCube<float4> probeTexture : register(t0);
 #endif
 #endif
+// SM_BINDINGS_END
 
-static const float3 LUMINANCE_WEIGHTS = float3(0.299, 0.587, 0.114);
+#include "include/luminance.hlsl"
 
 // sqrt((sampleIndex + 0.5) / 32), retained at the precision recovered from
 // DXBC so the unrolled loop uses the shipped hemisphere elevations.
@@ -139,7 +141,7 @@ float4 SampleProbeLinear(float3 direction)
 
 float SampleWeight(float4 sampleValue, float accumulatedAlpha)
 {
-    float luminance = dot(sampleValue.rgb, LUMINANCE_WEIGHTS);
+    float luminance = Luminance(sampleValue.rgb);
     float luminanceCubed = luminance * luminance * luminance;
     float alphaFade = saturate(accumulatedAlpha * (1.0 / 128.0));
     alphaFade = 1.0 - alphaFade * alphaFade;

@@ -1,11 +1,13 @@
+// SM_BINDINGS_BEGIN
 cbuffer CB_VIEWPORT : register(b0)
 {
-    float4 viewportMixFactor;
+    float4 viewportMixFactor : packoffset(c0);
 }
 
 SamplerState guiSampler : register(s3);
 Texture2D<float4> foregroundTexture : register(t0);
 Texture2D<float4> blurredBackgroundTexture : register(t1);
+// SM_BINDINGS_END
 
 float4 mainPS(
     float4 position : SV_Position0,

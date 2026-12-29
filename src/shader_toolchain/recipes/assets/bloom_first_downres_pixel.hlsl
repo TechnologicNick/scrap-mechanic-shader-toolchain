@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 #include "include/perframe_abi.hlsl"
 #include "include/hdr_abi.hlsl"
@@ -7,6 +8,7 @@ SamplerState LinearClamp : register(s6);
 Texture2D<float3> colorTexture : register(t0);
 Texture2D<float> glowTexture : register(t1);
 Texture2D<float> hierarchicalDepth : register(t2);
+// SM_BINDINGS_END
 
 struct BloomSample
 {

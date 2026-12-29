@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 cbuffer CB_PARAMS : register(b0)
 {
     struct
@@ -12,6 +13,7 @@ cbuffer CB_PARAMS : register(b0)
 
 SamplerState LinearClampClamp : register(s6);
 Texture2D<float4> inputTexture : register(t0);
+// SM_BINDINGS_END
 
 float4 mainPS(
     float4 position : SV_Position0, float2 unscaledUv : UNSCALED_UV0

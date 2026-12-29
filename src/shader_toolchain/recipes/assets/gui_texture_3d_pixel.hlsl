@@ -1,5 +1,7 @@
+// SM_BINDINGS_BEGIN
 SamplerState guiSampler : register(s3);
 Texture3D<float4> guiVolume : register(t0);
+// SM_BINDINGS_END
 
 float4 mainPS(
     float4 position : SV_Position0,

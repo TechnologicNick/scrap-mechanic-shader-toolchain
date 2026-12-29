@@ -1,9 +1,11 @@
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 #include "include/perframe_abi.hlsl"
 
 SamplerState PointClampClamp_s : register(s1);
 Texture2D<float4> tLight : register(t0);
 Texture2D<float4> tDepth : register(t1);
+// SM_BINDINGS_END
 
 float FogCurve(float coordinate, float falloff, float minimumFalloff)
 {

@@ -1,5 +1,8 @@
-#include "include/fullscreen_triangle.hlsl"
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
+// SM_BINDINGS_END
+
+#include "include/fullscreen_triangle.hlsl"
 
 struct VertexOutput
 {

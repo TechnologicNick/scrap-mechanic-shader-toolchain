@@ -1,7 +1,9 @@
+// SM_BINDINGS_BEGIN
 #include "post_fxaa_abi.hlsl"
 
 SamplerState PointClampClamp : register(s1);
 Texture2D<float4> inputColor : register(t0);
+// SM_BINDINGS_END
 
 static const float BLUR_WEIGHTS[11] =
 {
