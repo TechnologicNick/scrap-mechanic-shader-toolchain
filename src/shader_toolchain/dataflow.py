@@ -49,6 +49,15 @@ class Slice:
     loops: int
 
 
+@dataclass
+class _Scope:
+    kind: str
+    predicate: int | None
+    before: dict[str, int]
+    taken: dict[str, int] | None = None
+    then_returned: bool = False
+
+
 class ValueGraph:
     """One value-numbering arena for the original and the recompiled program."""
 
@@ -239,9 +248,28 @@ class _Trace:
                     value = self.node("precise", value)
                 self.registers[f"{base}.{lane}"] = value
 
+    def _results(self) -> dict[str, int]:
+        return {
+            self.outputs.get(key, key): value
+            for key, value in self.registers.items()
+            if key.startswith(("o", "discard"))
+        }
+
+    def _merge(
+        self, predicate: int, yes: dict[str, int], no: dict[str, int], operation: str = "movc"
+    ) -> dict[str, int]:
+        result = {}
+        for key in yes.keys() | no.keys():
+            a = yes.get(key, self.graph.undefined)
+            b = no.get(key, self.graph.undefined)
+            result[key] = a if a == b else self.node(operation, predicate, a, b)
+        return result
+
     def run(self, assembly: str) -> Slice:
         section = ""
-        stack = []
+        stack: list[_Scope] = []
+        exits: list[tuple[list[tuple[int, bool]], dict[str, int]]] = []
+        returned = False
         discarded = 0
         for line in assembly.strip("\0").splitlines():
             line = line.strip()
@@ -255,6 +283,8 @@ class _Trace:
                 elif section:
                     self._signature(line, section)
                 continue
+            if returned and line not in ("else", "endif", "ret"):
+                raise ValueError("unexpected instruction after return")
             if line.startswith(("dcl_immediateConstantBuffer", "{")):
                 row = self.tables.get("icb", 0)
                 for lane, literal in zip(LANES, re.findall(r"0x[0-9a-fA-F]+", line), strict=True):
@@ -263,12 +293,24 @@ class _Trace:
             elif line.startswith("dcl_indexableTemp"):
                 name, rows = line.split()[1].rstrip("],").split("[")
                 self.tables[name] = int(rows)
-            elif line.startswith(("dcl_", "vs_5_", "ps_5_")) or line == "ret":
+            elif line.startswith(("dcl_", "vs_5_", "ps_5_")):
                 section = ""
                 continue
+            elif line == "ret":
+                # FXC can lower the same source to an if/else or to an early
+                # return followed by a write to the same output. A terminated
+                # arm never supplies registers to the following instructions.
+                if stack and not returned:
+                    path = []
+                    for scope in stack:
+                        if scope.kind != "if" or scope.predicate is None:
+                            raise ValueError("return inside a loop")
+                        path.append((scope.predicate, scope.taken is None))
+                    exits.append((path, self._results()))
+                returned = True
             elif line == "loop":
                 self.loops += 1
-                stack.append(("loop", None, self.registers.copy(), None))
+                stack.append(_Scope("loop", None, self.registers.copy()))
             elif line.startswith(("breakc_", "if_", "discard_")):
                 op, condition = line.split()
                 predicate = self._source(condition, 1)[0]
@@ -280,37 +322,49 @@ class _Trace:
                 elif op.startswith("breakc"):
                     if not stack:
                         raise ValueError("break outside a mask loop")
-                    kind, prior, before, _ = stack.pop()
-                    if kind != "loop" or prior is not None or before != self.registers:
+                    scope = stack[-1]
+                    if (scope.kind != "loop" or scope.predicate is not None
+                            or scope.before != self.registers):
                         raise ValueError("expected a head-tested mask loop")
-                    stack.append((kind, predicate, before, None))
+                    scope.predicate = predicate
                 else:
-                    stack.append(("if", predicate, self.registers.copy(), None))
+                    stack.append(_Scope("if", predicate, self.registers.copy()))
             elif line == "else":
-                if not stack or stack[-1][0] != "if" or stack[-1][3] is not None:
+                if not stack or stack[-1].kind != "if" or stack[-1].taken is not None:
                     raise ValueError("unmatched else")
-                kind, predicate, before, _ = stack.pop()
-                stack.append((kind, predicate, before, self.registers))
-                self.registers = before.copy()
+                scope = stack[-1]
+                scope.taken = self.registers
+                scope.then_returned = returned
+                self.registers = scope.before.copy()
+                returned = False
             elif line in ("endloop", "endif"):
-                if not stack or "end" + stack[-1][0] != line:
+                if not stack or "end" + stack[-1].kind != line:
                     raise ValueError(f"unmatched {line}")
-                kind, predicate, before, taken = stack.pop()
-                if predicate is None:
+                scope = stack.pop()
+                if scope.predicate is None:
                     raise ValueError("missing loop test")
-                yes, no = (self.registers, before) if taken is None else (taken, self.registers)
-                for key in yes.keys() | no.keys():
-                    a = yes.get(key, self.graph.undefined)
-                    b = no.get(key, self.graph.undefined)
-                    merge = "iteration" if kind == "loop" else "movc"
-                    self.registers[key] = a if a == b else self.node(merge, predicate, a, b)
+                if scope.taken is None:
+                    yes, no = self.registers, scope.before
+                    yes_done, no_done = returned, False
+                else:
+                    yes, no = scope.taken, self.registers
+                    yes_done, no_done = scope.then_returned, returned
+                returned = yes_done and no_done
+                if yes_done or no_done:
+                    self.registers = no if yes_done else yes
+                else:
+                    operation = "iteration" if scope.kind == "loop" else "movc"
+                    self.registers = self._merge(scope.predicate, yes, no, operation)
             else:
                 self._instruction(line)
         if stack:
             raise ValueError("unclosed control flow")
-        outputs = {
-            self.outputs.get(key, key): value
-            for key, value in self.registers.items()
-            if key.startswith(("o", "discard"))
-        }
+        outputs = self._results()
+        # Earlier exits take precedence. An inner return only wins if every
+        # enclosing condition led to it. Otherwise retain the continuation.
+        for path, values in reversed(exits):
+            for predicate, taken in reversed(path):
+                yes, no = (values, outputs) if taken else (outputs, values)
+                values = self._merge(predicate, yes, no)
+            outputs = values
         return Slice(outputs, self.loops)

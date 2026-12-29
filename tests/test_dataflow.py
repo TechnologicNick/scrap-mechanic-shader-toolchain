@@ -61,6 +61,48 @@ mov o0.xy, r2.xyxx
     assert result.outputs["discard0"] == result.outputs["o0.x"]
 
 
+def test_early_return_preserves_outputs_and_drops_dead_register_writes() -> None:
+    g = ValueGraph()
+    early = g.trace("""\
+mov r0.x, v2.x
+if_nz v0.x
+  mov o0.x, v1.x
+  mov r0.x, v3.x
+  ret
+endif
+mov o0.x, r0.x
+ret
+""")
+    assert early == g.trace("movc o0.x, v0.x, v1.x, v2.x")
+    assert early != g.trace("mov o0.x, v2.x")
+
+
+def test_nested_else_return_keeps_both_conditions_and_discard() -> None:
+    g = ValueGraph()
+    result = g.trace("""\
+if_nz v0.x
+  if_nz v0.y
+    mov r0.x, v3.x
+  else
+    mov o0.x, v1.x
+    discard_nz v1.y
+    ret
+  endif
+endif
+mov o0.x, v2.x
+ret
+""")
+    assert g.format(result.outputs["o0.x"]) == "movc(v0.x, movc(v0.y, v2.x, v1.x), v2.x)"
+    assert g.format(result.outputs["discard0"]) == (
+        "movc(v0.x, movc(v0.y, undefined, v1.y), undefined)"
+    )
+
+
+def test_unmodeled_early_loop_exit_is_rejected() -> None:
+    with pytest.raises(ValueError, match="return inside a loop"):
+        ValueGraph().trace("loop\nbreakc_z v0.x\nret\nendloop")
+
+
 def test_dot_broadcast_and_dynamic_index_difference() -> None:
     g = ValueGraph()
     a = g.trace("dp3 o0.xw, cb4[v2.x + 1].zyxx, v1.xyzz")
