@@ -1278,6 +1278,8 @@ public:
             constants[4] = 0.25f;
         } else if (options_.fixture == "push-map" && binding.slot == 12) {
             constants[7 * 4 + 3] = 1.0f / float(30 + case_index % 120);
+        } else if (compute_fixture::is_hzb(options_)) {
+            compute_fixture::hzb_constants(constants.data(), binding, case_index, options_);
         } else if (options_.fixture == "depth-bounds") {
             compute_fixture::bounds_constants(constants.data(), binding, case_index);
         } else if (options_.fixture == "auto-hdr" && binding.slot == 9) {
@@ -2083,6 +2085,12 @@ int main(int argc, char** argv) {
             std::string pattern;
             for (size_t resource = 0; resource < inputs.size(); ++resource) {
                 const auto& texture = options.textures[resource];
+                if (compute_fixture::is_hzb(options)) {
+                    pattern = options.fixture;
+                    compute_fixture::hzb_texture(inputs[resource], index, texture, random, options);
+                    runner.update_input(resource, inputs[resource]);
+                    continue;
+                }
                 if (options.fixture == "depth-bounds") {
                     pattern = options.fixture;
                     compute_fixture::bounds_depth(inputs[resource], index, texture);
@@ -2182,6 +2190,8 @@ int main(int argc, char** argv) {
                     std::fill(values.begin(), values.end(), 0u);
                 } else if (profile == StructuredInputProfile::volumetric) {
                     fill_volumetric_grid(values, index, options);
+                } else if (profile == StructuredInputProfile::main_light && compute_fixture::is_hzb(options)) {
+                    compute_fixture::hzb_clusters(values, index);
                 } else if (profile == StructuredInputProfile::main_light && is_indirect_light(options)) {
                     fill_indirect_clusters(values, index);
                 } else if (profile == StructuredInputProfile::main_light) {

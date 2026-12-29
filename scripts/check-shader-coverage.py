@@ -546,6 +546,37 @@ CMP_DEPTH_BOUNDS_PROBES = [
      "bounds[cb_index.uIndex].maximum;", "bounds[0].maximum;"),
 ]
 
+CMP_HZB_HDR_PROBES = [
+    ("first depth", "SM_SHADER_4908E9B95158A6C5",
+     "EncodeAoDepth(depth.x)", "EncodeAoDepth(reducedDepth)"),
+    ("second reduction", "SM_SHADER_D9DEA4D0621AE507",
+     "TileQuad(thread.xy, 16, 2)", "TileQuad(thread.xy, 16, 1)"),
+    ("export", "SM_SHADER_68A941325041020F", "min(depth, exported)", "depth"),
+    ("color history crop", "SM_SHADER_C54E0D6FA461FCC4",
+     "min(basePixel, cb_vuPrevMaxPixel)", "min(basePixel, cb_vuMaxPixel)"),
+    ("dark patches", "SM_SHADER_C54E0D6FA461FCC4", "1.0 / 3.0) <= 0.1", "1.0 / 3.0) <= 0.01"),
+    ("bright patches", "SM_SHADER_C54E0D6FA461FCC4", "maximum >= 0.75", "maximum >= 1.0"),
+    ("HDR depth", "SM_SHADER_315E4C847783661C", "0.25 / 800.0", "0.25 / 600.0"),
+    ("spot mask", "SM_SHADER_BD29541C36A0A75E", "0x00ff0000u", "0x00010000u"),
+    ("last spot", "SM_SHADER_E6C12AC8E77A6F23",
+     "if (!spot.uEnabled)", "if (!spot.uEnabled || id == 254)"),
+    ("disabled", "SM_SHADER_BD29541C36A0A75E",
+     "if (!spot.uEnabled) return;", "if (spot.uEnabled == 2) return;"),
+    ("out of range", "SM_SHADER_BD29541C36A0A75E",
+     "distance * spot.fRcpRange <= 1.0", "distance * spot.fRcpRange <= 200.0"),
+    ("cone cutoff", "SM_SHADER_E6C12AC8E77A6F23", "cone > 0.0", "cone >= 0.0"),
+    ("shadow mip", "SM_SHADER_C54E5FB116E7A835", "4096.0;", "1024.0;"),
+    ("two depths", "SM_SHADER_4D94960A680BD9F1",
+     "ShadowFeedback(basePixel, depth.xz)", "ShadowFeedback(basePixel, depth.xy)"),
+    ("spot distance", "SM_SHADER_602BC59B4859E30D", "(-1.0 / 256.0)", "(-1.0 / 128.0)"),
+    ("shadow point count", "SM_SHADER_E6C12AC8E77A6F23", "9 + 3 * id], 1", "9 + 3 * id], 2"),
+    ("cluster depth", "SM_SHADER_BD29541C36A0A75E", "float slice = depth *", "float slice = 0.0 *"),
+    ("far limit", "SM_SHADER_E6C12AC8E77A6F23",
+     "depth.x < cb_cluster.fClusterMaxFarLights", "depth.x < 0.5 * cb_cluster.fClusterMaxFarLights"),
+    ("ortho shift", "SM_SHADER_4D94960A680BD9F1",
+     "corner + cb_vViewTranslate", "corner - cb_vViewTranslate"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -572,6 +603,7 @@ PROBES = {
     "cmp_water_normal": CMP_WATER_NORMAL_PROBES,
     "cmp_normal_mips": CMP_NORMAL_MIPS_PROBES,
     "cmp_depth_bounds": CMP_DEPTH_BOUNDS_PROBES,
+    "cmp_hzb_hdr": CMP_HZB_HDR_PROBES,
 }
 
 

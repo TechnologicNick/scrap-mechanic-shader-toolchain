@@ -1,4 +1,4 @@
-#if SM_DEFERRED_LIGHT || SM_CLUSTERED || VS_CLUSTER_LIGHT || SM_INDIRECT_CLUSTER || (PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE && PS_REFLECTION_MULTI)
+#if SHADOW_FEEDBACK || SM_DEFERRED_LIGHT || SM_CLUSTERED || VS_CLUSTER_LIGHT || SM_INDIRECT_CLUSTER || (PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE && PS_REFLECTION_MULTI)
 // Each voxel holds a header followed by 32 bitsets. The four bytes of the
 // header describe ambient, point, spot and reflection words respectively.
 struct MaterialCluster
@@ -25,7 +25,7 @@ MaterialCluster FindClusterByUv(float2 uv, float depth)
     return cluster;
 }
 
-#if !SM_DEFERRED_LIGHT && !SM_PARTICLES && !SM_INDIRECT_CLUSTER
+#if !SHADOW_FEEDBACK && !SM_DEFERRED_LIGHT && !SM_PARTICLES && !SM_INDIRECT_CLUSTER
 MaterialCluster FindMaterialCluster(MaterialVaryings input, float depth)
 {
     float2 uv = input.screen.xy;
