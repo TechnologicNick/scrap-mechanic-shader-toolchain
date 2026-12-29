@@ -10,6 +10,7 @@ from functools import cache
 from pathlib import Path
 
 from shader_toolchain.dataflow import TraceComparison, compare_traces
+from shader_toolchain.hlsl import SharedModule
 from shader_toolchain.library import SourceLibrary
 from shader_toolchain.materialize import (
     expand_semantic_records,
@@ -52,6 +53,16 @@ def check_one(job: tuple[Path, dict, str]) -> dict:
     }
 
 
+def sources_for(args: argparse.Namespace, name: str, selected: list[dict]) -> dict[str, str]:
+    if args.library:
+        return {s["selector"]: args.library.read(s["selector"]) for s in selected}
+    if args.shared:
+        module = SharedModule.read(args.shared, name)
+        return {s["selector"]: module.compiler_source(s["defines"]) for s in selected}
+    key = selected[0]["selector"] if len(selected) == 1 else None
+    return expand_semantic_records(args.corpus, args.records[name], selector=key)
+
+
 def batch(args: argparse.Namespace) -> int:
     # Each worker owns a compiler and a value graph. Expand shared headers
     # once per module and release the graphs in the workers after comparison.
@@ -67,10 +78,7 @@ def batch(args: argparse.Namespace) -> int:
             ]
             if not selected:
                 raise ToolchainError(f"{name} has no matching SM5 shaders")
-            if args.library:
-                sources = {s["selector"]: args.library.read(s["selector"]) for s in selected}
-            else:
-                sources = expand_semantic_records(args.corpus, records)
+            sources = sources_for(args, name, selected)
             work = (
                 (args.corpus / s["dxbc_path"], s, sources[s["selector"]])
                 for s in selected
@@ -100,9 +108,7 @@ def inspect_one(args: argparse.Namespace) -> int:
         records, selector=args.selector, required_defines=args.define
     )
     selector = shader["selector"]
-    source = args.library.read(selector) if args.library else expand_semantic_records(
-        args.corpus, records, selector=selector
-    )[selector]
+    source = sources_for(args, args.module[0], [shader])[selector]
     fields, traces = compare(args.corpus / shader["dxbc_path"], shader, source)
     graph, before, after = traces.graph, traces.before, traces.after
     print(selector, shader["stage"], shader["entry_point"])
@@ -139,7 +145,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path)
     parser.add_argument("module", nargs="*")
-    parser.add_argument("--library", type=Path, help="trace standalone files from sm-shaders export")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--library", type=Path, help="trace standalone files from sm-shaders export")
+    inputs.add_argument(
+        "--shared", type=Path, metavar="DIR",
+        help="compile shared modules directly from DIR with the original definitions and entry points",
+    )
     parser.add_argument("--selector")
     parser.add_argument("--define", action="append")
     parser.add_argument("--lane", help="inspect one result, e.g. SV_TARGET0.x, discard0, u0 or g0")

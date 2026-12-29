@@ -73,6 +73,25 @@ def test_batch_trace_exit_code_and_report_flag_the_changed_channel(tmp_path) -> 
     assert after["changed_lanes"] == ["SV_TARGET0.z"]
     assert not after["abi_differences"]
 
+    # A directly compiled source tree can be extracted from an archive
+    # independently of the corpus. Let FXC select the branch in its include.
+    unpacked = tmp_path / "shared"
+    unpacked.mkdir()
+    (unpacked / "colors.hlsl").write_text('// SM_SHARED_MODULE 1\n#include "shade.hlsl"\n')
+    (unpacked / "shade.hlsl").write_text(
+        "#if BLUE\n" + baseline + "\n#else\n" + baseline.replace("1,2,3", "7,2,3") + "\n#endif\n"
+    )
+    args = [sys.executable, script, tmp_path, "colors", "--shared", unpacked]
+    result = subprocess.run(
+        [*args, "--all", "--jobs", "1", "--report", report], capture_output=True, text=True,
+    )
+    assert result.returncode == 2, result.stderr
+    first, second = json.loads(report.read_text())
+    assert first["changed_lanes"] == ["SV_TARGET0.x"] and second["passed"]
+    result = subprocess.run([*args, "--define", "BLUE"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "SV_TARGET0.z" in result.stdout
+
 
 def test_source_modifiers_only_cancel_adjacent_negations() -> None:
     g = ValueGraph()

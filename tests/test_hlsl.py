@@ -5,6 +5,7 @@ import pytest
 
 from shader_toolchain.hlsl import (
     HlslFormatError,
+    SharedModule,
     hlsl_token_sha256,
     hlsl_tokens,
     load_semantic_variants,
@@ -110,6 +111,31 @@ def test_local_include_resolver_rejects_cycles(tmp_path) -> None:
 
     with pytest.raises(HlslFormatError, match="cyclic semantic include"):
         resolve_local_includes(module.read_text(), module, root)
+
+
+def test_shared_snapshot_only_contains_reachable_files_and_keeps_guards(tmp_path):
+    root = tmp_path / "semantic"
+    inc = root / "include"
+    inc.mkdir(parents=True)
+    (root / "unused.hlsl").write_text("unused")
+    (root / "module.hlsl").write_text(render_shared_module(
+        "module", '// SM_FEATURE_MODULE 1\n#include "include/first.hlsl"\n',
+    ))
+    (inc / "first.hlsl").write_text('#include "second.hlsl"\n#if LEVEL == 2\nfloat val;\n#endif')
+    (inc / "second.hlsl").write_text("float helper;")
+    snapshot = SharedModule.read(root, "module")
+    assert list(snapshot.files) == ["module.hlsl", "include/first.hlsl", "include/second.hlsl"]
+    assert snapshot.links["include/first.hlsl"] == {"second.hlsl": "include/second.hlsl"}
+    assert '#include "second.hlsl"' in snapshot.files["include/first.hlsl"]
+    src = snapshot.compiler_source(["PIXEL_SHADER", "LEVEL=2"])
+    assert "#define PIXEL_SHADER 1\n#define LEVEL 2" in src and "#include" not in src
+    assert "float helper;\n#if LEVEL == 2" in src
+
+    (inc / "first.hlsl").write_text(f'#include "{(inc / "second.hlsl").as_posix()}"')
+    with pytest.raises(HlslFormatError, match="non-portable include"):
+        SharedModule.read(root, "module")
+    with pytest.raises(HlslFormatError, match="invalid shared module"):
+        SharedModule.read(root, "../other")
 
 
 def test_includes_are_read_once_per_load_and_specialized_per_selector(tmp_path, monkeypatch):

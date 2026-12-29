@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import posixpath
 import re
 from collections import defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -472,11 +474,14 @@ class _LocalIncludes:
         self.root = root.resolve()
         self.paths: dict[Path, Path] = {}
         self.contents: dict[Path, str] = {}
+        self.files: dict[Path, str] = {}
 
     def expand(self, source: str) -> str:
         return self._expand(source, self.module, {self.module})
 
     def _expand(self, source: str, path: Path, stack: set[Path]) -> str:
+        self.files[path] = source
+
         def replace(match: re.Match[str]) -> str:
             local = path.parent / match[1]
             if local not in self.paths:
@@ -501,3 +506,46 @@ class _LocalIncludes:
 def resolve_local_includes(source: str, source_path: Path, root: Path) -> str:
     """Inline quoted includes while preventing paths from escaping the corpus."""
     return _LocalIncludes(source_path, root).expand(source)
+
+
+@dataclass(frozen=True)
+class SharedModule:
+    """A portable snapshot of one feature module and its transitive includes."""
+
+    files: dict[str, str]
+    links: dict[str, dict[str, str]]
+    expanded: str
+
+    @classmethod
+    def read(cls, root: Path, name: str) -> SharedModule:
+        if not re.fullmatch(r"[a-zA-Z0-9_]+", name):
+            raise HlslFormatError(f"invalid shared module name: {name!r}")
+        root = root.resolve()
+        module = root / f"{name}.hlsl"
+        includes = _LocalIncludes(module, root)
+        if includes.module != module:
+            raise HlslFormatError(f"shared module is a link: {module}")
+        source = module.read_text(encoding="utf-8")
+        if SHARED_MARKER not in source:
+            raise HlslFormatError(f"{module} needs to be refreshed as a shared module")
+        expanded = includes.expand(source)
+        files = {}
+        links: dict[str, dict[str, str]] = {}
+        for path, body in includes.files.items():
+            relative = path.relative_to(root).as_posix()
+            if path.suffix.lower() not in {".h", ".hlsl", ".hlsli"}:
+                raise HlslFormatError(f"expected shader source: {relative}")
+            files[relative] = body
+            links[relative] = {}
+            for literal in LOCAL_INCLUDE.findall(body):
+                # Check that a relative include still finds the same file after copying.
+                local = posixpath.join(posixpath.dirname(relative), literal.replace("\\", "/"))
+                target = includes.paths[path.parent / literal].relative_to(root).as_posix()
+                if posixpath.normpath(local) != target:
+                    raise HlslFormatError(f"non-portable include in {relative}: {literal}")
+                links[relative][literal] = target
+        return cls(files, links, expanded)
+
+    def compiler_source(self, defines: list[str]) -> str:
+        """Let FXC handle all feature guards, helper calls and unused resources."""
+        return _definition_preamble(defines) + self.expanded
