@@ -102,3 +102,30 @@ def test_select_compute_shader_finds_semantic_compute_variant() -> None:
     shader = select_compute_shader(manifest, "cmp_water_normal")
 
     assert shader["selector"] == "SM_SHADER_COMPUTE"
+
+
+@pytest.mark.parametrize(("inputs", "lookup"), [
+    ("float2 uv : UV0, float2 unscaled : UNSCALED_UV0", "uv + unscaled"),
+    ("float2 uv : UV0, float2 unscaled : UNSCALED_UV0", "unscaled"),
+    ("float2 unscaled : UNSCALED_UV0", "unscaled"),
+    ("float2 uv : UV0", "uv"),
+])
+def test_fullscreen_vertex_supplies_the_physical_pair_read_by_the_pixel(inputs, lookup):
+    from shader_toolchain.gpu_fuzz import fullscreen_uv_vertex
+    from shader_toolchain.reflect import check_stage_linkage
+    from shader_toolchain.sbc import D3DCompiler
+
+    compiler = D3DCompiler()
+    pixel = compiler.compile(
+        f"float2 shade(float4 p : SV_Position, {inputs}) : SV_Target0 {{ return {lookup}; }}",
+        "shade", "ps_5_0",
+    )
+    vertex = fullscreen_uv_vertex(compiler, pixel)
+    check_stage_linkage(vertex, pixel)
+    if "UNSCALED_UV0" in inputs and "uv : UV0" in inputs:
+        separate = compiler.compile("""
+            void test(out float4 p : SV_Position, out float4 uv : UV0,
+                      out float4 unscaled : UNSCALED_UV0) { p = uv = unscaled = 1; }
+        """, "test", "vs_5_0")
+        with pytest.raises(ValueError, match="fixture does not supply"):
+            check_stage_linkage(separate, pixel)

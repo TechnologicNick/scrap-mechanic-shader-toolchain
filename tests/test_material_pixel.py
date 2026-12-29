@@ -3,13 +3,12 @@ import pytest
 from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.features import specialize_features
 from shader_toolchain.material_fixture import (
-    check_material_linkage,
     material_execution,
     material_vertex,
 )
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.material import CLUTTER_PASSES, PIXEL_PASSES
-from shader_toolchain.reflect import ShaderReflector
+from shader_toolchain.reflect import ShaderReflector, check_stage_linkage
 from shader_toolchain.sbc import D3DCompiler
 
 
@@ -53,7 +52,7 @@ SamplerState LinearClampClamp_s : register(s6);
     body = specialize_features(source, {"test": [*flags, "SM_CLUTTER"]})["test"]
     compiler = D3DCompiler()
     code = compiler.compile(body, "commonPS", "ps_5_0")
-    check_material_linkage(material_vertex(compiler, flags, "main_clutter"), code)
+    check_stage_linkage(material_vertex(compiler, flags, "main_clutter"), code)
     graph = ValueGraph()
     trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
     discard = graph.format(trace.outputs["discard0"], 8)
@@ -111,11 +110,11 @@ def test_fixture_uses_the_same_interpolator_registers_as_the_pixel_shader() -> N
     ]
     pixel = material_pixel(*flags)
     vertex = material_vertex(D3DCompiler(), flags)
-    check_material_linkage(vertex, pixel)
+    check_stage_linkage(vertex, pixel)
     flags.remove("TRANSFER_UV0")
     # UV1 would shift from zw to xy even though the semantic name survives.
     with pytest.raises(ValueError, match="UV1"):
-        check_material_linkage(material_vertex(D3DCompiler(), flags), pixel)
+        check_stage_linkage(material_vertex(D3DCompiler(), flags), pixel)
 
 
 def test_fixture_preserves_volume_textures_and_exercises_clustered_lights() -> None:
@@ -159,7 +158,7 @@ cbuffer CB_PASS : register(b13) { uint4 vPass; float3 vLight0Color, vLight1Color
     body = specialize_features(source, {"test": flags})["test"]
     compiler = D3DCompiler()
     code = compiler.compile(body, "commonPS", "ps_5_0")
-    check_material_linkage(material_vertex(compiler, flags), code)
+    check_stage_linkage(material_vertex(compiler, flags), code)
     execution = material_execution({"stage": "pixel", "defines": flags}, code)
     profiles = {b["slot"]: b["profile"] for b in execution["constant_buffers"]}
     assert profiles == {0: "material-color", 3: "material", 12: "material", 13: "material"}
@@ -215,7 +214,7 @@ float3 cb_vDirectionalLightDirectionView, cb_vDirectionalLightColor;
     body = specialize_features(source, {"test": flags})["test"]
     compiler = D3DCompiler()
     code = compiler.compile(body, "commonPS", "ps_5_0")
-    check_material_linkage(material_vertex(compiler, flags), code)
+    check_stage_linkage(material_vertex(compiler, flags), code)
     execution = material_execution({"stage": "pixel", "defines": flags}, code)
     assert execution["output_target_components"] == [3, 2]
     assert "tFrame" not in body and "taReflection" not in body
@@ -240,7 +239,7 @@ SamplerState LinearWrapWrap_s : register(s3);
     body = specialize_features(source, {"test": flags})["test"]
     compiler = D3DCompiler()
     code = compiler.compile(body, "commonPS", "ps_5_0")
-    check_material_linkage(material_vertex(compiler, flags), code)
+    check_stage_linkage(material_vertex(compiler, flags), code)
     graph = ValueGraph()
     graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
     samples = [v for v in graph.values if v.operation.startswith("sample_b:")]

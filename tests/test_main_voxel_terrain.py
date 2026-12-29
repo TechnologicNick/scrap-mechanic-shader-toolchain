@@ -1,8 +1,9 @@
 from shader_toolchain.dataflow import ValueGraph, compare_traces
 from shader_toolchain.hlsl import FEATURE_MARKER, render_shared_module, semantic_module_variants
-from shader_toolchain.material_fixture import check_material_linkage, material_execution, material_vertex
+from shader_toolchain.material_fixture import material_execution, material_vertex
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.main_voxel_terrain import TERRAIN
+from shader_toolchain.reflect import check_stage_linkage
 from shader_toolchain.sbc import D3DCompiler
 
 
@@ -56,7 +57,7 @@ Texture2DArray<float4> taHeight : register(t2);
 """)
     compiler = D3DCompiler()
     code = compiler.compile(source, "mainPS", "ps_5_0")
-    check_material_linkage(material_vertex(compiler, flags, "main_voxel_terrain"), code)
+    check_stage_linkage(material_vertex(compiler, flags, "main_voxel_terrain"), code)
     profile = material_execution({"stage": "pixel", "defines": flags}, code)
     assert profile["output_target_components"] == [4, 2, 4, 1]
     assert {"slot": 2, "profile": "voxel-chunk"} in profile["constant_buffers"]

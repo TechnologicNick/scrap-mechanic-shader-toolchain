@@ -376,3 +376,23 @@ def abi_differences(baseline: dict[str, Any], candidate: dict[str, Any]) -> list
         if baseline_value != candidate_value:
             differences.append(field)
     return differences
+
+
+def check_stage_linkage(vertex: bytes, pixel: bytes) -> None:
+    """Reject silent reads from an uninitialized interpolator in either draw."""
+    reflector = ShaderReflector()
+    outputs = reflector.abi(vertex, include_bindings=True)["outputs"]
+    inputs = reflector.abi(pixel, include_bindings=True)["inputs"]
+    by_name = {(row["semantic"], row["index"]): row for row in outputs}
+    for row in inputs:
+        if row["semantic"] == "SV_ISFRONTFACE" or not row["read_write_mask"]:
+            continue
+        key = row["semantic"], row["index"]
+        output = by_name.get(key)
+        if not output or (row["read_write_mask"] & output["read_write_mask"]) or any(
+            row[field] != output[field] for field in ("component_type", "register", "mask")
+        ):
+            raise ValueError(
+                f"vertex fixture does not supply {key[0]}{key[1]} at "
+                f"v{row['register']} mask {row['mask']:#x}"
+            )

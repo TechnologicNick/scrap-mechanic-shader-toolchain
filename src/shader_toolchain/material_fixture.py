@@ -93,23 +93,3 @@ def material_vertex(
     module = render_shared_module("fixture", FEATURE_MARKER + "\n" + source)
     body = semantic_module_variants(module, {"fixture": flags})["fixture"]
     return compiler.compile(body, "harnessVS", "vs_5_0")
-
-
-def check_material_linkage(vertex: bytes, pixel: bytes) -> None:
-    """Reject silent reads from an uninitialized interpolator in either draw."""
-    reflector = ShaderReflector()
-    outputs = reflector.abi(vertex, include_bindings=True)["outputs"]
-    inputs = reflector.abi(pixel, include_bindings=True)["inputs"]
-    by_name = {(row["semantic"], row["index"]): row for row in outputs}
-    for row in inputs:
-        if row["semantic"] == "SV_ISFRONTFACE" or not row["read_write_mask"]:
-            continue
-        key = row["semantic"], row["index"]
-        output = by_name.get(key)
-        if not output or any(
-            row[field] != output[field] for field in ("component_type", "register", "mask")
-        ):
-            raise ValueError(
-                f"material fixture does not supply {key[0]}{key[1]} at "
-                f"v{row['register']} mask {row['mask']:#x}"
-            )

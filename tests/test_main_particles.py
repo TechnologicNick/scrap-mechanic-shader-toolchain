@@ -3,12 +3,12 @@
 from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.features import specialize_features
 from shader_toolchain.material_fixture import (
-    check_material_linkage,
     material_execution,
     material_vertex,
 )
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.main_particles import PARTICLES
+from shader_toolchain.reflect import check_stage_linkage
 from shader_toolchain.sbc import D3DCompiler
 
 
@@ -74,7 +74,7 @@ SamplerState LinearClampClamp_s : register(s6);
         "PS_ADDITIVE_BLEND", "PS_DEPTH_SOFTING", "PS_GLOW_MASKED",
     ]
     code, graph, outputs = compile_stage(declarations, *flags)
-    check_material_linkage(material_vertex(D3DCompiler(), flags, "main_particles"), code)
+    check_stage_linkage(material_vertex(D3DCompiler(), flags, "main_particles"), code)
     profile = material_execution({"stage": "pixel", "defines": flags}, code)
     assert {"slot": 0, "profile": "particle-techniques"} in profile["constant_buffers"]
     assert profile["output_target_components"] == [4, 4]

@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from .hlsl import load_semantic_variants
-from .material_fixture import check_material_linkage, material_vertex
+from .material_fixture import material_vertex
 from .reconstruct import ToolchainError, repository_root, verify_output
+from .reflect import ShaderReflector, check_stage_linkage
 from .sbc import D3DCompiler
 
 
@@ -19,8 +20,8 @@ FULLSCREEN_UV_VERTEX = """
 struct HarnessVertexOutput
 {
     float4 position : SV_Position0;
-    float4 uv : UV0;
-    float4 unscaledUv : UNSCALED_UV0;
+    float2 uv : UV0;
+    float2 unscaledUv : UNSCALED_UV0;
 };
 
 HarnessVertexOutput harnessVS(uint vertexId : SV_VertexID0)
@@ -39,7 +40,7 @@ HarnessVertexOutput harnessVS(uint vertexId : SV_VertexID0)
     };
     HarnessVertexOutput output;
     output.position = float4(positions[vertexId], 0.0, 1.0);
-    output.uv = float4(coordinates[vertexId], 0.0, 0.0);
+    output.uv = coordinates[vertexId];
     output.unscaledUv = output.uv;
     return output;
 }
@@ -63,30 +64,6 @@ HarnessVertexOutput harnessVS(uint vertexId : SV_VertexID0)
     HarnessVertexOutput output;
     output.position = float4(positions[vertexId], 0.0, 1.0);
     output.unscaledUv = coordinates[vertexId];
-    return output;
-}
-"""
-
-FULLSCREEN_PACKED_UV_VERTEX = """
-struct HarnessVertexOutput
-{
-    float4 position : SV_Position0;
-    float4 uv : UV0;
-    float4 unscaledUv : UNSCALED_UV0;
-};
-
-HarnessVertexOutput harnessVS(uint vertexId : SV_VertexID0)
-{
-    static const float2 positions[3] = {
-        float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0)
-    };
-    static const float2 coordinates[3] = {
-        float2(0.0, 1.0), float2(2.0, 1.0), float2(0.0, -1.0)
-    };
-    HarnessVertexOutput output;
-    output.position = float4(positions[vertexId], 0.0, 1.0);
-    output.uv = float4(coordinates[vertexId], 0.0, 0.0);
-    output.unscaledUv = float4(0.0, 0.0, coordinates[vertexId]);
     return output;
 }
 """
@@ -689,7 +666,7 @@ HarnessVertexOutput harnessVS(uint vertexId : SV_VertexID0)
 VERTEX_HARNESSES = {
     "fullscreen_uv": FULLSCREEN_UV_VERTEX,
     "fullscreen_unscaled": FULLSCREEN_UNSCALED_VERTEX,
-    "fullscreen_packed_uv": FULLSCREEN_PACKED_UV_VERTEX,
+    "fullscreen_packed_uv": FULLSCREEN_UV_VERTEX,
     "fullscreen_voxel": FULLSCREEN_VOXEL_VERTEX,
     "decals": DECALS_VERTEX,
     "fullscreen_gui": FULLSCREEN_GUI_VERTEX,
@@ -707,6 +684,18 @@ VERTEX_HARNESSES = {
     "fullscreen_character": FULLSCREEN_CHARACTER_VERTEX,
     "fullscreen_particle": FULLSCREEN_PARTICLE_VERTEX,
 }
+
+
+def fullscreen_uv_vertex(compiler: D3DCompiler, pixel: bytes) -> bytes:
+    """Match both TexCoord packing conventions found in the fullscreen passes."""
+    inputs = ShaderReflector().abi(pixel, include_bindings=True)["inputs"]
+    # With UV omitted, UNSCALED_UV occupies xy. Otherwise both float2 values
+    # occupy v1, even when the pixel shader only consumes the second pair.
+    unscaled_only = any(
+        row["semantic"] == "UNSCALED_UV" and row["mask"] == 3 for row in inputs
+    )
+    source = FULLSCREEN_UNSCALED_VERTEX if unscaled_only else FULLSCREEN_UV_VERTEX
+    return compiler.compile(source, "harnessVS", "vs_5_0")
 
 
 def select_shader_pair(
@@ -1201,12 +1190,17 @@ def fuzz_semantic_shader(
             vertex_path = temporary_path / f"{harness_name}.dxbc"
             if harness_name == "mesh_material":
                 vertex_bytecode = material_vertex(compiler, shader["defines"], source_name)
-                check_material_linkage(vertex_bytecode, baseline_path.read_bytes())
-                check_material_linkage(vertex_bytecode, candidate)
+            elif harness_name in ("fullscreen_uv", "fullscreen_packed_uv", "fullscreen_unscaled"):
+                vertex_bytecode = fullscreen_uv_vertex(compiler, baseline_path.read_bytes())
             else:
                 vertex_bytecode = compiler.compile(
                     VERTEX_HARNESSES[harness_name], "harnessVS", "vs_5_0"
                 )
+            if harness_name in (
+                "mesh_material", "fullscreen_uv", "fullscreen_packed_uv", "fullscreen_unscaled",
+            ):
+                check_stage_linkage(vertex_bytecode, baseline_path.read_bytes())
+                check_stage_linkage(vertex_bytecode, candidate)
             vertex_path.write_bytes(vertex_bytecode)
             vertex_selector = f"harness:{harness_name}"
         else:
