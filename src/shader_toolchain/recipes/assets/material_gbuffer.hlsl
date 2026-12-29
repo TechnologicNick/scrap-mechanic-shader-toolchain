@@ -1,11 +1,7 @@
 #if PS_PERM_GBUFFER
 #if PS_MATERIAL_HAIR || PS_MATERIAL_METAL
-// Store the direction as a turn in the local frame of the packed normal.
 float AnisotropyAngle(MaterialVaryings input, float3 normal, float2 direction)
 {
-    float3 up = abs(normal.y) > 0.99 ? float3(1, 0, 0) : float3(0, 1, 0);
-    float3 axisX = normalize(cross(normal, up));
-    float3 axisY = cross(normal, axisX);
 #if TRANSFER_OBJECT_TANGENT
     float3 tangent = normalize(input.objectTangent);
     float3 bitangent = normalize(cross(normal, tangent));
@@ -18,9 +14,7 @@ float AnisotropyAngle(MaterialVaryings input, float3 normal, float2 direction)
     direction = float2(dot(float2(direction.y, -direction.x), grain), dot(direction, grain));
 #endif
     float3 anisotropy = normalize(tangent * direction.x + bitangent * direction.y);
-    float angle = atan2(dot(anisotropy, axisY), dot(anisotropy, axisX));
-    const float turn = 6.28318548;
-    return (angle < 0.0 ? angle + turn : angle) / turn;
+    return EncodeTangentAngle(normal, anisotropy);
 }
 #endif
 

@@ -1,3 +1,18 @@
+uint32_t voxel_surface(uint32_t slot, uint32_t index) {
+    return (index + slot * 7) % 60;
+}
+
+void set_voxel_chunk(float* values, uint32_t index) {
+    values[0] = -4.0f;
+    values[1] = -3.0f;
+    values[2] = -2.0f;
+    for (uint32_t slot = 0; slot < 6; ++slot) {
+        uint32_t surface = voxel_surface(slot, index);
+        std::memcpy(&values[8 + slot], &surface, sizeof(surface));
+        std::memcpy(&values[16 + surface], &slot, sizeof(slot));
+    }
+}
+
 // Mesh fixtures use the reflected CB_PROJECTION, CB_PERFRAME and
 // CB_REFLECTIONS layouts. A separate seed per slot distinguishes swapped
 // material buffers of the same size, such as tiling and flow parameters.
@@ -8,6 +23,35 @@ void set_material_constants(
     const auto set_uint = [&](size_t offset, uint32_t value) {
         std::memcpy(&values[offset], &value, sizeof(value));
     };
+    if (binding.profile == ConstantProfile::voxel_chunk) {
+        set_voxel_chunk(values, index);
+        return;
+    }
+    if (binding.profile == ConstantProfile::voxel_materials) {
+        for (size_t id = 0; id < 60; ++id) {
+            // Each surface occupies 17 registers. Alternate planar/wall
+            // projections and ordinary textures/palette interpolation.
+            const size_t base = id * 17 * 4;
+            set_uint(base, uint32_t(id + index / 4) % 4);
+            for (size_t layer = 1; layer <= 5; ++layer) {
+                set_uint(base + layer, uint32_t(id + layer + index) % 6);
+            }
+            float* surface = values + base;
+            surface[6] = 0.02f + 0.5f * random.unit();
+            surface[7] = 0.1f + 3.0f * random.unit();
+            surface[8] = random.unit();
+            surface[9] = random.unit();
+            surface[10] = random.unit() + 0.25f;
+            surface[11] = random.unit() + 0.25f;
+            surface[12] = random.unit() * 0.3f;
+            for (size_t channel : {16u, 17u}) {
+                surface[channel] = 0.2f + random.unit() * 0.6f;
+                surface[channel + 2] = 1.0f - surface[channel];
+            }
+            for (size_t c = 20; c < 68; ++c) surface[c] = random.unit();
+        }
+        return;
+    }
     if (binding.profile == ConstantProfile::index) {
         set_uint(0, index % 32);
         return;

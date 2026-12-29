@@ -54,6 +54,8 @@ class MeshPipeline:
 
 def _material_pipeline(source_name: str, features: set[str]) -> MeshPipeline:
     vertex = ["material_fog", "material_vertex"]
+    if source_name == "main_clutter":
+        vertex.append("material_ground_normal")
     if features & {"VS_WIND_BASE", "VS_WIND", "VS_LASER_DISPLACEMENT"}:
         vertex.append("material_noise")
     if "VS_WIND_BASE" in features:

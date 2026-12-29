@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .features import specialize_features
+from .hlsl import FEATURE_MARKER, render_shared_module, semantic_module_variants
 from .reflect import ShaderReflector
 from .sbc import D3DCompiler
 
@@ -33,6 +33,8 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
         "CB_IMPOSTORS_INFO": "material-impostor",
         "CB_TEXTURE_ARRAY_INDICES": "material-layers",
         "CB_TECH_DATA_PS": "particle-techniques",
+        "CB_CHUNK": "voxel-chunk",
+        "CB_VOXEL_MATERIALS": "voxel-materials",
     }
     buffers = [
         {"slot": r["bind_point"], "profile": profiles.get(r["name"], "material")}
@@ -54,7 +56,8 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
         "texture_slots": [r["bind_point"] for r in textures],
         "texture_kinds": [kinds[r["dimension"]] for r in textures],
         "texture_mips": [
-            4 if r["name"] in ("taReflection", "tFrame", "tWaterNormal") else 1 for r in textures
+            4 if r["name"] in ("taReflection", "tFrame", "tWaterNormal", "taHeight") else 1
+            for r in textures
         ],
         "smooth_texture_slots": [r["bind_point"] for r in textures],
         "structured_inputs": [
@@ -82,12 +85,13 @@ def material_vertex(
 ) -> bytes:
     from .recipes.common import asset
 
-    layout = "main_particles" if source_name == "main_particles" else "material"
+    layout = source_name if source_name in ("main_particles", "main_voxel_terrain") else "material"
     source = asset(layout + "_varyings.hlsl") + "\n" + asset(layout + "_fixture.hlsl")
     flags = [name for name in defines if name != "PIXEL_SHADER"]
     if source_name != "main_part":
         flags.append("SM_" + source_name.removeprefix("main_").upper())
-    body = specialize_features(source, {"fixture": flags})["fixture"]
+    module = render_shared_module("fixture", FEATURE_MARKER + "\n" + source)
+    body = semantic_module_variants(module, {"fixture": flags})["fixture"]
     return compiler.compile(body, "harnessVS", "vs_5_0")
 
 

@@ -30,6 +30,8 @@ struct VertexStream {
     std::array<std::vector<float>, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT> blocks;
     UINT input_stride = 0;
     UINT output_stride = 0;
+    bool terrain = false;
+    UINT terrain_layers = 0;
     static constexpr UINT batch_size = 64;
     static constexpr UINT map_size = 16;
 
@@ -53,8 +55,9 @@ struct VertexStream {
         for (UINT i = 0; i < desc.BoundResources; ++i) {
             D3D11_SHADER_INPUT_BIND_DESC resource{};
             check(reflection->GetResourceBindingDesc(i, &resource), "GetResourceBindingDesc");
-            if (particles.bind(resource)) continue;
             const std::string name = resource.Name;
+            if (name == "CB_CHUNK") terrain = true;
+            if (particles.bind(resource)) continue;
             const bool cascades = name == "taCascades";
             const bool shadow = cascades || name == "tShadowAtlas";
             const auto dimension = cascades ? D3D_SRV_DIMENSION_TEXTURE2DARRAY : D3D_SRV_DIMENSION_TEXTURE2D;
@@ -99,6 +102,10 @@ struct VertexStream {
             // the upper lanes of a shared output register in the DXBC.
             BYTE count = 0;
             for (BYTE mask = param.Mask; mask; mask >>= 1) count += mask & 1;
+            if (terrain && std::string(param.SemanticName) == "TEXCOORD" &&
+                (param.SemanticIndex == 3 || param.SemanticIndex == 4)) {
+                terrain_layers += count;
+            }
             outputs.push_back({0, param.SemanticName, param.SemanticIndex, 0, count, 0});
             for (BYTE lane = 0; lane < count; ++lane) {
                 fields.push_back({param.SemanticName + std::to_string(param.SemanticIndex)
@@ -244,6 +251,11 @@ struct VertexStream {
                     data[(layer + 5) * 4 + 2] = -2.0f;
                     data[(layer + 5) * 4 + 3] = 0.125f;
                 }
+            } else if (name == "CB_CHUNK") {
+                if (data.size() < 19 * 4) throw std::runtime_error("short voxel chunk buffer");
+                set_voxel_chunk(data.data(), batch);
+            } else if (name == "CB_VOXEL_TERRAIN") {
+                set_uint(0, ((batch % 4) << 6) | (batch % 2 ? 0x2au : 0x15u));
             } else if (name == "CB_SLANT") {
                 data.at(0) = (batch % 3 == 2 ? -1.0f : 1.0f) * random.unit() * 0.1f;
             } else if (name == "CB_PICKING" || name == "CB_PAINT_PALETTE") {
@@ -278,6 +290,17 @@ struct VertexStream {
                 const UINT sizeY = 1 + (i % 8), sizeZ = 1 + (i / 8);
                 if (name == "VS_TECH_INDEX") {
                     dest[0] = i % (batch_size / 4);
+                } else if (terrain && name == "POSITION") {
+                    for (int j = 0; j < 2; ++j) dest[j] = bits() % (126u * 8);
+                } else if (name == "LODDATA") {
+                    // Matched levels and both complete and partial adjacency.
+                    const UINT level = (batch + (i % 5 == 0)) % 4;
+                    dest[0] = (level << 6) | i;
+                    for (int j = 1; j < 4; ++j) dest[j] = (bits() & 255u) - 128u;
+                } else if (name == "MATERIAL" && terrain_layers) {
+                    const UINT a = voxel_surface(i % terrain_layers, batch);
+                    const UINT b = voxel_surface((i + 1) % terrain_layers, batch);
+                    dest[0] = (a << 20) | (b << 26) | ((bits() & 255u) << 10) | (bits() & 255u);
                 } else if (name == "POSITION" && input.Format == DXGI_FORMAT_R32G32B32A32_SINT) {
                     // Quarter-unit block grid with all six faces and four corners.
                     for (int j = 0; j < 3; ++j) dest[j] = bits() % 65u - 32u;

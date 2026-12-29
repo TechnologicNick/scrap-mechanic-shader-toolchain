@@ -197,10 +197,28 @@ PARTICLE_PROBES = [
     ("unlit override", BLENDED_PARTICLE, "output.color.rgb = color.rgb;", "output.color.rgb = 0.0;"),
 ]
 
+TERRAIN_PARALLAX = "SM_SHADER_F43047DBE3117352"
+TERRAIN_LOW = "SM_SHADER_B7B13462EC3A0ED3"
+TERRAIN_PROBES = [
+    ("LOD adjacency", "SM_SHADER_0079C8653E3B3140", "sides == adjacent", "false"),
+    ("tessellated boundary", "SM_SHADER_C7E58FB5CB8E4A74", "sameLevel && sides", "false && sides"),
+    ("surface to palette", "SM_SHADER_CE339D17B3856E1A",
+     "weights[PaletteSlot(first)]", "weights[0]"),
+    ("sixth palette slot", TERRAIN_LOW, "weights[5] = input.extra.y;", "weights[5] = 0.0;"),
+    ("strongest layers", TERRAIN_LOW, "weights[candidate] > selected[weakest]", "false"),
+    ("wall corner", TERRAIN_LOW, "if (projection.w > 0.0)", "if (false)"),
+    ("VP ramp", "SM_SHADER_A15444F54CDE4144", "lerp(diffuse, overlay.rgb, overlay.a)", "diffuse"),
+    ("height ray", TERRAIN_PARALLAX, "pointOnRay -= delta;", "pointOnRay -= 0.0;"),
+    ("parallax refinement", TERRAIN_PARALLAX, "after / span : 0.5", "0.5 : 0.5"),
+    ("distant surface", TERRAIN_PARALLAX, "if (p.distance < 100.0)", "if (true)"),
+    ("height-only target", TERRAIN_PARALLAX, "result.displacement / result.coverage", "0.0"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
     "main_light": LIGHT_PROBES, "main_particles": PARTICLE_PROBES,
+    "main_voxel_terrain": TERRAIN_PROBES,
 }
 
 
