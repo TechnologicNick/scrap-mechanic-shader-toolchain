@@ -70,6 +70,10 @@ class ValueGraph:
     def intern(self, op: str, *args: int) -> int:
         if op == "mov":
             return args[0]
+        if op == "neg" and self.values[args[0]].operation == "neg":
+            # Source modifiers flip the sign bit. FXC sometimes spills the
+            # negative view direction and negates it again at a later use.
+            return self.values[args[0]].operands[0]
         if op == "zero":
             # if_z on an inequality mask is the same predicate as if_nz
             # on equality. Ordered float comparisons can also be unordered

@@ -22,6 +22,13 @@ ret
     assert g.format(a.outputs["o0.y"]) == "v0.x"
 
 
+def test_source_modifiers_only_cancel_adjacent_negations() -> None:
+    g = ValueGraph()
+    expected = g.trace("mov o0.x, v0.z")
+    assert expected == g.trace("mov r0.x, -v0.z\nmov o0.x, -r0.x")
+    assert expected != g.trace("mov r0.x, -v0.z\nmov o0.x, -|r0.x|")
+
+
 def test_repacked_signature_and_non_contiguous_mask() -> None:
     g = ValueGraph()
     a = g.trace("""\
