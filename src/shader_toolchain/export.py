@@ -105,6 +105,7 @@ def export_library(
     stage: str | None = None,
     required_defines: list[str] | None = None,
     excluded_defines: list[str] | None = None,
+    viewer: bool = False,
 ) -> dict[str, Any]:
     """Publish a new, self-contained source library only after all checks pass."""
     corpus = corpus.resolve()
@@ -153,6 +154,9 @@ def export_library(
         (root / "index.json").write_text(
             json.dumps(index, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
+        if viewer:
+            from .viewer import write_viewer
+            write_viewer(corpus, root, manifest["shaders"], rows)
         if output.exists() or output.is_symlink():
             raise ToolchainError(f"output path already exists: {output}")
         root.rename(output)
@@ -160,4 +164,5 @@ def export_library(
         "output": str(output), "index": str(output / "index.json"),
         "modules": len({s["source_name"] for s in rows}), "variants": len(rows),
         "edited": sum(s["state"] == "edited" for s in rows),
+        **({"viewer": str(output / "index.html")} if viewer else {}),
     }

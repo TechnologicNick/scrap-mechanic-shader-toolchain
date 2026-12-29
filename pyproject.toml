@@ -19,7 +19,7 @@ sm-shaders = "shader_toolchain.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-shader_toolchain = ["recipes/assets/*.hlsl"]
+shader_toolchain = ["recipes/assets/*.hlsl", "reader/*.html", "reader/*.css", "reader/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
