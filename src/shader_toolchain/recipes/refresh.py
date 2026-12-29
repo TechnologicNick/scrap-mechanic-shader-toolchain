@@ -77,7 +77,7 @@ def _publish(staging: Path, corpus: Path, files: list[Path]) -> None:
 
 
 def refresh_recipes(
-    corpus: Path, modules: list[str], *, replace_edits: bool = False
+    corpus: Path, modules: list[str], *, replace_edits: bool = False, revalidate_all: bool = False
 ) -> list[dict]:
     """Generate fresh helpers, including every consumer of a changed shared file."""
     requested = set(modules)
@@ -104,6 +104,8 @@ def refresh_recipes(
                 if name not in requested or not replace_edits:
                     _check_fingerprints(corpus / "semantic", name, shaders)
                 for record in shaders:
+                    if revalidate_all:
+                        record.pop("semantic_validation_sha256", None)
                     data = (corpus / record["dxbc_path"]).read_bytes()
                     if hashlib.sha256(data).hexdigest() != record["dxbc_sha256"]:
                         raise ToolchainError(f"DXBC hash differs for {record['selector']}")

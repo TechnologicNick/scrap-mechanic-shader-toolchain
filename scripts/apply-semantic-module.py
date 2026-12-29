@@ -14,12 +14,19 @@ def main() -> int:
     parser.add_argument("corpus", type=Path)
     parser.add_argument("module", nargs="+")
     parser.add_argument(
+        "--revalidate-all", action="store_true",
+        help="compile and trace even unchanged variants of the refreshed modules",
+    )
+    parser.add_argument(
         "--replace-edits", action="store_true",
         help="overwrite local semantic edits to the explicitly selected modules",
     )
     args = parser.parse_args()
     try:
-        results = refresh_recipes(args.corpus, args.module, replace_edits=args.replace_edits)
+        results = refresh_recipes(
+            args.corpus, args.module, replace_edits=args.replace_edits,
+            revalidate_all=args.revalidate_all,
+        )
     except ToolchainError as error:
         parser.error(str(error))
     for result in results:

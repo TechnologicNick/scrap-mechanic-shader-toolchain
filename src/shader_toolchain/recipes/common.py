@@ -2,26 +2,19 @@
 
 from __future__ import annotations
 
-import os
 import json
-import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import os
 from pathlib import Path
 from typing import Any
 
-from tqdm import tqdm
-
-from ..compare import compare_bytecodes
-from ..dataflow import compare_traces
 from ..hlsl import (
-    hlsl_token_sha256,
     load_semantic_variants,
     render_factored_module,
     render_shared_module,
 )
 from ..material_fixture import material_execution, pixel_output_layout
 from ..reflect import ShaderReflector
-from ..sbc import D3DCompiler
+from .validation import validate_variants
 
 
 def semantic_worker_count(task_count: int) -> int:
@@ -165,90 +158,18 @@ def emit_validated_module(
         encoding="utf-8",
         newline="\n",
     )
-    tasks = []
-    for index, shader in enumerate(shaders):
-        source = expanded[shader["selector"]]
-        tasks.append((index, shader, source))
-
-    thread_state = threading.local()
-
-    def validate_one(
-        index: int, shader: dict[str, Any], source: str
-    ) -> tuple[int, str, dict[str, Any]]:
-        worker_compiler = getattr(thread_state, "compiler", None)
-        if worker_compiler is None:
-            worker_compiler = D3DCompiler()
-            thread_state.compiler = worker_compiler
-            thread_state.reflector = ShaderReflector()
-        try:
-            candidate = worker_compiler.compile_variant(source, shader)
-        except RuntimeError as error:
-            raise RuntimeError(
-                f"{recipe_name} {shader['selector']} semantic recipe does not "
-                f"compile: {error}"
-            ) from error
-        comparison, _baseline_assembly, _candidate_assembly = compare_bytecodes(
-            blobs[shader["bundle_index"]], candidate,
-            worker_compiler, thread_state.reflector,
-        )
-        if not comparison["abi_compatible"]:
-            changed = ", ".join(comparison["abi_differences"])
-            raise RuntimeError(
-                f"{recipe_name} {shader['selector']} semantic recipe changes "
-                f"runtime ABI: {changed}"
-            )
-        try:
-            traces = compare_traces(blobs[shader["bundle_index"]], candidate, worker_compiler)
-        except ValueError as error:
-            raise RuntimeError(
-                f"{recipe_name} {shader['selector']} cannot trace outputs: {error}"
-            ) from error
-        if not traces.matches:
-            changed = traces.changed
-            if traces.before.loops != traces.after.loops:
-                changed.append("loop count")
-            raise RuntimeError(
-                f"{recipe_name} {shader['selector']} changed output traces: {', '.join(changed)}"
-            )
-        comparison["traced_outputs"] = len(traces.lanes)
-        comparison["traced_loops"] = traces.before.loops
-        return index, hlsl_token_sha256(source), comparison
-
-    results: list[tuple[str, dict[str, Any]] | None] = [None] * len(tasks)
-    worker_count = semantic_worker_count(len(tasks))
-    with ThreadPoolExecutor(max_workers=worker_count) as executor:
-        futures = [executor.submit(validate_one, *task) for task in tasks]
-        with tqdm(
-            total=len(futures),
-            desc=f"semantic {recipe_name}",
-            unit="shader",
-            dynamic_ncols=True,
-        ) as progress:
-            for future in as_completed(futures):
-                index, fingerprint, comparison = future.result()
-                results[index] = (fingerprint, comparison)
-                progress.update()
-
+    results = validate_variants(
+        recipe_name, shaders, expanded, blobs, semantic_worker_count(len(shaders)),
+    )
     assembly_exact = 0
     for shader, result in zip(shaders, results, strict=True):
-        if result is None:
-            raise RuntimeError(f"{recipe_name} semantic validation result is missing")
-        fingerprint, comparison = result
-        assembly_exact += int(comparison["assembly_exact"])
-        shader.update(
-            {
-                "semantic_recipe": recipe_name,
-                "semantic_hlsl_path": f"semantic/{recipe_name}.hlsl",
-                "semantic_module_kind": (
-                    "shared" if shared_source is not None else "factored"
-                ),
-                "semantic_hlsl_token_sha256": fingerprint,
-                "semantic_assembly_exact": comparison["assembly_exact"],
-                "semantic_abi_compatible": True,
-                "semantic_traced_outputs": comparison["traced_outputs"],
-                "semantic_traced_loops": comparison["traced_loops"],
-            }
-        )
+        assembly_exact += int(result["semantic_assembly_exact"])
+        shader.update({
+            "semantic_recipe": recipe_name,
+            "semantic_hlsl_path": f"semantic/{recipe_name}.hlsl",
+            "semantic_module_kind": "shared" if shared_source is not None else "factored",
+            **result,
+        })
         execution = (executions or {}).get(shader["selector"])
         if execution is None and shader["stage"] == "vertex":
             execution = material_execution(shader, blobs[shader["bundle_index"]])
