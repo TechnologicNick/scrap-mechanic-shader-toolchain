@@ -242,6 +242,25 @@ def test_integer_load_preserves_mip_lane_slice_and_result_swizzle() -> None:
     assert g.format(precise.outputs["o0.y"]).startswith("precise(.x(ld:t20(")
 
 
+def test_programmable_gather_reads_offset_values_before_texture_and_channel() -> None:
+    g = ValueGraph()
+    gather = (
+        "mov r15.xy, v2.yxzz\n"
+        "gather4_po_indexable(texture2d)(float,float,float,float) "
+        "o0.w, v1.xyxx, r15.xyzw, t8.xyzx, s1.y"
+    )
+    a = g.trace(gather)
+    assert g.format(a.outputs["o0.w"]) == (
+        ".x(gather4_po:t8(texture2d)(float,float,float,float)(v1.x, v1.y, v2.y, v2.x, s1.y))"
+    )
+    assert a == g.trace(gather.replace("r15", "r4").replace("xyzw", "xyxx"))
+    for old, new in (("v2.y", "v2.z"), ("yxzz", "yyzz"), ("s1.y", "s1.z"),
+                     ("t8", "t9"), ("xyzx", "xyzw")):
+        assert a != g.trace(gather.replace(old, new))
+    shadow = gather.replace("_po_", "_po_c_").replace("s1.y", "s1.x")
+    assert g.trace(shadow + ", v3.w") != g.trace(shadow + ", v3.x")
+
+
 def test_indexed_writes_track_row_aliases_channels_and_static_base() -> None:
     g = ValueGraph()
     program = """\

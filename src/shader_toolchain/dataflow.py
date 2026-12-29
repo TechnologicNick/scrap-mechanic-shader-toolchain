@@ -354,12 +354,19 @@ class _Trace:
             coords = self._source(address)
             inputs = tuple(coords[LANES.index(lane)] for lane in _LOAD_LANES[kind])
         else:
-            coord, resource, sampler, *extra = args
             widths = next((v for k, v in _SAMPLE_WIDTHS.items() if f"({k})" in op), None)
             if not widths:
                 raise ValueError(f"unsupported sampling dimension {op}")
             width, derivative_width = widths
-            inputs = (*self._source(coord, width), self.node(sampler))
+            if op.startswith("gather4_po_"):
+                # The programmable XY offset precedes the texture. A
+                # comparison reference, when present, follows the sampler.
+                # https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/gather4-po--sm5---asm-
+                coord, offset, resource, sampler, *extra = args
+                inputs = (*self._source(coord, width), *self._source(offset, 2), self.node(sampler))
+            else:
+                coord, resource, sampler, *extra = args
+                inputs = (*self._source(coord, width), self.node(sampler))
             for operand in extra:
                 size = derivative_width if op.startswith("sample_d_") else 1
                 inputs += self._source(operand, size)
