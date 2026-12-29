@@ -34,6 +34,7 @@ _DUAL = {
     "imul": ("imul_hi", "imul"),
     "umul": ("umul_hi", "umul"),
     "udiv": ("udiv", "urem"),
+    "swapc": ("movc", "movc"),
 }
 _COMMUTATIVE = frozenset("""
     add mul mad iadd imul imad umul min max and or xor eq ne ieq ine
@@ -48,6 +49,21 @@ _LOAD_LANES = {
     "texture2d": "xyw",
     "texture2darray": "xyzw",
     "texture3d": "xyzw",
+}
+# A slice index is part of the address, but never part of a gradient.
+_SAMPLE_WIDTHS = {
+    "texture1d": (1, 1),
+    "texture1darray": (2, 1),
+    "texture2d": (2, 2),
+    "texture2darray": (3, 2),
+    "texture3d": (3, 3),
+    "texturecube": (3, 3),
+    "texturecubearray": (4, 3),
+}
+_DEPTH_OUTPUTS = {
+    "oDepth": "SV_DEPTH0.x",
+    "oDepthGE": "SV_DEPTHGREATEREQUAL0.x",
+    "oDepthLE": "SV_DEPTHLESSEQUAL0.x",
 }
 
 
@@ -107,6 +123,7 @@ class _Scope:
     taken: dict[str, int] | None = None
     then_returned: bool = False
     breaks: list[tuple[int, dict[str, int]]] = field(default_factory=list)
+    continues: list[tuple[int, dict[str, int]]] = field(default_factory=list)
 
 
 def _replay_loops(lines: list[str]) -> list[str]:
@@ -128,6 +145,9 @@ def _replay_loops(lines: list[str]) -> list[str]:
         if line.startswith(("if_z ", "if_nz ")) and lines[index + 1:index + 3] == ["break", "endif"]:
             line = "breakc_" + line.removeprefix("if_")
             skip = 2
+        if line == "continue" and lines[index + 1:index + 2] == ["endif"]:
+            line = "continue_endif"
+            skip = 1
         if line == "loop":
             # Each additional level doubles the size of its body. The cluster
             # programs currently need two levels (words and bits).
@@ -137,6 +157,13 @@ def _replay_loops(lines: list[str]) -> list[str]:
         elif line == "endloop":
             if not starts:
                 raise ValueError("unmatched endloop")
+            # The next iteration sees the join of all guarded continues
+            # and the values at the end of the body. A terminal break can
+            # only be reached by paths that did not continue.
+            if program[-1] == "break":
+                program[-1] = "join_break"
+            else:
+                program.append("join_loop")
             program.extend(program[starts.pop():])
             program.append("endloop")
         program.append(line)
@@ -318,13 +345,10 @@ class _Trace:
             inputs = tuple(coords[LANES.index(lane)] for lane in _LOAD_LANES[kind])
         else:
             coord, resource, sampler, *extra = args
-            if "(texture2darray)" in op or "(texture3d)" in op:
-                width = 3
-            elif "(texture2d)" in op:
-                width = 2
-            else:
+            widths = next((v for k, v in _SAMPLE_WIDTHS.items() if f"({k})" in op), None)
+            if not widths:
                 raise ValueError(f"unsupported sampling dimension {op}")
-            derivative_width = 3 if "(texture3d)" in op else 2
+            width, derivative_width = widths
             inputs = (*self._source(coord, width), self.node(sampler))
             for operand in extra:
                 size = derivative_width if op.startswith("sample_d_") else 1
@@ -368,13 +392,17 @@ class _Trace:
         else:
             raise ValueError(f"unsupported instruction {line}")
         writes: dict[str, int] = {}
-        for target, operation in targets:
+        for destination, (target, operation) in enumerate(targets):
             if target == "null":
                 continue
-            match = _DESTINATION.fullmatch(target)
-            if not match:
-                raise ValueError(f"unsupported destination {target}")
-            base, array, address, displacement, mask = match.groups()
+            if target in _DEPTH_OUTPUTS:
+                base, array, mask = target, None, "x"
+                self.outputs[base + ".x"] = _DEPTH_OUTPUTS[target]
+            else:
+                match = _DESTINATION.fullmatch(target)
+                if not match:
+                    raise ValueError(f"unsupported destination {target}")
+                base, array, address, displacement, mask = match.groups()
             if array:
                 # Scalar replacement of the small indexable temporary. A
                 # scatter changes only its addressed row, and a later scatter
@@ -389,7 +417,14 @@ class _Trace:
                     selectors.append((f"{array}[{row}]", test))
             for lane in mask:
                 i = LANES.index(lane)
-                value = values[i] if values else self.node(operation, *(s[i] for s in sources))
+                if op == "swapc":
+                    # The true arm exchanges sources for each lane independently.
+                    # https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/swapc--sm5---asm-
+                    test, left, right = (s[i] for s in sources)
+                    yes, no = (left, right) if destination else (right, left)
+                    value = self.node("movc", test, yes, no)
+                else:
+                    value = values[i] if values else self.node(operation, *(s[i] for s in sources))
                 if saturate:
                     value = self.node("sat", value)
                 if lane in precise:
@@ -466,6 +501,28 @@ class _Trace:
                 returned = True
             elif line == "loop":
                 stack.append(_Scope("loop", None, {}))
+            elif line == "continue_endif":
+                if (len(stack) < 2 or stack[-2].kind != "loop"
+                        or stack[-1].kind != "if" or stack[-1].taken is not None):
+                    raise ValueError("continue must end an if at loop scope")
+                branch = stack.pop()
+                if branch.predicate is None:
+                    raise ValueError("missing continue predicate")
+                stack[-1].continues.append((branch.predicate, self.registers))
+                self.registers = branch.before
+            elif line in ("join_loop", "join_break"):
+                if not stack or stack[-1].kind != "loop":
+                    raise ValueError("invalid loop join")
+                scope = stack[-1]
+                if line == "join_break":
+                    if not scope.continues:
+                        raise ValueError("terminal break without a guarded continue")
+                    repeat = scope.continues[0][0]
+                    for predicate, _ in scope.continues[1:]:
+                        repeat = self.node("or", repeat, predicate)
+                    scope.breaks.append((repeat, self.registers))
+                for predicate, values in reversed(scope.continues):
+                    self.registers = self._merge(predicate, values, self.registers)
             elif line.startswith(("breakc_", "if_", "discard_")):
                 op, condition = line.split()
                 predicate = self._source(condition, 1)[0]
@@ -477,6 +534,8 @@ class _Trace:
                 elif op.startswith("breakc"):
                     if not stack or stack[-1].kind != "loop":
                         raise ValueError("conditional break must be at loop scope")
+                    if stack[-1].continues:
+                        raise ValueError("conditional break following a continue")
                     # The condition can itself update registers. A break at
                     # this point sees all writes up to and including the test.
                     stack[-1].breaks.append((predicate, self.registers.copy()))

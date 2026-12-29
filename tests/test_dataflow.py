@@ -360,3 +360,73 @@ def test_compile_policy_honors_recovered_skip_optimization() -> None:
     record.update(stage="pixel", entry_point="mainPS")
     D3DCompiler.compile_variant(compiler, "source", record)
     compiler.compile.assert_called_with("source", "mainPS", "ps_5_0", skip_optimization=False)
+
+
+def test_swapc_reads_both_sources_before_the_non_overlapping_writes() -> None:
+    g = ValueGraph()
+    source = "mov r1.xy, v1.xyxx\nmov r2.xy, v2.xyxx\n"
+    moved = g.trace(source + """\
+swapc r1.xy, r2.y, v0.yxxx, r1.xyxx, r2.yxxx
+mov o0.xy, r1.xyxx
+mov o1.xy, r2.xyxx
+""")
+    assert moved == g.trace("""\
+movc o0.x, v0.y, v2.y, v1.x
+movc o0.y, v0.x, v2.x, v1.y
+mov o1.x, v2.x
+movc o1.y, v0.x, v1.y, v2.x
+""")
+
+
+def test_depth_writes_and_cube_array_slice_and_gradients() -> None:
+    g = ValueGraph()
+    program = """\
+sample_d_indexable(texturecubearray)(float,float,float,float) r0.x, v0.xyzw, t0.yxxx, s0, v2.xyzw, v3.xyzw
+mov oDepth, r0.x
+"""
+    result = g.trace(program)
+    assert "SV_DEPTH0.x" in result.outputs
+    assert result != g.trace(program.replace("oDepth", "oDepthLE"))
+    assert result != g.trace(program.replace("v0.xyzw", "v0.xyzx"))
+    assert result != g.trace(program.replace("v2.xyzw", "v2.xyyw"))
+    assert result == g.trace(program.replace("v3.xyzw", "v3.xyzx"))
+    cube = program.replace("texturecubearray", "texturecube")
+    assert g.trace(cube) == g.trace(cube.replace("v0.xyzw", "v0.xyzx"))
+
+
+def test_continue_join_carries_the_skipped_lane_into_the_replayed_loop() -> None:
+    g = ValueGraph()
+    program = """\
+mov r0.x, v0.x
+mov r0.y, v0.y
+loop
+  breakc_z r0.x
+  if_nz v1.x
+    add r0.y, r0.y, v2.x
+    continue
+  endif
+  if_z v1.y
+    mov r0.y, v3.x
+    continue
+  endif
+  mul r0.y, r0.y, v4.x
+endloop
+mov o0.x, r0.y
+"""
+    expected = g.trace(program)
+    structured = program.replace("    continue\n  endif", "  else")
+    structured = structured.replace("endloop", "  endif\n  endif\nendloop")
+    assert expected == g.trace(structured)
+    assert expected != g.trace(program.replace("v2.x", "v2.z"))
+    terminal = program.replace("endloop", "break\nendloop")
+    assert expected != g.trace(terminal)
+    assert g.trace(terminal) != g.trace(terminal.replace("v3.x", "v3.w"))
+
+
+@pytest.mark.parametrize("body", [
+    "continue", "if_nz v0.x\ncontinue\nendif",
+    "loop\nbreakc_z v0.x\nif_nz v0.x\ncontinue\nendif\nbreakc_z v0.y\nendloop",
+])
+def test_unmodeled_continue_paths_are_rejected(body: str) -> None:
+    with pytest.raises(ValueError):
+        ValueGraph().trace(body)
