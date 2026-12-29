@@ -29,6 +29,8 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
         "LightProps": "main-light-lights",
         "CB_LASER": "material-laser",
         "CB_COLOR": "material-color",
+        "CB_IMPOSTORS_INFO": "material-impostor",
+        "CB_TEXTURE_ARRAY_INDICES": "material-layers",
     }
     buffers = [
         {"slot": r["bind_point"], "profile": profiles.get(r["name"], "material")}

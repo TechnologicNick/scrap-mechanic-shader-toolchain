@@ -13,11 +13,14 @@ from .material_bindings import material_bindings
 
 PIXEL_PASSES = (
     "material_features",
+    "material_fog",
     "material_coverage",
     "material_normals",
     "material_visualization",
+    "material_grunge",
     "material_surface",
     "material_gbuffer",
+    "material_impostor",
     "material_shadows",
     "material_lighting",
     "material_preview",
@@ -55,6 +58,7 @@ def material_source(staging: Path, source_name: str, definitions: dict[str, list
         include("material_varyings"),
         "",
         "#if VERTEX_SHADER",
+        include("material_fog"),
         include("material_vertex"),
     ])
     if any("VS_LASER_DISPLACEMENT" in flags for flags in definitions.values()):

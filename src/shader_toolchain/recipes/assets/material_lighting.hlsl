@@ -92,7 +92,7 @@ float SurfaceHighlight(MaterialSurface surface, float3 view, float3 light, float
 
 #endif
 
-#if (PS_PERM_PREVIEW && PS_ASG_TEX && !PS_GLASS_OPAQUE) || (PS_PERM_CHARACTER_ICON && (PS_ASG_TEX || PS_AGS_TEX)) || PS_REFLECTION_SINGLE || PS_REFLECTION_MULTI || SM_SIMPLE_OPAQUE_GLASS
+#if (PS_PERM_PREVIEW && PS_ASG_TEX && !PS_GLASS_OPAQUE) || (PS_PERM_CHARACTER_ICON && (PS_ASG_TEX || PS_AGS_TEX)) || PS_REFLECTION_SINGLE || PS_REFLECTION_MULTI || SM_SIMPLE_OPAQUE_GLASS || PS_LIGHT_MAP
 float2 ProbeUv(float3 direction)
 {
     float l1 = abs(direction.x) + abs(direction.y) + abs(direction.z);

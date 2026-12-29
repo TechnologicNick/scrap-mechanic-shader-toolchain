@@ -12,6 +12,16 @@ void set_material_constants(
         set_uint(0, index % 32);
         return;
     }
+    if (binding.profile == ConstantProfile::material_impostor) {
+        set_uint(0, index % 2);
+        set_uint(1, uint32_t(random.next()));
+        return;
+    }
+    if (binding.profile == ConstantProfile::material_layers) {
+        // Distinguish diffuse, ASG and normal layer selection.
+        for (size_t i = 0; i < 4; ++i) values[i] = float((index + i) % 6);
+        return;
+    }
     if (binding.profile == ConstantProfile::projection) {
         // Exercise both orthographic and perspective depth reconstruction.
         values[15] = index % 3 == 0 ? 1.0f : 0.0f;

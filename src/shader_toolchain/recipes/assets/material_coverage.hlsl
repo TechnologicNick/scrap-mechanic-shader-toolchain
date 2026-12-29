@@ -1,6 +1,6 @@
 // The depth and ID passes read only coverage. Surface passes reuse the alpha
 // channel of the filtered material samples they also need for shading.
-#if PS_FLOW_MAP_UV0 && !PS_SHADER_QUALITY_LOW
+#if SM_FLOW && !TERRAIN_WATER
 struct FlowCoordinates
 {
     float2 first;
@@ -63,7 +63,7 @@ void TestCoverage(MaterialVaryings input)
 }
 #endif
 
-#if TRANSFER_CUTOFF && !PS_PERM_PICKING && !PS_PERM_VISUALIZATION
+#if TRANSFER_CUTOFF && !PS_PERM_PICKING && !PS_PERM_VISUALIZATION && !PS_PERM_WIREFRAME
 // Use only the taps within one eighth of the strongest neighbor. This avoids
 // smearing the cutout boundary when the dissolve map changes abruptly.
 float DissolveSample(MaterialVaryings input)

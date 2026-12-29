@@ -118,7 +118,7 @@ MaterialVaryings mainVS(CharacterVertex vertex)
 #endif
 #if TRANSFER_FOG_COLOR
     float height = dot(vertex.rowZ, float4(position, 1.0));
-    result.fog = VertexFog(height, length(view.xyz));
+    result.fog = MaterialFog(height, length(view.xyz));
 #endif
     return result;
 }

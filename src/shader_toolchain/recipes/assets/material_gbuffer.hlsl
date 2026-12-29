@@ -1,9 +1,9 @@
-#if PS_PERM_GBUFFER || SM_REFLECTION_PASS
+#if PS_PERM_GBUFFER || PS_PERM_IMPOSTOR || SM_REFLECTION_PASS
 float2 EncodeViewNormal(float3 normal)
 {
     float3 oct = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
     // FXC carries this component order back into the normal's dot products.
-#if SM_REFLECTION_PASS && TRANSFER_CUTOFF
+#if (SM_REFLECTION_PASS || PS_PERM_IMPOSTOR) && TRANSFER_CUTOFF
     bool3 positive = oct >= 0.0;
 #else
     bool3 positive = (oct.zxy >= 0.0).yzx;
@@ -79,6 +79,14 @@ float4 PackMaterial(MaterialVaryings input, MaterialSurface surface)
 
 GBuffer WriteGBuffer(MaterialVaryings input)
 {
+#if TRANSFER_DITHER
+    if (input.dither > 0.0)
+    {
+        float noise = tDitherNoise.Sample(PointWrapWrap_s, input.noiseUv).r;
+        if (noise < input.dither)
+            discard;
+    }
+#endif
     MaterialSurface surface = ReadSurface(input);
     GBuffer output;
 #if PS_GBUFFER_BLEND

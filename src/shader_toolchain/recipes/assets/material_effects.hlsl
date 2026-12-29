@@ -1,5 +1,44 @@
-#if ((PS_PERM_FORWARD || PS_PERM_FORWARD_BEHIND) && !PS_LASER) || (PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE && PS_REFLECTION_OFF)
-#if PS_HOLOGRAM
+#if ((PS_PERM_FORWARD || PS_PERM_FORWARD_BEHIND) && !PS_LASER) || (PS_PERM_GFORWARD && !PS_GLASS_OPAQUE && PS_REFLECTION_OFF)
+#if PS_EDITOR_VISUALIZATION
+float3 GridLines(float3 position, float start, float inverseWidth)
+{
+    float3 cell = frac(position) - 0.5;
+    float3 t = saturate((abs(cell + cell) - start) * inverseWidth);
+    return t * t * (3.0 + -2.0 * t);
+}
+
+ForwardOutput EditorGrid(MaterialVaryings input)
+{
+    float3 world = mul(viewToWorld, float4(input.viewPosition, 1)).xyz;
+    float3 normal = normalize(input.normal);
+    float3 direction = mul((float3x3)viewToWorld, normal);
+    float3 fine = GridLines(world, 0.95, 33.3332977);
+    float3 coarse = GridLines(world * (1.0 / 16.0), 0.99, 249.999496);
+    float3 axes = abs(direction) * abs(direction);
+    axes *= axes;
+    float3 weight = max(0.0, 1.0 - axes * axes);
+    float3 grid = min(1.0, coarse * weight + (fine * weight) * 0.6);
+    float facing = input.frontFace ? normal.z : 1.0;
+    float strength = max(max(max(grid.x, grid.y), grid.z), 0.2 * (facing * facing));
+    float alpha = input.color.a * (input.frontFace ? 1.0 : 0.5);
+    return WriteForward(input.color.rgb * strength, 0.0, alpha);
+}
+#elif PS_LIGHT_MAP
+ForwardOutput BakedLight(MaterialVaryings input, float3 albedo)
+{
+    float3 normal = normalize(input.normal);
+    float3 view = normalize(-input.viewPosition);
+    float rim = 1.0 - abs(dot(view, normal));
+    float specular = 0.175 * min(1.0, 0.5 * (rim * rim));
+    float3 ray = mul((float3x3)viewToWorld, reflect(view, normal));
+    float3 reflection = taReflection.SampleLevel(LinearMirrorMirror_s, float3(ProbeUv(ray), 5), 0).rgb;
+    float3 diffuse = albedo * tLightMap.Sample(LinearClampClamp_s, input.detailUv).r;
+    float3 color = reflection * specular + (diffuse + diffuse);
+    float height = mul(viewToWorld, float4(input.viewPosition, 1)).z;
+    float4 fog = MaterialFog(height, length(input.viewPosition));
+    return WriteForward(lerp(color, fog.rgb, fog.a), 0.0, 1.0);
+}
+#elif PS_HOLOGRAM
 ForwardOutput Hologram(MaterialVaryings input, float4 pattern)
 {
     float depth = tDepth.Sample(LinearWrapWrap_s, input.screen.xy).r;
@@ -49,6 +88,9 @@ ForwardOutput ShadeEffect(MaterialVaryings input)
 #if PS_PERM_FORWARD_BEHIND && !PS_HOLOGRAM
     TestSceneDepth(input.screen);
 #endif
+#if PS_EDITOR_VISUALIZATION
+    return EditorGrid(input);
+#else
     float4 diffuse = tDif.SampleBias(LinearWrapWrap_s, input.uv.xy, cb_fMipBias);
 #if PS_HOLOGRAM
     return Hologram(input, diffuse);
@@ -56,8 +98,18 @@ ForwardOutput ShadeEffect(MaterialVaryings input)
     float3 albedo = lerp(MaterialTint(input).rgb, diffuse.rgb, diffuse.a);
 #if LIGHT_CONE
     return LightCone(input, albedo);
+#elif PS_LIGHT_MAP
+    return BakedLight(input, albedo);
+#elif PS_ALPHA_CUTOFF
+    if (diffuse.a < 0.5)
+        discard;
+    return WriteForward(albedo, 0.0, diffuse.a);
+#elif PS_ASG_TEX
+    float glow = tAsg.SampleBias(LinearWrapWrap_s, input.uv.xy, cb_fMipBias).b;
+    return WriteForward(albedo, glow * input.color.a, 1.0);
 #else
     return WriteForward(albedo, 0.0, 1.0);
+#endif
 #endif
 #endif
 }

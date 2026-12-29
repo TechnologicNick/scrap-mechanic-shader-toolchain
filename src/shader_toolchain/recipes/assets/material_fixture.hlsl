@@ -51,6 +51,10 @@ MaterialVaryings harnessVS(uint vertexId : SV_VertexID)
 #if TRANSFER_ACCENT_COLOR
     output.accentColor = (uint(probe.z * 255.0) << 24) | 0x0053ba87u;
 #endif
+#if TRANSFER_DITHER
+    output.dither = probe.y > 0.5 ? probe.z : 0.0;
+    output.noiseUv = uv + probe.zw;
+#endif
 #if TRANSFER_SCREEN_UV
     output.screen = float3(uv, depth);
 #endif

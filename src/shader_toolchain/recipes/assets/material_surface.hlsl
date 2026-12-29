@@ -1,4 +1,4 @@
-#if (SM_SURFACE || SM_REFLECTION_PASS) && PS_ASG_TEX
+#if (SM_SURFACE || PS_PERM_IMPOSTOR || SM_REFLECTION_PASS) && PS_ASG_TEX
 // ASG stores coverage, gloss, glow and specular intensity in RGBA order.
 float4 SampleAsg(float2 uv)
 {
@@ -27,21 +27,8 @@ float4 ReadAsg(MaterialVaryings input)
 }
 #endif
 
-#if SM_SURFACE
-struct MaterialSurface
-{
-    float3 normal;
-    float3 albedo;
-    float glow;
-    float specular;
-    float gloss;
-    float coverage;
-#if SM_THICKNESS
-    float thickness;
-#endif
-};
-
-#if SM_CAP_UV
+#if SM_SURFACE || PS_PERM_IMPOSTOR
+#if SM_CAP_UV && (!PS_PERM_IMPOSTOR || PS_MAT_CAP_DIF || PS_MAT_CAP_MASKED_GLOW)
 float2 MaterialCapUv(float3 normal, float3 view)
 {
 #if PS_SPHERICAL_CAP
@@ -56,7 +43,7 @@ float2 MaterialCapUv(float3 normal, float3 view)
     float xy = (view.x * view.y) * inv;
     float3 right = float3(-view.x, 1.0 - (view.x * view.x) * inv, xy);
     float3 up = float3(-view.y, xy, 1.0 - (view.y * view.y) * inv);
-#if PS_PERM_GBUFFER
+#if PS_PERM_GBUFFER || PS_PERM_IMPOSTOR
     float2 uv = float2(dot(right, normal.zxy), dot(up, normal.zxy));
 #else
     float2 uv = float2(dot(right.yzx, normal), dot(up.yzx, normal));
@@ -134,7 +121,7 @@ float4 ReadDiffuse(MaterialVaryings input, float3 normal, float3 view)
     return SampleDiffuse(clamp(uv, 0.01, 0.99));
 #elif PS_MAT_CAP_DIF
     return SampleDiffuse(MaterialCapUv(normal, view));
-#elif SM_FLOW
+#elif SM_FLOW && !PS_DIF_UV1
     FlowCoordinates flow = FlowUv(input.uv.xy);
     return lerp(SampleDiffuse(flow.first), SampleDiffuse(flow.second), flow.blend);
 #elif PS_SCROLL_MAP_UV1 && !PS_SHADER_QUALITY_LOW
@@ -148,6 +135,33 @@ float4 ReadDiffuse(MaterialVaryings input, float3 normal, float3 view)
 #endif
 }
 #endif
+
+#if PS_MATERIAL_METAL && PS_METAL_REMAP_GLOSS_REFLECT
+float2 RemapMetalResponse(float2 response)
+{
+    uint profile = cb_materialIndex.uIdx;
+    float reflection = response.x * cb_profiles.arrMetal[profile].fReflectRangeRcp
+                     + cb_profiles.arrMetal[profile].fReflectMin;
+    float gloss = response.y * cb_profiles.arrMetal[profile].fGlossRangeRcp
+                + cb_profiles.arrMetal[profile].fGlossMin;
+    return float2(reflection, gloss);
+}
+#endif
+#endif
+
+#if SM_SURFACE
+struct MaterialSurface
+{
+    float3 normal;
+    float3 albedo;
+    float glow;
+    float specular;
+    float gloss;
+    float coverage;
+#if SM_THICKNESS
+    float thickness;
+#endif
+};
 
 #if PS_LIGHT_CAP || PS_LIGHT_CAP_MASKED
 float4 ApplyLightCap(MaterialVaryings input, float3 normal, float3 view, float4 color)
@@ -227,8 +241,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     diffuse += tTranslucentMap.Sample(LinearClampClamp_s, transmission);
 #endif
 #if PS_PAINT_GRADIENT_MAP
-    uint accent = input.accentColor;
-    diffuse.rgb = float3(accent >> 24, (accent >> 16) & 255, (accent >> 8) & 255) / 255.0;
+    diffuse.rgb = UnpackPaint(input.accentColor).rgb;
 #endif
 #if PS_MAT_CAP_MASKED || PS_MAT_CAP_MASKED_GLOW
     float2 capUv = MaterialCapUv(surface.normal, view);
@@ -258,7 +271,24 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #if PS_AO_TEX && !(PS_NO_COLOR_BLEND && PS_NO_DIF_TEX)
     surface.albedo *= tAo.SampleBias(LinearWrapWrap_s, input.detailUv, cb_fMipBias).r;
 #endif
-#if TRANSFER_OCCLUSION && !PS_MATERIAL_FOILAGED
+#if SM_GRUNGE
+    float mask = GrungeMask(input.worldPosition);
+    float2 response = GrungeResponse(float2(surface.specular, surface.gloss), mask);
+    surface.specular = response.x;
+    surface.gloss = response.y;
+#if PS_GRUNGE_COLOR_ADD
+    surface.albedo = lerp(surface.albedo, cb_grunge.vColor, mask);
+#else
+    surface.albedo = lerp(surface.albedo, surface.albedo * cb_grunge.vColor, mask);
+#endif
+#if PS_GRUNGE_AO
+    float occlusion = 1.0 + mask * -cb_grunge.fAo;
+#if TRANSFER_OCCLUSION
+    occlusion *= input.occlusion;
+#endif
+    surface.albedo *= occlusion;
+#endif
+#elif TRANSFER_OCCLUSION && !PS_MATERIAL_FOILAGED
     surface.albedo *= input.occlusion;
 #endif
 #if PS_GLOBAL_PULSE
@@ -282,11 +312,9 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     surface.glow = lerp(edge.a, surface.glow, fade);
 #endif
 #if PS_MATERIAL_METAL && PS_METAL_REMAP_GLOSS_REFLECT
-    uint profile = cb_materialIndex.uIdx;
-    surface.specular = surface.specular * cb_profiles.arrMetal[profile].fReflectRangeRcp
-                     + cb_profiles.arrMetal[profile].fReflectMin;
-    surface.gloss = surface.gloss * cb_profiles.arrMetal[profile].fGlossRangeRcp
-                  + cb_profiles.arrMetal[profile].fGlossMin;
+    float2 metal = RemapMetalResponse(float2(surface.specular, surface.gloss));
+    surface.specular = metal.x;
+    surface.gloss = metal.y;
 #endif
 #endif
     return surface;

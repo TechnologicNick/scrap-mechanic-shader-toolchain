@@ -57,6 +57,33 @@ def test_gbuffer_material_response_preserves_the_asg_channel_order() -> None:
     assert gloss.startswith(".y(sample_b:t1(")
 
 
+def test_impostor_bakes_rounded_paint_and_preserves_decal_alpha() -> None:
+    declarations = """
+cbuffer CB_IMPOSTORS_INFO : register(b6) { uint uBakeColor, uColor; }
+cbuffer Frame : register(b5) { float cb_fMipBias; }
+Texture2D<float4> tDif : register(t0);
+SamplerState LinearWrapWrap_s : register(s3);
+"""
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
+    )
+    flags = [
+        "PIXEL_SHADER", "PS_PERM_IMPOSTOR", "PS_GBUFFER_BLEND",
+        "TRANSFER_VIEW_POSITION", "TRANSFER_UV0", "TRANSFER_NORMAL",
+    ]
+    body = specialize_features(source, {"test": flags})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(body, "commonPS", "ps_5_0")
+    execution = material_execution({"stage": "pixel", "defines": flags}, code)
+    assert {"slot": 6, "profile": "material-impostor"} in execution["constant_buffers"]
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    red = graph.format(trace.outputs["SV_TARGET0.x"], 12)
+    assert "cb6[0].x" in red and "cb6[0].y" in red
+    assert red.count("mad(") == 1 and "add(" in red and "mul(" in red
+    assert graph.format(trace.outputs["SV_TARGET0.w"]).startswith(".w(sample_b:t0(")
+
+
 def test_fixture_uses_the_same_interpolator_registers_as_the_pixel_shader() -> None:
     flags = [
         "PIXEL_SHADER", "PS_PERM_GBUFFER", "PS_ASG_TEX", "PS_ASG_UV1",

@@ -259,7 +259,7 @@ MaterialVaryings mainVS(PartVertex vertex)
     result.screen = ProjectScreenUv(result.position);
 #endif
 #if TRANSFER_FOG_COLOR
-    result.fog = VertexFog(worldPosition.z, length(viewPosition.xyz));
+    result.fog = MaterialFog(worldPosition.z, length(viewPosition.xyz));
 #endif
     return result;
 }

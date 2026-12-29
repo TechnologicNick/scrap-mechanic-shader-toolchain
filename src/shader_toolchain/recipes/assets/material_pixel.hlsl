@@ -57,6 +57,11 @@ GBuffer commonPS(MaterialVaryings input)
 {
     return WriteGBuffer(input);
 }
+#elif PS_PERM_IMPOSTOR
+Impostor commonPS(MaterialVaryings input)
+{
+    return BakeImpostor(input);
+}
 #elif SM_REFLECTION_PASS
 ReflectionSurface commonPS(MaterialVaryings input)
 {

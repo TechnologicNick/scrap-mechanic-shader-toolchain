@@ -1,5 +1,5 @@
-#if SM_SURFACE || PS_PERM_VISUALIZATION || SM_REFLECTION_PASS || SM_LASER_PASS
-#if PS_NOR_D_TEX
+#if SM_SURFACE || PS_PERM_IMPOSTOR || PS_PERM_VISUALIZATION || SM_REFLECTION_PASS || SM_LASER_PASS
+#if PS_NOR_D_TEX && PS_NOR_D_UV1
 // The second UV set can rotate independently. Derive its U direction in
 // screen space from the position and UV gradients, then rotate the detail XY.
 float2 OrientDetailNormal(MaterialVaryings input, float2 detail)
@@ -34,7 +34,11 @@ float2 ScrollUv(float2 uv)
 #if PS_NOR_TEX
 float2 ReadNormalMap(MaterialVaryings input)
 {
+#if PS_NOR_UV1
+    float2 uv = input.detailUv;
+#else
     float2 uv = input.uv.xy;
+#endif
 #if PS_CUSTOM_TILING
     uv *= vTextureTiling.z;
 #endif
@@ -44,7 +48,7 @@ float2 ReadNormalMap(MaterialVaryings input)
 #if PS_TEXTURE_ARRAYS
     float3 address = float3(uv, vTextureArrayIndices.z);
     return taNor.SampleBias(LinearWrapWrap_s, address, cb_fMipBias).xy;
-#elif SM_FLOW
+#elif SM_FLOW && !PS_NOR_UV1
     FlowCoordinates flow = FlowUv(uv);
     float2 a = tNor.SampleBias(LinearWrapWrap_s, flow.first, cb_fMipBias).xy;
     float2 b = tNor.SampleBias(LinearWrapWrap_s, flow.second, cb_fMipBias).xy;
@@ -60,12 +64,20 @@ float3 TangentNormal(MaterialVaryings input)
     float2 xy = ReadNormalMap(input) * (508.0 / 255.0) - 1.0;
     float z = sqrt(max(0.0, 1.0 - dot(xy, xy)));
 #if PS_NOR_D_TEX
+#if PS_NOR_D_UV1
     float2 detailUv = input.detailUv;
+#else
+    float2 detailUv = input.uv.xy;
+#endif
 #if PS_CUSTOM_TILING
     detailUv *= vTextureTiling.w;
 #endif
     float2 detail = tNorD.SampleBias(LinearWrapWrap_s, detailUv, cb_fMipBias).xy;
+#if PS_NOR_D_UV1
     xy += OrientDetailNormal(input, detail * (508.0 / 255.0) - 1.0);
+#else
+    xy = detail * (508.0 / 255.0) + xy - 1.0;
+#endif
 #endif
     return float3(xy, z);
 }

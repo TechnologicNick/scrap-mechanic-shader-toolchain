@@ -41,8 +41,16 @@ struct MaterialVaryings
 #if TRANSFER_ACCENT_COLOR
     nointerpolation uint accentColor : ACCSENTCOLOR;
 #endif
+#if TRANSFER_DITHER
+    nointerpolation float dither : DITHER;
+    noperspective centroid float2 noiseUv : NOISE_UV;
+#endif
 #if TRANSFER_SCREEN_UV
+#if TRANSFER_DITHER || PS_PERM_CHARACTER_ICON
+    float3 screen : SCREEN_UV;
+#else
     noperspective centroid float3 screen : SCREEN_UV;
+#endif
 #endif
 #if TRANSFER_FOG_COLOR
     float4 fog : FOG_COLOR;
@@ -60,3 +68,21 @@ struct MaterialVaryings
     uint frontFace : SV_IsFrontFace;
 #endif
 };
+
+#if (VERTEX_SHADER && TRANSFER_COLOR) || PS_PERM_IMPOSTOR || PS_PAINT_GRADIENT_MAP
+// RGBA runs high to low, including picking IDs. Decode the high byte with
+// a shift and the other three with a mask. Keeping the two scales separate
+// preserves the rounded paint before FXC blends it with another color.
+float4 UnpackPaint(uint rgba)
+{
+#if VS_SKIP_OPTIMIZATION
+    float4 bytes = float4((rgba >> 24) & 255, (rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255);
+    return bytes / 255.0;
+#else
+    float4 paint;
+    paint.r = (rgba >> 24) / 255.0;
+    paint.gba = float3((rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255) / 255.0;
+    return paint;
+#endif
+}
+#endif

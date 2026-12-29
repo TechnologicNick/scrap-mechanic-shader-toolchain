@@ -52,7 +52,11 @@ float4 MaterialTint(MaterialVaryings input)
 #define SM_CAP_UV 1
 #endif
 
-#if PS_FLOW_MAP_UV0 && !PS_SHADER_QUALITY_LOW
+#if PS_GRUNGE && !PS_SHADER_QUALITY_LOW
+#define SM_GRUNGE 1
+#endif
+
+#if PS_FLOW_MAP_UV0 && !PS_SHADER_QUALITY_LOW && !TERRAIN_WATER
 #define SM_FLOW 1
 #endif
 

@@ -68,11 +68,11 @@ void commonPS() {{ unusable(); }}
         assert record["semantic_hlsl_token_sha256"] == hlsl_token_sha256(variants[record["selector"]])
 
     # Editing a shared function changes only permutations that include it.
-    helper = root / "include" / "material_vertex.hlsl"
-    helper.write_text(helper.read_text().replace("1.0 / 255.0", "1.0 / 128.0"))
+    helper = root / "include" / "material_varyings.hlsl"
+    helper.write_text(helper.read_text().replace("/ 255.0", "/ 128.0"))
     after = load_semantic_variants(module, root, definitions)
     assert after[pixel] == variants[pixel]
     assert after[vertex] != variants[vertex]
     records[0]["entry_point"] = "unexpected"
     assert apply() is None
-    assert "1.0 / 128.0" in helper.read_text()
+    assert "/ 128.0" in helper.read_text()
