@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .sbc import D3DCompiler
+
 LANES = "xyzw"
 _SIGNATURE = re.compile(r"//\s+(\w+)\s+(\d+)\s+([xyzw]+)\s+(\d+)\s+")
 _OPERAND = re.compile(r"(-?)(\|?)([a-z]+\d*)(?:\[(.*?)\])?\.(\w+)\2$")
@@ -58,6 +60,42 @@ class Value:
 class Slice:
     outputs: dict[str, int]
     loops: int
+
+
+@dataclass
+class TraceComparison:
+    """Keep both traces in one arena. Values from separate graphs are incomparable."""
+
+    graph: ValueGraph
+    before: Slice
+    after: Slice
+
+    @property
+    def lanes(self) -> list[str]:
+        return sorted(self.before.outputs.keys() | self.after.outputs.keys())
+
+    @property
+    def changed(self) -> list[str]:
+        return [
+            key for key in self.lanes
+            if self.before.outputs.get(key) != self.after.outputs.get(key)
+        ]
+
+    @property
+    def matches(self) -> bool:
+        return self.before == self.after
+
+
+def compare_traces(
+    original: bytes, candidate: bytes, compiler: D3DCompiler
+) -> TraceComparison:
+    """Compare SM5 output roots, discards and mask-loop counts with exact constants."""
+    graph = ValueGraph()
+    before, after = (
+        graph.trace(compiler.to_assembly(code, hex_literals=True).decode("utf-8"))
+        for code in (original, candidate)
+    )
+    return TraceComparison(graph, before, after)
 
 
 @dataclass
@@ -124,13 +162,18 @@ class ValueGraph:
     def trace(self, assembly: str) -> Slice:
         return _Trace(self).run(assembly)
 
-    def format(self, number: int, depth: int = 3) -> str:
+    def format(self, number: int, depth: int = 3, *, max_operands: int = 12) -> str:
         value = self.values[number]
         if not value.operands:
             return value.operation
         if not depth:
             return f"%{number}"
-        arguments = ", ".join(self.format(arg, depth - 1) for arg in value.operands)
+        arguments = ", ".join(
+            self.format(arg, depth - 1, max_operands=max_operands)
+            for arg in value.operands[:max_operands]
+        )
+        if len(value.operands) > max_operands:
+            arguments += f", ... {len(value.operands) - max_operands} more"
         return f"{value.operation}({arguments})"
 
     def differences(self, left: int, right: int) -> list[tuple[int, int]]:

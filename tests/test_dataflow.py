@@ -1,8 +1,12 @@
-from unittest.mock import Mock
+import json
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import Mock, call
 
 import pytest
 
-from shader_toolchain.dataflow import ValueGraph
+from shader_toolchain.dataflow import ValueGraph, compare_traces
 from shader_toolchain.sbc import D3DCompiler
 
 
@@ -20,6 +24,52 @@ ret
     b = g.trace("add o0.x, v1.w, v0.y\nmov o0.y, v0.x")
     assert a == b
     assert g.format(a.outputs["o0.y"]) == "v0.x"
+
+
+def test_comparison_uses_one_graph_and_tracks_missing_lanes_and_loops() -> None:
+    compiler = Mock()
+    compiler.to_assembly.side_effect = [
+        b"mov o0.xy, v0.xyxx\nloop\nbreakc_z v1.x\nendloop",
+        b"mov o0.yz, v0.xxxy",
+    ]
+    comparison = compare_traces(b"original", b"rebuilt", compiler)
+    assert compiler.to_assembly.call_args_list == [
+        call(b"original", hex_literals=True), call(b"rebuilt", hex_literals=True)
+    ]
+    assert not comparison.matches
+    assert comparison.changed == ["o0.x", "o0.y", "o0.z"]
+    assert (comparison.before.loops, comparison.after.loops) == (1, 0)
+
+
+def test_batch_trace_exit_code_and_report_flag_the_changed_channel(tmp_path) -> None:
+    semantic = tmp_path / "semantic"
+    semantic.mkdir()
+    baseline = "float4 mainPS() : SV_Target { return float4(1,2,3,4); }"
+    (tmp_path / "original.dxbc").write_bytes(D3DCompiler().compile(baseline, "mainPS", "ps_5_0"))
+    records = [
+        dict(
+            source_name="colors", selector=f"SM_SHADER_{index:016X}", entry_point="mainPS",
+            stage="pixel", defines=flags, dxbc_path="original.dxbc",
+            semantic_hlsl_path="semantic/colors.hlsl",
+        )
+        for index, flags in enumerate((["PIXEL_SHADER"], ["PIXEL_SHADER", "BLUE"]))
+    ]
+    (tmp_path / "manifest.json").write_text(json.dumps({"shaders": records}))
+    (semantic / "colors.hlsl").write_text(
+        "// SM_SHARED_MODULE 1\n// SM_FEATURE_MODULE 1\n#if BLUE\n"
+        + baseline.replace("1,2,3", "1,2,5") + "\n#else\n" + baseline + "\n#endif\n"
+    )
+    report = tmp_path / "report.json"
+    script = Path(__file__).parents[1] / "scripts" / "trace-shader.py"
+    result = subprocess.run(
+        [sys.executable, script, tmp_path, "colors", "--all", "--jobs", "1", "--report", report],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 2, result.stderr
+    before, after = json.loads(report.read_text())
+    assert before["passed"] and not after["passed"]
+    assert after["changed_lanes"] == ["SV_TARGET0.z"]
+    assert not after["abi_differences"]
 
 
 def test_source_modifiers_only_cancel_adjacent_negations() -> None:
