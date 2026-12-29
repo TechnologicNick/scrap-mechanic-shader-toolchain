@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -409,12 +410,32 @@ def hlsl_tokens(source: str) -> list[str]:
     return tokens
 
 
-def hlsl_token_sha256(source: str) -> str:
-    """Hash an unambiguous length-prefixed HLSL token stream."""
-    digest = hashlib.sha256()
+def _encoded_tokens(source: str) -> bytes:
+    data = bytearray()
     for token in hlsl_tokens(source):
         encoded = token.encode("utf-8")
-        digest.update(len(encoded).to_bytes(4, "little"))
+        data.extend(len(encoded).to_bytes(4, "little"))
+        data.extend(encoded)
+    return bytes(data)
+
+
+@lru_cache(maxsize=16384)
+def _line_tokens(line: str) -> bytes | None:
+    # Only comments and quoted literals can span lines in TOKEN. If a
+    # quote precedes //, that delimiter may itself be part of a string.
+    code = line.partition("//")[0]
+    if "/*" in code or '"' in code or "'" in code:
+        return None
+    return _encoded_tokens(code)
+
+
+def hlsl_token_sha256(source: str) -> str:
+    """Hash the original length-prefixed stream, reusing repeated shader lines."""
+    digest = hashlib.sha256()
+    for line in source.replace("\r", "\n").split("\n"):
+        encoded = _line_tokens(line) if len(line) <= 4096 else None
+        if encoded is None:
+            return hashlib.sha256(_encoded_tokens(source)).hexdigest()
         digest.update(encoded)
     return digest.hexdigest()
 

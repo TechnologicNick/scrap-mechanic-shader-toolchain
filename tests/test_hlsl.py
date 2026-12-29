@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,24 @@ def test_token_fingerprint_ignores_comments_and_whitespace() -> None:
 
 def test_token_fingerprint_detects_meaningful_edit() -> None:
     assert hlsl_token_sha256("return 1;") != hlsl_token_sha256("return 2;")
+
+
+@pytest.mark.parametrize("source", [
+    "return a\n+ +b; // don't combine these\n",
+    "float x; // one\rfloat y; // two\r\nfloat z;",
+    'float a; /* "ignore"\na/b; */ float b;',
+    'foo("https://example.com/\nmore"); // continued',
+    "one // /* ignored\nbar + baz;",
+    "foo();\n" + "x " * 2049,
+    "a // middle \u2028 b \n c",
+])
+def test_cached_fingerprints_match_the_whole_lexical_stream(source: str) -> None:
+    digest = hashlib.sha256()
+    for token in hlsl_tokens(source):
+        data = token.encode("utf-8")
+        digest.update(len(data).to_bytes(4, "little"))
+        digest.update(data)
+    assert hlsl_token_sha256(source) == digest.hexdigest()
 
 
 def test_tokenizer_preserves_strings_and_operators() -> None:
