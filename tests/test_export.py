@@ -1,0 +1,127 @@
+import json
+import sys
+
+import pytest
+
+from shader_toolchain.cli import main
+from shader_toolchain.export import export_library
+from shader_toolchain.hlsl import (
+    hlsl_token_sha256, render_factored_module, render_shared_module, resolve_local_includes,
+)
+from shader_toolchain.materialize import expand_semantic_records
+from shader_toolchain.reconstruct import ToolchainError
+
+
+@pytest.fixture
+def corpus(tmp_path):
+    root = tmp_path / "corpus"
+    (root / "semantic").mkdir(parents=True)
+    records = [
+        {
+            "selector": f"SM_SHADER_{index:016X}", "bundle_index": index,
+            "source_name": "parts", "stage": "pixel", "entry_point": "shade",
+            "defines": ["PIXEL_SHADER", "PS_PERM_GBUFFER"] + (["PS_NOR_TEX"] if index else []),
+            "semantic_hlsl_path": "semantic/parts.hlsl",
+            "semantic_traced_outputs": 4,
+        }
+        for index in range(2)
+    ]
+    module = root / records[0]["semantic_hlsl_path"]
+    module.write_text(render_shared_module("parts", """// SM_FEATURE_MODULE 1
+// SM_ENTRY_POINTS shade
+// SM_BINDINGS_BEGIN
+Texture2D<float4> image : register(t0);
+// SM_BINDINGS_END
+float4 shade() : SV_Target
+{
+#if PS_NOR_TEX
+    return image.Load(0);
+#else
+    return 0;
+#endif
+}
+"""), encoding="utf-8")
+    bodies = expand_semantic_records(root, records)
+    for record in records:
+        record["semantic_hlsl_token_sha256"] = hlsl_token_sha256(bodies[record["selector"]])
+    (root / "manifest.json").write_text(json.dumps({"shaders": records}))
+    return root
+
+
+def test_batch_export_verifies_disk_sources_and_preserves_edits(corpus, tmp_path):
+    path = corpus / "semantic/parts.hlsl"
+    path.write_text(path.read_text().replace("return 0;", "return 1;"))
+    dest = tmp_path / "library"
+    summary = export_library(corpus, dest)
+    assert summary["modules"] == 1
+    assert summary["variants"] == 2
+    assert summary["edited"] == 1
+    a, b = json.loads((dest / "index.json").read_text())["shaders"]
+    assert a["state"] == "edited" and "semantic_traced_outputs" not in a
+    assert b["state"] == "unchanged" and b["semantic_traced_outputs"] == 4
+    assert b["source"] == "parts/pixel/ps_gbuffer_normal_map_0000000000000001.hlsl"
+    assert "return 1;" in (dest / a["source"]).read_text()
+    for row in (a, b):
+        source = dest / row["source"]
+        assert source.parent == (dest / row["bindings"]).parent
+        assert "#if" not in source.read_text()
+        body = resolve_local_includes(source.read_text(), source, source.parent)
+        assert hlsl_token_sha256(body) == row["hlsl_token_sha256"]
+
+
+def test_filtered_cli_export_keeps_the_full_dispatch_tree(corpus, tmp_path, monkeypatch, capsys):
+    records = json.loads((corpus / "manifest.json").read_text())["shaders"]
+    (corpus / "semantic/parts.hlsl").write_text(render_factored_module("parts", [
+        dict(record, hlsl=(
+            "// SM_BINDINGS_BEGIN\n// SM_BINDINGS_END\n"
+            f"float4 shade() : SV_Target {{ return {index}; }}"
+        )) for index, record in enumerate(records)
+    ]))
+    dest = tmp_path / "subset"
+    monkeypatch.setattr(sys, "argv", [
+        "sm-shaders", "export", str(corpus), str(dest), "--module", "parts",
+        "--stage", "pixel", "--define", "PS_NOR_TEX", "--without", "GLASS",
+    ])
+    assert main() == 0
+    assert json.loads(capsys.readouterr().out)["variants"] == 1
+    row, = json.loads((dest / "index.json").read_text())["shaders"]
+    assert "return 1;" in (dest / row["source"]).read_text()
+
+
+@pytest.mark.parametrize("options,match", [
+    ({"modules": ["missing"]}, "unknown"),
+    ({"stage": "vertex"}, "no semantic variants"),
+])
+def test_bad_filters_leave_no_output(corpus, tmp_path, options, match):
+    dest = tmp_path / "subset"
+    with pytest.raises(ToolchainError, match=match):
+        export_library(corpus, dest, **options)
+    assert not dest.exists()
+
+
+def test_never_overwrite_an_existing_directory_or_write_into_the_corpus(corpus, tmp_path):
+    target = tmp_path / "existing"
+    target.mkdir()
+    with pytest.raises(ToolchainError, match="already exists"):
+        export_library(corpus, target)
+    with pytest.raises(ToolchainError, match="outside"):
+        export_library(corpus, corpus / "inside")
+
+
+def test_incomplete_or_corrupt_export_is_never_published(corpus, tmp_path, monkeypatch):
+    from shader_toolchain import export
+
+    write = export.write_semantic_source
+
+    def corrupt(record, body, output, **kwargs):
+        result = write(record, body, output, **kwargs)
+        if record["bundle_index"] == 1:
+            output.write_text("float4 shade() : SV_Target { return 0; }")
+        return result
+
+    monkeypatch.setattr(export, "write_semantic_source", corrupt)
+    dest = tmp_path / "broken"
+    with pytest.raises(ToolchainError, match="changed HLSL tokens"):
+        export_library(corpus, dest)
+    assert not dest.exists()
+    assert not list(tmp_path.glob(".export-*"))

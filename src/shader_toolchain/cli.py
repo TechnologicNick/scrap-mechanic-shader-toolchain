@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .build import build_cache
 from .compare import compare_caches
+from .export import export_library
 from .gpu_fuzz import fuzz_semantic_shader
 from .materialize import filter_semantic_records, materialize_semantic_variant, semantic_records
 from .reconstruct import ToolchainError, reconstruct, verify_output
@@ -55,6 +56,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     materialize_parser.add_argument(
         "--list", action="store_true", help="list selectors instead of writing HLSL"
+    )
+    export_parser = commands.add_parser(
+        "export", help="write standalone HLSL, bindings and a searchable variant index"
+    )
+    export_parser.add_argument("corpus", type=Path)
+    export_parser.add_argument("output", type=Path)
+    export_parser.add_argument(
+        "-m", "--module", action="append", help="select one module (repeatable, default all)"
+    )
+    export_parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
+    export_parser.add_argument(
+        "--define", action="append", help="require a recovered definition (repeatable)"
+    )
+    export_parser.add_argument(
+        "--without", action="append", help="exclude a recovered definition (repeatable)"
     )
     build_parser = commands.add_parser(
         "build", help="compile an HLSL corpus back into shaders.sbc"
@@ -137,6 +153,13 @@ def main() -> int:
             return 0
         if args.command == "verify":
             print(json.dumps(verify_output(args.output), indent=2, sort_keys=True))
+            return 0
+        if args.command == "export":
+            result = export_library(
+                args.corpus, args.output, modules=args.module, stage=args.stage,
+                required_defines=args.define, excluded_defines=args.without,
+            )
+            print(json.dumps(result, indent=2, sort_keys=True))
             return 0
         if args.command == "materialize":
             filters = dict(

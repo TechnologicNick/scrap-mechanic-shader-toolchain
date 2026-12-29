@@ -1,4 +1,4 @@
-"""Produce clean standalone semantic HLSL for one recovered permutation."""
+"""Produce standalone semantic HLSL from recovered permutations."""
 
 from __future__ import annotations
 
@@ -101,7 +101,16 @@ def materialize_semantic_variant(
         excluded_defines=excluded_defines, stage=stage,
     )
     variants = expand_semantic_records(corpus, records, selector=record["selector"])
-    body = variants[record["selector"]]
+    return write_semantic_source(
+        record, variants[record["selector"]], output, split_bindings=split_bindings,
+    )
+
+
+def write_semantic_source(
+    record: dict[str, Any], body: str, output: Path, *, split_bindings: bool
+) -> dict[str, Any]:
+    """Write one expanded variant, whether selected interactively or in a batch."""
+    source_name = record["source_name"]
     if FEATURE_MARKER in body:
         # Drop the template metadata. Keep all recovered compile definitions.
         body = body.replace(render_shared_module(source_name, FEATURE_MARKER), "\n", 1)
