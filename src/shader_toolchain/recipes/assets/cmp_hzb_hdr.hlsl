@@ -1,44 +1,10 @@
 // SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 
-cbuffer cb : register(b0)
-{
-    uint2 cb_vuMaxPixel : packoffset(c0);
-    uint2 cb_vuPrevMaxPixel : packoffset(c0.z);
-    uint cb_uDispatchCount : packoffset(c1);
-    float3 _cbPadding : packoffset(c1.y);
-}
+#include "include/compute_feedback_abi.hlsl"
 
 #if SHADOW_FEEDBACK
-cbuffer Cluster : register(b1)
-{
-    struct ClusterProperties
-    {
-        uint uVoxelCount;
-        uint uClusterSliceSize;
-        float fClusterRange;
-        float fClusterNearBias;
-        uint uClusterWidth;
-        uint uClusterDepthLights;
-        uint uAmbient;
-        uint uAmbient_Point;
-        uint uAmbient_Point_Spot;
-        uint uReflections;
-        float fClusterMaxFarReflections;
-        float fClusterMaxFarTotal;
-        float3 vRcpVoxelDims;
-        float fRcpClusterRange;
-        float3 vVoxelDims;
-        float fClusterNear;
-        float2 vViewCorner;
-        float2 vShadowAtlasDims;
-        float2 vShadowAtlasPixelSize;
-        float fClusterMaxFarLights;
-        float fShadowAtlasAspect;
-        uint uSSMask;
-        float3 _padding;
-    } cb_cluster : packoffset(c0);
-}
+#include "include/compute_cluster_abi.hlsl"
 
 cbuffer FeedbackProps : register(b2)
 {

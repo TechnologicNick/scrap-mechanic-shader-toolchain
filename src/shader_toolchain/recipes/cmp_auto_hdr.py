@@ -16,6 +16,7 @@ def apply_cmp_auto_hdr_recipe(
 ) -> dict[str, Any] | None:
     return apply_compute_recipe(
         staging, records, blobs, compiler, name="cmp_auto_hdr",
+        includes=("compute_feedback_abi",),
         recovered=(("cb_hdr_settings", "auto_hdr_abi"),),
         dispatch=ComputePass(
             "auto-hdr", constants={0: "auto-hdr", 9: "hdr"},

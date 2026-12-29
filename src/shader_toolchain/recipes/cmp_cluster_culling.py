@@ -26,5 +26,5 @@ def apply_cmp_cluster_culling_recipe(
 ) -> dict[str, Any] | None:
     return apply_compute_recipe(
         staging, records, blobs, compiler, name="cmp_cluster_culling",
-        kernel="cmp_cluster_culling_compute", dispatch=_grid,
+        kernel="cmp_cluster_culling_compute", includes=("compute_cluster_abi",), dispatch=_grid,
     )

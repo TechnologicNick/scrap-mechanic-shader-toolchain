@@ -173,6 +173,21 @@ void hzb_texture(std::vector<float>& pixels, uint32_t index, const TextureBindin
     }
 }
 
+void merge_clusters(std::vector<uint32_t>& values, SplitMix64& random, uint32_t index) {
+    // Include empty, dense and intersecting masks. Different slices activate
+    // different bits of the same words so an overwrite differs from a union.
+    for (size_t base = 0; base + 33 <= values.size(); base += 33) {
+        const auto rotation = uint32_t(base / 33 + index) % 16;
+        const uint32_t header = index % 8 == 0 ? 0u : index % 8 == 1 ? 0xffffffffu
+            : 0x01800180u | (1u << (rotation + 8));
+        values[base] = header;
+        for (size_t word = 0; word < 32; ++word) {
+            values[base + 1 + word] = (header & (1u << word))
+                ? 1u << (random.next() % 32) : 0xdeadbeefu;
+        }
+    }
+}
+
 // Grid geometry and packed ranges consumed by the cluster culling dispatch.
 // Three depth slices exercise both halves of a range record and its successor.
 bool is_cluster_culling(const Options& options) {

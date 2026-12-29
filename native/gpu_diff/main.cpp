@@ -910,7 +910,7 @@ public:
                 ^ (static_cast<uint64_t>(binding.slot) << 48)};
             if (binding.profile == StructuredOutputProfile::hdr_feedback) {
                 compute_fixture::hdr_feedback(values, random, case_index);
-            } else if (compute_fixture::is_cluster_culling(options_)) {
+            } else if (compute_fixture::is_cluster_culling(options_) || options_.fixture == "cluster-merge") {
                 // Inactive words retain earlier contents. Zeroing them can
                 // hide stray stores and missing writes to the header.
                 std::fill(values.begin(), values.end(), 0xaaa555aau);
@@ -973,6 +973,9 @@ public:
             constants[0] = std::exp2(-0.2f);
         } else if (compute_fixture::is_cluster_culling(options_)) {
             compute_fixture::culling_constants(constants.data(), binding, case_index, options_);
+        } else if (options_.fixture == "cluster-merge") {
+            compute_fixture::set_uint(constants.data(), 1, 64 - case_index % 19);
+            compute_fixture::set_uint(constants.data(), 5, case_index % 5);
         } else if (profile == ConstantProfile::cluster) {
             const uint32_t slice_size = std::min(options_.width, 64u);
             const uint32_t depth_lights = 2;
@@ -2195,7 +2198,9 @@ int main(int argc, char** argv) {
             for (size_t resource = 0; resource < structured_inputs.size(); ++resource) {
                 auto& values = structured_inputs[resource];
                 const auto profile = options.structured_inputs[resource].profile;
-                if (profile == StructuredInputProfile::zero) {
+                if (options.fixture == "cluster-merge") {
+                    compute_fixture::merge_clusters(values, random, index);
+                } else if (profile == StructuredInputProfile::zero) {
                     std::fill(values.begin(), values.end(), 0u);
                 } else if (profile == StructuredInputProfile::volumetric) {
                     fill_volumetric_grid(values, index, options);

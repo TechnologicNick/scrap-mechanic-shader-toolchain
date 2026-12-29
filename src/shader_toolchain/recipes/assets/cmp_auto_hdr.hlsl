@@ -31,13 +31,7 @@ struct HDRSetting
     float fMaxDepthTarget5;
 };
 
-cbuffer cb : register(b0)
-{
-    uint2 cb_vuMaxPixel : packoffset(c0);
-    uint2 cb_vuPrevMaxPixel : packoffset(c0.z);
-    uint cb_uDispatchCount : packoffset(c1);
-    float3 __padd : packoffset(c1.y);
-}
+#include "include/compute_feedback_abi.hlsl"
 
 RWStructuredBuffer<uint> sbHDRFeedback : register(u0);
 RWStructuredBuffer<HDRSetting> sbHDRSetting : register(u1);

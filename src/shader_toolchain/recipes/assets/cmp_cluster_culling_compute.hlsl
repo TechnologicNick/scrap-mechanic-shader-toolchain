@@ -1,33 +1,5 @@
 // SM_BINDINGS_BEGIN
-cbuffer Cluster : register(b0)
-{
-    struct
-    {
-        uint uVoxelCount;
-        uint uClusterSliceSize;
-        float fClusterRange;
-        float fClusterNearBias;
-        uint uClusterWidth;
-        uint uClusterDepthLights;
-        uint uAmbient;
-        uint uAmbient_Point;
-        uint uAmbient_Point_Spot;
-        uint uReflections;
-        float fClusterMaxFarReflections;
-        float fClusterMaxFarTotal;
-        float3 vRcpVoxelDims;
-        float fRcpClusterRange;
-        float3 vVoxelDims;
-        float fClusterNear;
-        float2 vViewCorner;
-        float2 vShadowAtlasDims;
-        float2 vShadowAtlasPixelSize;
-        float fClusterMaxFarLights;
-        float fShadowAtlasAspect;
-        uint uSSMask;
-        float3 padding;
-    } cb_cluster : packoffset(c0);
-}
+#include "include/compute_cluster_abi.hlsl"
 
 cbuffer ClusterCulling : register(b1)
 {

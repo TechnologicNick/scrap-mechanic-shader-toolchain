@@ -624,6 +624,17 @@ CMP_FSR_PROBES = [
      "outputTexture[pixel] = float4(color, 1.0);", "outputTexture[pixel] = float4(color.bgr, 1.0);"),
 ]
 
+CMP_CLUSTER_TO_VOLUMETRICS_PROBES = [
+    ("incomplete slice", "SM_SHADER_D38867F9D72FEACA",
+     "sliceIndex >= cb_cluster.uClusterSliceSize", "sliceIndex > cb_cluster.uClusterSliceSize"),
+    ("point and spot bytes", "SM_SHADER_D38867F9D72FEACA",
+     "recordOffset] >> 8", "recordOffset] >> 16"),
+    ("union across slices", "SM_SHADER_D38867F9D72FEACA",
+     "masks[word] |= voxelLightIds", "masks[word] = voxelLightIds"),
+    ("skip inactive words", "SM_SHADER_D38867F9D72FEACA",
+     "while (header != 0)", "header |= 1; while (header != 0)"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -655,6 +666,7 @@ PROBES = {
     "cmp_fft_butterfly_shared": CMP_FFT_BUTTERFLY_SHARED_PROBES,
     "cmp_water_init_spectrum": CMP_WATER_INIT_SPECTRUM_PROBES,
     "cmp_fsr": CMP_FSR_PROBES,
+    "cmp_cluster_to_volumetrics": CMP_CLUSTER_TO_VOLUMETRICS_PROBES,
 }
 
 
