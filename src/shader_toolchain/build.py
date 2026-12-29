@@ -19,6 +19,7 @@ from .hlsl import (
     module_variants,
     load_semantic_variants,
 )
+from .library import SourceLibrary
 from .reconstruct import ToolchainError, verify_output
 from .reflect import ShaderReflector
 from .sbc import D3DCompiler, PROFILES, lz4_compress_literals, parse_cache, parse_payload
@@ -52,17 +53,30 @@ def select_shader_source(
     semantic_source: str | None,
     *,
     recompile_all: bool,
+    library_source: str | None = None,
 ) -> tuple[str | None, str, str]:
-    """Choose exact bytecode, raw HLSL, or readable semantic HLSL for a variant."""
+    """Choose exact bytecode or an unambiguous edited representation."""
     raw_changed = meaningfully_edited(shader, raw_source)
     semantic_changed = False
-    if semantic_source is not None:
+    if semantic_source is not None or library_source is not None:
         baseline = shader.get("semantic_hlsl_token_sha256")
         if not baseline:
             raise ToolchainError(
                 f"{shader['selector']} has semantic HLSL but no semantic fingerprint"
             )
-        semantic_changed = hlsl_token_sha256(semantic_source) != baseline
+        semantic_hash = hlsl_token_sha256(semantic_source) if semantic_source is not None else baseline
+        semantic_changed = semantic_hash != baseline
+        if library_source is not None:
+            library_hash = hlsl_token_sha256(library_source)
+            if library_hash != baseline:
+                if raw_changed or (semantic_changed and semantic_hash != library_hash):
+                    raise ToolchainError(
+                        f"{shader['selector']}: conflicting edits in the library and corpus"
+                    )
+                mode = "research-library" if recompile_all else "edited-library"
+                return library_source, "library", mode
+            if recompile_all and not semantic_changed and not raw_changed:
+                return library_source, "library", "research-library"
     if raw_changed and semantic_changed:
         raise ToolchainError(
             f"{shader['selector']}: both raw and semantic HLSL were edited; "
@@ -137,6 +151,7 @@ def build_cache(
     allow_dxbc_fallback: bool = False,
     allow_interface_changes: bool = False,
     jobs: int | None = None,
+    library: Path | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Losslessly rebuild a corpus, compiling only meaningfully edited branches."""
@@ -154,6 +169,7 @@ def build_cache(
             "corpus has no v2 HLSL fingerprints; rerun sm-shaders reconstruct"
         )
     shaders = manifest["shaders"]
+    exported = SourceLibrary(library, shaders) if library is not None else None
     modules: dict[str, dict[str, str]] = {}
     for source_name in {shader["source_name"] for shader in shaders}:
         path = corpus / "hlsl" / f"{source_name}.hlsl"
@@ -209,6 +225,7 @@ def build_cache(
             raw_source,
             semantic_source,
             recompile_all=recompile_all,
+            library_source=exported.read(selector) if exported and selector in exported else None,
         )
         exact_path = corpus / shader["dxbc_path"]
         exact_bytecode = exact_path.read_bytes()

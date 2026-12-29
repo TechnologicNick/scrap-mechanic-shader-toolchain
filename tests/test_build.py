@@ -103,3 +103,34 @@ def test_conflicting_raw_and_semantic_edits_are_rejected() -> None:
         select_shader_source(
             semantic_shader(), "changed_raw();", "changed_readable();", recompile_all=False
         )
+
+
+@pytest.mark.parametrize("semantic,library,mode", [
+    ("readable();", "/* comment */ readable();", "unchanged-exact"),
+    ("readable();", "edit();", "edited-library"),
+    ("edit();", "edit();", "edited-library"),
+    ("edit();", "readable();", "edited-semantic"),
+])
+def test_standalone_edits_share_the_original_fingerprint(semantic, library, mode):
+    source, _, actual = select_shader_source(
+        semantic_shader(), "raw();", semantic, recompile_all=False, library_source=library,
+    )
+    assert actual == mode
+    assert source == (None if mode == "unchanged-exact" else "edit();")
+
+
+@pytest.mark.parametrize("raw,semantic", [
+    ("raw_edit();", "readable();"), ("raw();", "another_edit();"),
+])
+def test_conflicting_standalone_edits_fail_even_in_research_mode(raw, semantic):
+    with pytest.raises(ToolchainError, match="conflicting edits"):
+        select_shader_source(
+            semantic_shader(), raw, semantic, recompile_all=True, library_source="edit();",
+        )
+
+
+def test_recompile_all_can_compile_unmodified_library_files():
+    assert select_shader_source(
+        semantic_shader(), "raw();", "readable();", recompile_all=True,
+        library_source="// standalone\nreadable();",
+    ) == ("// standalone\nreadable();", "library", "research-library")

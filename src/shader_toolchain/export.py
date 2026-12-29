@@ -90,6 +90,10 @@ def _export_one(root: Path, record: dict[str, Any], body: str) -> dict[str, Any]
     }
     if "bundle_index" in record:
         row["bundle_index"] = record["bundle_index"]
+    if "dxbc_sha256" in record:
+        row["dxbc_sha256"] = record["dxbc_sha256"]
+    if original and original != digest:
+        row["semantic_hlsl_token_sha256"] = original
     if row["state"] == "unchanged":
         for key in ("semantic_traced_outputs", "semantic_traced_loops"):
             if key in record:

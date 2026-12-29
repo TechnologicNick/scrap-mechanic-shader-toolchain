@@ -91,7 +91,7 @@ def write_viewer(corpus: Path, root: Path, records: list[dict], rows: list[dict]
                 module.text("\n".join(assembly[:first]).rstrip()),
             ]
             catalog.append({
-                **{k: v for k, v in row.items() if k != "hlsl_token_sha256"},
+                **{k: v for k, v in row.items() if not k.endswith("sha256")},
                 "signature": module.signature(row["stage"], abi),
             })
         _script(data / f"module-{name}.js", "loadShaderModule", {

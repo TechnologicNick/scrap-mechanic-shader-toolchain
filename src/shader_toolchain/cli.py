@@ -10,7 +10,8 @@ from pathlib import Path
 from .build import build_cache
 from .compare import compare_caches
 from .export import export_library
-from .gpu_fuzz import fuzz_semantic_shader
+from .gpu_fuzz import fuzz_semantic_shader, select_fuzz_shader
+from .library import SourceLibrary
 from .materialize import filter_semantic_records, materialize_semantic_variant, semantic_records
 from .reconstruct import ToolchainError, reconstruct, verify_output
 from .sbc import FormatError
@@ -82,6 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     build_parser.add_argument("corpus", type=Path)
     build_parser.add_argument("output", type=Path)
     build_parser.add_argument(
+        "--library", type=Path, help="include standalone edits from sm-shaders export"
+    )
+    build_parser.add_argument(
         "-j",
         "--jobs",
         type=int,
@@ -120,6 +124,9 @@ def build_parser() -> argparse.ArgumentParser:
     fuzz_parser.add_argument("corpus", type=Path)
     fuzz_parser.add_argument("--shader", default="post_fxaa", dest="source_name")
     fuzz_parser.add_argument("--selector", dest="pixel_selector")
+    fuzz_parser.add_argument(
+        "--library", type=Path, help="read the candidate from sm-shaders export"
+    )
     fuzz_parser.add_argument("--cases", type=int, default=256)
     fuzz_parser.add_argument(
         "--seed", type=lambda value: int(value, 0), default=0x534D465841413031
@@ -200,6 +207,7 @@ def main() -> int:
                 recompile_all=args.recompile_all or args.strict,
                 allow_dxbc_fallback=args.allow_dxbc_fallback,
                 allow_interface_changes=args.allow_interface_changes,
+                library=args.library,
                 jobs=args.jobs,
                 progress=lambda completed, total: print(
                     f"compiled {completed}/{total}", file=sys.stderr
@@ -217,6 +225,12 @@ def main() -> int:
             print(json.dumps(summary, indent=2, sort_keys=True))
             return 0
         if args.command == "gpu-fuzz":
+            sources = manifest = None
+            if args.library:
+                manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
+                library = SourceLibrary(args.library, manifest["shaders"])
+                _, shader = select_fuzz_shader(manifest, args.source_name, args.pixel_selector)
+                sources = {shader["selector"]: library.read(shader["selector"])}
             report = fuzz_semantic_shader(
                 args.corpus,
                 source_name=args.source_name,
@@ -232,6 +246,8 @@ def main() -> int:
                 harness=args.harness,
                 warp=args.warp,
                 verify_corpus=not args.skip_corpus_verification,
+                manifest=manifest,
+                expanded_sources=sources,
             )
             rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
             if args.report:

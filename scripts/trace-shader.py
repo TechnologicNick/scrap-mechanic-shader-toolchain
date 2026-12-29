@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from concurrent.futures import ProcessPoolExecutor
 from functools import cache
 from pathlib import Path
 
 from shader_toolchain.dataflow import TraceComparison, compare_traces
+from shader_toolchain.library import SourceLibrary
 from shader_toolchain.materialize import (
     expand_semantic_records,
     select_semantic_record,
-    semantic_records,
 )
 from shader_toolchain.recipes.common import semantic_worker_count
 from shader_toolchain.reconstruct import ToolchainError
@@ -28,6 +29,8 @@ def _worker() -> tuple[D3DCompiler, ShaderReflector]:
 def compare(path: Path, shader: dict, source: str) -> tuple[list[str], TraceComparison]:
     compiler, reflector = _worker()
     original = path.read_bytes()
+    if hashlib.sha256(original).hexdigest() != shader["dxbc_sha256"]:
+        raise ToolchainError(f"{shader['selector']}: original DXBC differs from the manifest")
     candidate = compiler.compile_variant(source, shader)
     fields = reflector.runtime_differences(original, candidate)
     return fields, compare_traces(original, candidate, compiler)
@@ -55,7 +58,7 @@ def batch(args: argparse.Namespace) -> int:
     jobs = args.jobs if args.jobs is not None else semantic_worker_count(8)
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         for name in args.module:
-            records = semantic_records(args.corpus, name)
+            records = args.records[name]
             selected = [
                 s for s in records
                 if (not args.stage or args.stage == s["stage"])
@@ -63,7 +66,10 @@ def batch(args: argparse.Namespace) -> int:
             ]
             if not selected:
                 raise ToolchainError(f"{name} has no matching SM5 shaders")
-            sources = expand_semantic_records(args.corpus, records)
+            if args.library:
+                sources = {s["selector"]: args.library.read(s["selector"]) for s in selected}
+            else:
+                sources = expand_semantic_records(args.corpus, records)
             work = (
                 (args.corpus / s["dxbc_path"], s, sources[s["selector"]])
                 for s in selected
@@ -87,12 +93,14 @@ def batch(args: argparse.Namespace) -> int:
 
 
 def inspect_one(args: argparse.Namespace) -> int:
-    records = semantic_records(args.corpus, args.module[0])
+    records = args.records[args.module[0]]
     shader = select_semantic_record(
         records, selector=args.selector, required_defines=args.define
     )
     selector = shader["selector"]
-    source = expand_semantic_records(args.corpus, records, selector=selector)[selector]
+    source = args.library.read(selector) if args.library else expand_semantic_records(
+        args.corpus, records, selector=selector
+    )[selector]
     fields, traces = compare(args.corpus / shader["dxbc_path"], shader, source)
     graph, before, after = traces.graph, traces.before, traces.after
     print(selector, shader["stage"], shader["entry_point"])
@@ -123,7 +131,8 @@ def inspect_one(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path)
-    parser.add_argument("module", nargs="+")
+    parser.add_argument("module", nargs="*")
+    parser.add_argument("--library", type=Path, help="trace standalone files from sm-shaders export")
     parser.add_argument("--selector")
     parser.add_argument("--define", action="append")
     parser.add_argument("--lane", help="inspect one result, e.g. SV_TARGET0.x, discard0, u0 or g0")
@@ -136,14 +145,36 @@ def main() -> int:
     if args.all and (args.selector or args.lane):
         parser.error("--selector and --lane require a single variant")
     if not args.all and (
-        len(args.module) != 1 or args.stage or args.jobs is not None or args.report
+        len(args.module) > 1 or args.stage or args.jobs is not None or args.report
     ):
         parser.error("multiple modules, --stage, --jobs and --report require --all")
     if args.jobs is not None and not 1 <= args.jobs <= 61:
         parser.error("--jobs must be between 1 and 61")
+    if not args.all and not args.module:
+        parser.error("select a module or use --all")
     try:
+        manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
+        args.records = {}
+        if args.library:
+            args.library = SourceLibrary(args.library, manifest["shaders"])
+        for shader in manifest["shaders"]:
+            if not shader.get("semantic_hlsl_path"):
+                continue
+            if args.library and shader["selector"] not in args.library:
+                continue
+            args.records.setdefault(shader["source_name"], []).append(shader)
+        if not args.module:
+            args.module = sorted(
+                name for name, records in args.records.items()
+                if any((not args.stage or s["stage"] == args.stage)
+                       and all(f in s["defines"] for f in args.define or []) for s in records)
+            )
+        if not args.module or any(m not in args.records for m in args.module):
+            raise ToolchainError("no matching semantic records for the requested modules")
+        for records in args.records.values():
+            records.sort(key=lambda s: s["selector"])
         return batch(args) if args.all else inspect_one(args)
-    except (ToolchainError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         parser.error(str(error))
 
 

@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from shader_toolchain.gpu_fuzz import fuzz_semantic_shader
+from shader_toolchain.library import SourceLibrary
 from shader_toolchain.materialize import expand_semantic_records
 from shader_toolchain.reconstruct import ToolchainError
 
@@ -26,6 +27,7 @@ def main() -> int:
     parser.add_argument("--seed", type=lambda value: int(value, 0), default=0x534D465841413031)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
+    parser.add_argument("--library", type=Path, help="compare files from sm-shaders export")
     parser.add_argument("--warp", action="store_true")
     parser.add_argument("--report", type=Path, help="save per-selector results as JSON")
     args = parser.parse_args()
@@ -34,12 +36,14 @@ def main() -> int:
     if len(set(args.module)) != len(args.module):
         parser.error("each module can be selected once")
     manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
+    library = SourceLibrary(args.library, manifest["shaders"]) if args.library else None
     results = []
     for name in args.module:
         records = [s for s in manifest["shaders"] if s["source_name"] == name]
         selectors = [
             s for s in records
             if (s["stage"] == args.stage if args.stage else args.all or s["stage"] != "vertex")
+            and (library is None or s["selector"] in library)
         ]
         stop = None if args.all else args.start + args.count
         selected = selectors[args.start:stop]
@@ -49,7 +53,10 @@ def main() -> int:
         if not all(s.get("semantic_hlsl_path") for s in selected):
             parser.error(f"{name} includes a shader without a semantic source")
         # A single selector can be cheaper than expanding a whole large module.
-        sources = expand_semantic_records(args.corpus, semantic) if len(selected) > 1 else None
+        if library:
+            sources = {s["selector"]: library.read(s["selector"]) for s in selected}
+        else:
+            sources = expand_semantic_records(args.corpus, semantic) if len(selected) > 1 else None
 
         def run(shader: dict) -> dict:
             row = {k: shader[k] for k in ("source_name", "stage", "selector")}

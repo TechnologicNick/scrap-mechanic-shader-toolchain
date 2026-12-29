@@ -8,6 +8,7 @@ from shader_toolchain.export import export_library
 from shader_toolchain.hlsl import (
     hlsl_token_sha256, render_factored_module, render_shared_module, resolve_local_includes,
 )
+from shader_toolchain.library import SourceLibrary
 from shader_toolchain.materialize import expand_semantic_records
 from shader_toolchain.reconstruct import ToolchainError
 
@@ -125,3 +126,45 @@ def test_incomplete_or_corrupt_export_is_never_published(corpus, tmp_path, monke
         export_library(corpus, dest)
     assert not dest.exists()
     assert not list(tmp_path.glob(".export-*"))
+
+
+def test_read_standalone_edits_from_a_partial_library(corpus, tmp_path):
+    dest = tmp_path / "parts"
+    records = json.loads((corpus / "manifest.json").read_text())["shaders"]
+    export_library(corpus, dest, required_defines=["PS_NOR_TEX"])
+    row, = json.loads((dest / "index.json").read_text())["shaders"]
+    library = SourceLibrary(dest, records)
+    assert records[0]["selector"] not in library
+    with pytest.raises(ToolchainError, match="missing"):
+        library.read(records[0]["selector"])
+    bindings = dest / row["bindings"]
+    bindings.write_text(bindings.read_text().replace("t0", "t1"))
+    assert "register(t1)" in library.read(row["selector"])
+    assert "register(t1)" not in (corpus / "semantic/parts.hlsl").read_text()
+
+
+@pytest.mark.parametrize("field,match", [
+    ("defines", "descriptor"), ("semantic_hlsl_token_sha256", "different semantic"),
+    ("dxbc_sha256", "original DXBC"),
+])
+def test_stale_exports_cannot_silently_change_a_different_shader(corpus, tmp_path, field, match):
+    dest = tmp_path / "parts"
+    records = json.loads((corpus / "manifest.json").read_text())["shaders"]
+    records[0]["dxbc_sha256"] = "original"
+    (corpus / "manifest.json").write_text(json.dumps({"shaders": records}))
+    export_library(corpus, dest)
+    records[0][field] = "changed"
+    with pytest.raises(ToolchainError, match=match):
+        SourceLibrary(dest, records)
+
+
+def test_library_cannot_read_a_file_outside_the_export(corpus, tmp_path):
+    dest = tmp_path / "parts"
+    records = json.loads((corpus / "manifest.json").read_text())["shaders"]
+    export_library(corpus, dest)
+    path = dest / "index.json"
+    index = json.loads(path.read_text())
+    index["shaders"][0]["source"] = "../corpus/semantic/parts.hlsl"
+    path.write_text(json.dumps(index))
+    with pytest.raises(ToolchainError, match="invalid library path"):
+        SourceLibrary(dest, records).read(records[0]["selector"])
