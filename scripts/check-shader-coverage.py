@@ -6,9 +6,8 @@ import argparse
 import json
 from pathlib import Path
 
-from shader_toolchain.gpu_fuzz import fuzz_semantic_shader
-from shader_toolchain.materialize import expand_semantic_records
-from shader_toolchain.reconstruct import ToolchainError, verify_output
+from shader_toolchain.coverage_probes import check_probes
+from shader_toolchain.reconstruct import verify_output
 
 
 # Mutate the specialized HLSL in memory. Selector IDs choose real permutations,
@@ -894,6 +893,7 @@ PROBES = {
     "main_debug_drawer": DEBUG_DRAWER_PROBES,
     "main_decals": DECALS_PROBES,
     "copy_lut_brightness": COPY_LUT_BRIGHTNESS_PROBES,
+    "ssgi_cascade": [],  # Every permutation has marker probes.
     "ssgi_denoise": SSGI_DENOISE_PROBES,
     "indirect_temporal": INDIRECT_TEMPORAL_PROBES,
     "post_sky": POST_SKY_PROBES,
@@ -982,31 +982,9 @@ def vertex_probes(module: str, records: list[dict]):
 
 
 def check(corpus: Path, manifest: dict, cases: int, warp: bool, module: str) -> list[dict]:
-    # Factored modules validate their dispatch tree against every selector.
     records = [s for s in manifest["shaders"] if s["source_name"] == module]
-    sources = expand_semantic_records(corpus, records)
-    checked = set()
-    results = []
-    for label, selector, original, edit in [*PROBES[module], *vertex_probes(module, records)]:
-        options = dict(
-            source_name=module, pixel_selector=selector, cases=cases, warp=warp,
-            verify_corpus=False, manifest=manifest, expanded_sources=sources,
-        )
-        if selector not in checked:
-            baseline = fuzz_semantic_shader(corpus, **options)
-            if not baseline["comparison"]["passed"]:
-                raise ToolchainError(f"{selector} fails before the {label} probe")
-            checked.add(selector)
-        report = fuzz_semantic_shader(corpus, source_replacements={original: edit}, **options)
-        comparison = report["comparison"]
-        reached = not comparison["passed"]
-        results.append({
-            "module": module, "selector": selector, "path": label, "reached": reached,
-            "first_case": comparison.get("failed_case"),
-            "max_absolute_error": comparison["max_absolute_error"],
-        })
-        print(f"{'REACHED' if reached else 'MISSED '} {selector} {label}", flush=True)
-    return results
+    edits = [*PROBES[module], *vertex_probes(module, records)]
+    return check_probes(corpus, manifest, cases, warp, module, edits)
 
 
 def main() -> int:
