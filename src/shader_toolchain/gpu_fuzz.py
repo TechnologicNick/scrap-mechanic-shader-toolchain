@@ -965,6 +965,7 @@ def fuzz_semantic_shader(
     verify_corpus: bool = True,
     source_replacements: dict[str, str] | None = None,
     manifest: dict[str, Any] | None = None,
+    expanded_sources: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Compile a semantic shader and compare its output with the recovered DXBC."""
     if cases < 1 or width < 1 or height < 1:
@@ -1158,7 +1159,13 @@ def fuzz_semantic_shader(
     if len(thread_group) != 3 or any(value < 1 for value in thread_group):
         raise ToolchainError("thread group must contain three positive sizes")
     compiler = D3DCompiler()
-    candidate, source = compile_semantic_shader(corpus, manifest, shader, compiler)
+    if expanded_sources is None:
+        candidate, source = compile_semantic_shader(corpus, manifest, shader, compiler)
+    else:
+        # A batch expands the complete module once. The compile options are
+        # identical to interactive runs and still belong to each selector.
+        source = expanded_sources[shader["selector"]]
+        candidate = compiler.compile_variant(source, shader)
     applied_replacements: list[str] = []
     if source_replacements:
         for marker, replacement in source_replacements.items():
