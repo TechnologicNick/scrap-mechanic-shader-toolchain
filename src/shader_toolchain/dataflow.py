@@ -35,6 +35,7 @@ _DUAL = {
 _COMMUTATIVE = frozenset("""
     add mul mad iadd imul imad umul min max and or xor eq ne ieq ine
 """.split())
+_EQUALITY_INVERSE = {"eq": "ne", "ne": "eq", "ieq": "ine", "ine": "ieq"}
 
 
 @dataclass(frozen=True)
@@ -69,10 +70,24 @@ class ValueGraph:
     def intern(self, op: str, *args: int) -> int:
         if op == "mov":
             return args[0]
+        if op == "zero":
+            # if_z on an inequality mask is the same predicate as if_nz
+            # on equality. Ordered float comparisons can also be unordered
+            # for NaNs, so never turn a negated lt into ge here.
+            condition = self.values[args[0]]
+            if condition.operation in _EQUALITY_INVERSE:
+                return self.intern(_EQUALITY_INVERSE[condition.operation], *condition.operands)
         if op in _COMMUTATIVE and args[0] > args[1]:
             args = (args[1], args[0], *args[2:])
-        if op == "movc" and args[1] == args[2]:
-            return args[1]
+        if op == "movc":
+            if args[1] == args[2]:
+                return args[1]
+            condition = self.values[args[0]]
+            if condition.operation == "zero":
+                args = (condition.operands[0], args[2], args[1])
+            elif condition.operation in ("ne", "ine"):
+                inverse = self.intern(_EQUALITY_INVERSE[condition.operation], *condition.operands)
+                args = (inverse, args[2], args[1])
         value = Value(op, args)
         number = self._numbers.setdefault(value, len(self.values))
         if number == len(self.values):

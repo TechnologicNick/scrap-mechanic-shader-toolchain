@@ -103,6 +103,18 @@ def test_unmodeled_early_loop_exit_is_rejected() -> None:
         ValueGraph().trace("loop\nbreakc_z v0.x\nret\nendloop")
 
 
+def test_inverted_compare_mask_and_swapped_arms_agree() -> None:
+    g = ValueGraph()
+    a = g.trace("ne r0.x, v0.x, v0.y\nif_z r0.x\nmov o0.x, v2.x\n"
+                "else\nmov o0.x, v2.y\nendif")
+    assert a == g.trace("eq r0.x, v0.x, v0.y\nmovc o0.x, r0.x, v2.x, v2.y")
+    assert a == g.trace("ne r0.x, v0.x, v0.y\nmovc o0.x, r0.x, v2.y, v2.x")
+    assert a != g.trace("ne r0.x, v0.x, v0.y\nmovc o0.x, r0.x, v2.x, v2.y")
+    assert g.trace("lt r0.x, v0.x, v1.x\ndiscard_z r0.x") != g.trace(
+        "ge r0.x, v0.x, v1.x\ndiscard_nz r0.x"
+    )
+
+
 def test_dot_broadcast_and_dynamic_index_difference() -> None:
     g = ValueGraph()
     a = g.trace("dp3 o0.xw, cb4[v2.x + 1].zyxx, v1.xyzz")
