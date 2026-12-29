@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tempfile
+import zipfile
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from .hlsl import hlsl_token_sha256, resolve_local_includes
+from .hlsl import SharedModule, hlsl_token_sha256, resolve_local_includes, semantic_module_variants
 from .materialize import expand_semantic_records, filter_semantic_records, write_semantic_source
 from .reconstruct import ToolchainError
 from .sbc import PROFILES
@@ -101,6 +103,26 @@ def _export_one(root: Path, record: dict[str, Any], body: str) -> dict[str, Any]
     return row
 
 
+def _selected_modules(
+    corpus: Path, modules: list[str] | None,
+) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
+    by_module = defaultdict(list)
+    for record in manifest["shaders"]:
+        if record.get("semantic_hlsl_path"):
+            by_module[record["source_name"]].append(record)
+    requested = set(modules or by_module)
+    missing = requested - by_module.keys()
+    if missing:
+        raise ToolchainError(f"unknown semantic modules: {', '.join(sorted(missing))}")
+    if not requested:
+        raise ToolchainError("no semantic modules to export")
+    for name in requested:
+        if not re.fullmatch(r"[a-zA-Z0-9_]+", name):
+            raise ToolchainError(f"invalid semantic module name: {name!r}")
+    return manifest["shaders"], {name: by_module[name] for name in sorted(requested)}
+
+
 def export_library(
     corpus: Path,
     output: Path,
@@ -118,24 +140,13 @@ def export_library(
     output = output.resolve()
     if output.is_relative_to(corpus):
         raise ToolchainError("export to a separate directory outside the reconstructed corpus")
-    manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
-    by_module = defaultdict(list)
-    for record in manifest["shaders"]:
-        if record.get("semantic_hlsl_path"):
-            by_module[record["source_name"]].append(record)
-    requested = set(modules or by_module)
-    missing = requested - by_module.keys()
-    if missing:
-        raise ToolchainError(f"unknown semantic modules: {', '.join(sorted(missing))}")
+    shaders, selected = _selected_modules(corpus, modules)
 
     rows = []
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".export-") as directory:
         root = Path(directory) / "library"
-        for name in sorted(requested):
-            records = by_module[name]
-            if not re.fullmatch(r"[a-zA-Z0-9_]+", name):
-                raise ToolchainError(f"invalid semantic module name: {name!r}")
+        for name, records in selected.items():
             module = (corpus / records[0]["semantic_hlsl_path"]).resolve()
             if not module.is_relative_to(corpus / "semantic"):
                 raise ToolchainError(f"module outside semantic directory: {module}")
@@ -160,7 +171,7 @@ def export_library(
         )
         if viewer:
             from .viewer import write_viewer
-            write_viewer(corpus, root, manifest["shaders"], rows)
+            write_viewer(corpus, root, shaders, rows)
         if output.exists() or output.is_symlink():
             raise ToolchainError(f"output path already exists: {output}")
         root.rename(output)
@@ -169,4 +180,62 @@ def export_library(
         "modules": len({s["source_name"] for s in rows}), "variants": len(rows),
         "edited": sum(s["state"] == "edited" for s in rows),
         **({"viewer": str(output / "index.html")} if viewer else {}),
+    }
+
+
+def archive_sources(
+    corpus: Path, output: Path, *, modules: list[str] | None = None, standalone: bool = False,
+) -> dict[str, Any]:
+    """Write a reproducible source-only ZIP, following only local shader includes."""
+    corpus = corpus.resolve()
+    if output.exists() or output.is_symlink():
+        raise ToolchainError(f"output path already exists: {output}")
+    output = output.resolve()
+    if output.is_relative_to(corpus):
+        raise ToolchainError("write the archive outside the reconstructed corpus")
+    _, selected = _selected_modules(corpus, modules)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".archive-") as directory:
+        work = Path(directory)
+        shared: dict[str, str] = {}
+        variants: dict[str, Path] = {}
+        for name, records in selected.items():
+            module = SharedModule.read(corpus / "semantic", name)
+            for path, source in module.files.items():
+                if shared.setdefault("shared/" + path, source) != source:
+                    raise ToolchainError(f"shared file changed during export: {path}")
+            if not standalone:
+                continue
+            # Use exactly the snapshot in the ZIP even if a helper is being edited.
+            bodies = semantic_module_variants(
+                module.expanded, {s["selector"]: s["defines"] for s in records},
+                entry_points={s["selector"]: s["entry_point"] for s in records},
+            )
+            for record in sorted(records, key=lambda s: s["selector"]):
+                row = _export_one(work, record, bodies[record["selector"]])
+                for path in (row["source"], row["bindings"], *row["libraries"]):
+                    variants["standalone/" + path] = work / path
+
+        paths = sorted(shared.keys() | variants.keys())
+        if len(set(p.casefold() for p in paths)) != len(paths):
+            raise ToolchainError("archive filenames differ only in case")
+        archive = work / "sources.zip"
+        with zipfile.ZipFile(archive, "x") as bundle:
+            for path in paths:
+                data = shared[path].encode("utf-8") if path in shared else variants[path].read_bytes()
+                info = zipfile.ZipInfo(path)  # Fixed timestamp, independent of the working tree.
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                bundle.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=7)
+        with zipfile.ZipFile(archive) as check:
+            if check.namelist() != paths or check.testzip() is not None:
+                raise ToolchainError("archive failed verification")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        if output.exists() or output.is_symlink():
+            raise ToolchainError(f"output path already exists: {output}")
+        archive.rename(output)
+    return {
+        "output": str(output), "sha256": digest, "modules": len(selected),
+        "variants": sum(map(len, selected.values())),
+        "shared_files": len(shared), "standalone_files": len(variants),
     }

@@ -1,10 +1,11 @@
 import json
 import sys
+import zipfile
 
 import pytest
 
 from shader_toolchain.cli import main
-from shader_toolchain.export import export_library
+from shader_toolchain.export import archive_sources, export_library
 from shader_toolchain.hlsl import (
     hlsl_token_sha256, render_factored_module, render_shared_module, resolve_local_includes,
 )
@@ -107,6 +108,55 @@ def test_never_overwrite_an_existing_directory_or_write_into_the_corpus(corpus, 
         export_library(corpus, target)
     with pytest.raises(ToolchainError, match="outside"):
         export_library(corpus, corpus / "inside")
+
+
+def test_source_archive_shares_only_the_reachable_tree(corpus, tmp_path, monkeypatch, capsys):
+    root = corpus / "semantic"
+    module = root / "parts.hlsl"
+    (root / "include").mkdir()
+    (root / "include/shared.hlsl").write_text('#include "value.h"\n')
+    (root / "include/value.h").write_text("float zero() { return 0; }\n")
+    (root / "include/stale.hlsl").write_text("stale")
+    module.write_text(module.read_text().replace(
+        "float4 shade", '#include "include/shared.hlsl"\nfloat4 shade',
+    ).replace("return 0;", "return zero();"))
+    dest = tmp_path / "sources.zip"
+    monkeypatch.setattr(sys, "argv", [
+        "sm-shaders", "archive", str(corpus), str(dest), "--module", "parts",
+    ])
+    assert main() == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["variants"] == 2 and result["shared_files"] == 3
+    with zipfile.ZipFile(dest) as bundle:
+        assert bundle.namelist() == [
+            "shared/include/shared.hlsl", "shared/include/value.h", "shared/parts.hlsl",
+        ]
+        assert bundle.read("shared/parts.hlsl").decode() == module.read_text()
+    copy = tmp_path / "copy.zip"
+    assert archive_sources(corpus, copy)["sha256"] == result["sha256"]
+    assert copy.read_bytes() == dest.read_bytes()
+    with pytest.raises(ToolchainError, match="already exists"):
+        archive_sources(corpus, dest)
+    with pytest.raises(ToolchainError, match="outside"):
+        archive_sources(corpus, corpus / "archive.zip")
+
+    both = tmp_path / "both.zip"
+    summary = archive_sources(corpus, both, standalone=True)
+    assert summary["standalone_files"] == 4
+    with zipfile.ZipFile(both) as bundle:
+        assert len(bundle.namelist()) == 7
+        assert all(p.endswith((".h", ".hlsl")) for p in bundle.namelist())
+        edited = bundle.read("standalone/parts/pixel/ps_gbuffer_0000000000000000.hlsl")
+        assert b"return zero();" in edited and b"#if PS_NOR_TEX" not in edited
+
+
+def test_archive_rejects_missing_include_without_leaving_a_partial_zip(corpus, tmp_path):
+    source = corpus / "semantic/parts.hlsl"
+    source.write_text(source.read_text() + '#include "missing.hlsl"\n')
+    dest = tmp_path / "broken.zip"
+    with pytest.raises(RuntimeError, match="include does not exist"):
+        archive_sources(corpus, dest)
+    assert not dest.exists() and not list(tmp_path.glob(".archive-*"))
 
 
 def test_incomplete_or_corrupt_export_is_never_published(corpus, tmp_path, monkeypatch):

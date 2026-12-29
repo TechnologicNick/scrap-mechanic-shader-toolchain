@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .build import build_cache
 from .compare import compare_caches
-from .export import export_library
+from .export import archive_sources, export_library
 from .gpu_fuzz import fuzz_semantic_shader, select_fuzz_shader
 from .library import SourceLibrary
 from .materialize import filter_semantic_records, materialize_semantic_variant, semantic_records
@@ -76,6 +76,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export_parser.add_argument(
         "--without", action="append", help="exclude a recovered definition (repeatable)"
+    )
+    archive_parser = commands.add_parser(
+        "archive", help="package shared HLSL and its required headers in a source-only ZIP"
+    )
+    archive_parser.add_argument("corpus", type=Path)
+    archive_parser.add_argument("output", type=Path)
+    archive_parser.add_argument("-m", "--module", action="append", help="select a module (repeatable)")
+    archive_parser.add_argument(
+        "--standalone", action="store_true", help="also include each specialized shader and its bindings",
     )
     build_parser = commands.add_parser(
         "build", help="compile an HLSL corpus back into shaders.sbc"
@@ -174,6 +183,12 @@ def main() -> int:
             result = export_library(
                 args.corpus, args.output, modules=args.module, stage=args.stage,
                 required_defines=args.define, excluded_defines=args.without, viewer=args.viewer,
+            )
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0
+        if args.command == "archive":
+            result = archive_sources(
+                args.corpus, args.output, modules=args.module, standalone=args.standalone,
             )
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0
