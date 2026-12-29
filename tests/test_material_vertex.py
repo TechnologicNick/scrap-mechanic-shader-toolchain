@@ -1,5 +1,6 @@
 from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.features import specialize_features
+from shader_toolchain.material_fixture import material_execution
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
@@ -50,3 +51,35 @@ def test_skinned_grid_vertex_packs_uv_sets_and_preserves_the_tangent_frame() -> 
     for axis in ("TANGENT", "BITANGENT", "NORMAL"):
         assert outputs[axis, 0] == 7
     assert {row["bind_point"] for row in abi["constant_buffers"]} == {4, 5, 7, 12}
+
+
+def test_asset_push_and_per_vertex_contact_sample_the_map_at_distinct_positions() -> None:
+    declarations = """
+cbuffer CB_PROJECTION : register(b5) { float4x4 cb_xViewToProjection, worldToView; }
+cbuffer CB_PERFRAME : register(b12) {
+    float3 cb_vMainCameraWorldPosition;
+    float2 cb_vPushMapPos, cb_vPushMapScale, cb_vWind;
+    float cb_fPushMapDepth, cb_fPushMapZ, cb_fTime;
+    uint cb_uPushMapSize;
+}
+Texture2D<float3> tPushMap : register(t5);
+"""
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in (
+            "material_varyings", "material_noise", "material_wind", "main_asset_vertex",
+        )
+    )
+    flags = [
+        "VERTEX_SHADER", "VS_INPUT_COLOR", "VS_WIND_BASE", "VS_WIND_SOFT",
+        "VS_PUSH", "VS_PUSH_PER_VERTEX", "TRANSFER_NORMAL",
+    ]
+    body = specialize_features(source, {"test": flags})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(body, "mainVS", "vs_5_0")
+    execution = material_execution({"stage": "vertex", "defines": flags}, code)
+    assert execution["texture_slots"] == [5]
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    loads = [v for v in graph.values if v.operation.startswith("ld:t5(")]
+    assert len(loads) == 2 and loads[0].operands != loads[1].operands
+    assert "NOR0.x" in graph.format(trace.outputs["NORMAL0.x"], 8)

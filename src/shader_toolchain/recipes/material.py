@@ -64,7 +64,16 @@ def material_source(staging: Path, source_name: str, definitions: dict[str, list
         include("material_fog"),
         include("material_vertex"),
     ])
-    if any("VS_LASER_DISPLACEMENT" in flags for flags in definitions.values()):
+    features = {flag for flags in definitions.values() for flag in flags}
+    if features & {"VS_WIND_BASE", "VS_WIND", "VS_LASER_DISPLACEMENT"}:
+        lines.extend([
+            "#if VS_WIND_BASE || VS_WIND || VS_LASER_DISPLACEMENT",
+            include("material_noise"),
+            "#endif",
+        ])
+    if "VS_WIND_BASE" in features:
+        lines.append(include("material_wind"))
+    if "VS_LASER_DISPLACEMENT" in features:
         lines.extend([
             "#if VS_LASER_DISPLACEMENT",
             include("material_laser_displacement"),

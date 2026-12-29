@@ -78,6 +78,18 @@ CHARACTER_PROBES = [
 
 TERRAIN_WATER = "SM_SHADER_3DD78D9327193683"
 ASSET_PROBES = [
+    ("water vertex height", "SM_SHADER_3A7DEE0A2AC1C99F",
+     "height * (1.0 - near * near)", "0.0"),
+    ("instance rotation", "SM_SHADER_2B8E7522C592C368",
+     "world = rotated + origin;", "world = local + origin;"),
+    ("per-vertex contact", "SM_SHADER_2B8E7522C592C368",
+     "world += cross(-float3(bend, lift), normal);", "world += 0.0;"),
+    ("foliage flutter", "SM_SHADER_2B8E7522C592C368",
+     "float amplitude = (flutter * gust) * 650.0;", "float amplitude = 0.0;"),
+    ("adaptive translation", "SM_SHADER_BCAD405828825A93",
+     "origin.xy - origin.z * 0.5", "origin.xy"),
+    ("asset fog distance", "SM_SHADER_70A6B58D3ABB060E",
+     "distance = length(distance.xxx);", "distance = distance;"),
     ("impostor bake", "SM_SHADER_9309E4C85FA739A0",
      "uBakeColor == 1", "false"),
     ("grunge cutouts", "SM_SHADER_156ABD121B7ABF5D",

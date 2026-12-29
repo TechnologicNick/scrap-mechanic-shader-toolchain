@@ -7,7 +7,13 @@ float FogRamp(float coordinate, float start, float inverseRange, float falloff)
 
 float4 MaterialFog(float height, float viewDistance)
 {
+#if TERRAIN_WATER_UNDER_SURFACE
+    const uint layer = 1;
+#elif TERRAIN_WATER
+    const uint layer = 0;
+#else
     uint layer = uint(height < cb_fWaterFogHeight);
+#endif
     float vertical = FogRamp(height, cb_fogs[layer].cb_fVerticalFogStart,
         cb_fogs[layer].cb_fVerticalFogInvRange,
         max(0.01, cb_fogs[layer].cb_fVerticalFogFalloff));
