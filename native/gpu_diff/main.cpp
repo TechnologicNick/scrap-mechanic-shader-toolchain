@@ -44,6 +44,7 @@ enum class ConstantProfile {
     main_light_lights,
     reflection,
     bloom,
+    color_grade,
     ao,
     fsr_easu,
     fsr_rcas,
@@ -247,6 +248,7 @@ ConstantProfile parse_constant_profile(const std::string& profile) {
     if (profile == "main-light-lights") return ConstantProfile::main_light_lights;
     if (profile == "reflection") return ConstantProfile::reflection;
     if (profile == "bloom") return ConstantProfile::bloom;
+    if (profile == "color-grade") return ConstantProfile::color_grade;
     if (profile == "ao") return ConstantProfile::ao;
     if (profile == "fsr-easu") return ConstantProfile::fsr_easu;
     if (profile == "fsr-rcas") return ConstantProfile::fsr_rcas;
@@ -1115,6 +1117,26 @@ public:
             constants[5 * 4 + 3] = 1.0f - 0.5f / static_cast<float>(options_.height);
             constants[6 * 4 + 2] = 1.0f;
             constants[6 * 4 + 3] = 1.0f;
+        } else if (profile == ConstantProfile::color_grade) {
+            // CB_PERFRAME. Keep the letterbox below half height so every
+            // case reaches the grade, even with PS_BLACK_BARS enabled.
+            SplitMix64 random{
+                options_.seed ^ (static_cast<uint64_t>(case_index) << 32)};
+            constants[7 * 4] = float(case_index) / 60.0f;
+            constants[46 * 4 + 3] = float(case_index % 9) / 8.0f; // LUT blend
+            constants[48 * 4 + 3] = 0.4f + random.unit() * 1.8f;
+            constants[49 * 4] = random.unit() * 0.15f;
+            constants[49 * 4 + 1] = 0.8f + random.unit() * 0.7f;
+            constants[59 * 4 + 3] = random.unit() * 0.8f - 0.25f; // zoom
+            constants[60 * 4] = float(case_index % 5) / 16.0f;
+            constants[60 * 4 + 1] = random.unit() * 0.15f; // grain
+            constants[60 * 4 + 2] = random.unit();
+            constants[60 * 4 + 3] = 0.1f + random.unit() * 0.5f;
+            constants[61 * 4] = random.unit();
+            constants[61 * 4 + 1] = random.unit() * 2.0f; // channel offset in pixels
+            constants[61 * 4 + 2] = random.unit();
+            constants[61 * 4 + 3] = random.unit() * 1.5f - 0.75f; // distortion
+            for (int i = 0; i < 4; ++i) constants[62 * 4 + i] = random.unit();
         } else if (profile == ConstantProfile::bloom) {
             SplitMix64 random{
                 options_.seed ^ (static_cast<uint64_t>(case_index) << 32)};

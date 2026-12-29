@@ -5,12 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import (
-    asset,
-    emit_validated_module,
-    ensure_projection_include,
-    ensure_recovered_cbuffer_include,
-)
+from .common import asset, emit_validated_module
+from .material_bindings import feature_header
 
 
 def apply_copy_lut_brightness_recipe(
@@ -23,22 +19,13 @@ def apply_copy_lut_brightness_recipe(
         record for record in records
         if record["source_name"] == "copy_lut_brightness"
     ]
-    if len(shaders) != 192 or any(shader["stage"] != "pixel" for shader in shaders):
+    if not shaders or any(shader["entry_point"] != "mainPS" for shader in shaders):
         return None
-    ensure_projection_include(staging)
-    ensure_recovered_cbuffer_include(
-        staging, "copy_lut_brightness", "CB_PERFRAME", "perframe_abi.hlsl"
-    )
-    source = asset("copy_lut_brightness.hlsl")
-    bodies = {}
+    definitions = {shader["selector"]: shader["defines"] for shader in shaders}
+    lines = feature_header(staging, "copy_lut_brightness", definitions)
+    lines.append(asset("copy_lut_brightness.hlsl"))
     executions = {}
     for shader in shaders:
-        prefix = "".join(
-            f"#define {name} {value if separator else '1'}\n"
-            for definition in shader["defines"]
-            for name, separator, value in [definition.partition("=")]
-        )
-        bodies[shader["selector"]] = prefix + source
         defines = set(shader["defines"])
         slots = [0]
         kinds = ["2d"]
@@ -51,12 +38,14 @@ def apply_copy_lut_brightness_recipe(
         uses_projection = bool(defines & {
             "PS_BARREL_DISTORTION", "PS_CHROMATIC", "PS_FILM_GRAIN"
         })
-        constants = [{"slot": 12, "profile": "random"}]
+        constants = [{"slot": 12, "profile": "color-grade"}]
         if uses_projection:
             constants.insert(0, {"slot": 5, "profile": "projection"})
         executions[shader["selector"]] = {
             "kind": "fullscreen_uv",
             "vertex_harness": "fullscreen_uv",
+            "width": 16,
+            "height": 16,
             "texture_slots": slots,
             "texture_kinds": kinds,
             "samplers": [{"slot": 6, "filter": "linear"}],
@@ -66,6 +55,6 @@ def apply_copy_lut_brightness_recipe(
         }
     return emit_validated_module(
         staging, shaders, blobs, compiler,
-        recipe_name="copy_lut_brightness", bodies=bodies, executions=executions,
-        shared_source=source,
+        recipe_name="copy_lut_brightness", executions=executions,
+        shared_source="\n".join(lines), check_traces=True,
     )

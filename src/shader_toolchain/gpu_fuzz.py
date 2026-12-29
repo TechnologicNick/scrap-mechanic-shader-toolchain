@@ -1145,7 +1145,7 @@ def fuzz_semantic_shader(
     if any(
         binding["profile"] not in (
             "projection", "random", "composition", "composition-fog", "hdr", "rect", "cluster", "main-light-cluster", "main-light-lights", "reflection",
-            "bloom", "ao", "fsr-easu", "fsr-rcas", "index", "auto-hdr",
+            "bloom", "color-grade", "ao", "fsr-easu", "fsr-rcas", "index", "auto-hdr",
             "cloud", "cluster-culling",
             "hzb", "godrays", "volumetric-cluster", "volumetric-lights",
             "volumetric-frame", "material", "material-laser", "material-color",

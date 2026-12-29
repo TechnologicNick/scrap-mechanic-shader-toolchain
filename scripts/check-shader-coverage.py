@@ -1,4 +1,4 @@
-"""Confirm that material fixture draws observe changes to specific paths."""
+"""Check whether shader fixtures detect mutations to specific code paths."""
 
 from __future__ import annotations
 
@@ -313,6 +313,19 @@ DECALS_PROBES = [
      "output.diffuse.rgb *= ags.x", "output.diffuse.rgb *= 1.0"),
 ]
 
+COPY_LUT_BRIGHTNESS_PROBES = [
+    ("second color grade", "SM_SHADER_FC801964ABE2F332",
+     "secondGrade, cb_fLutBlend", "secondGrade, 0.0"),
+    ("red fringe", "SM_SHADER_FC801964ABE2F332",
+     "BarrelOffset(centered + fringe)", "BarrelOffset(centered)"),
+    ("film grain", "SM_SHADER_FDA10003B6E4E573", "color += FilmGrain(unscaledUv);", "color += 0.0;"),
+    ("vignette", "SM_SHADER_FC801964ABE2F332", "mad(Vignette(unscaledUv)", "mad(0.0"),
+    ("screen tint", "SM_SHADER_FC801964ABE2F332", "lerp(color, cb_vScreenColor,", "lerp(color, 1.0,"),
+    ("letterbox", "SM_SHADER_FDA10003B6E4E573", "unscaledUv.y < cb_fBlackBar", "unscaledUv.y < 0.0"),
+    ("barrel distortion", "SM_SHADER_FC801964ABE2F332",
+     "mad(cb_fBarrelDistortionIntensity,", "mad(0.0,"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -324,6 +337,7 @@ PROBES = {
     "main_billboard": BILLBOARD_PROBES,
     "main_debug_drawer": DEBUG_DRAWER_PROBES,
     "main_decals": DECALS_PROBES,
+    "copy_lut_brightness": COPY_LUT_BRIGHTNESS_PROBES,
 }
 
 
