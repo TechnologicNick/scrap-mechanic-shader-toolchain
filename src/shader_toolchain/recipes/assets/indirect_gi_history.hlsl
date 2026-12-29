@@ -84,12 +84,11 @@ GiSample GiCenter(float2 uv)
     return center;
 }
 
-GiSample SampleGi(float2 uv, uint mip, float3 origin)
+GiSample SampleGi(float2 uv, uint mip, float2 size, float3 origin)
 {
     GiSample tap;
     if (all(uv <= 1.0) && all(uv >= 0.0))
     {
-        float2 size = GiGridSize(mip);
         float2 encoded = tSSGITemporal.Load(int3(uint2(uv * size), mip));
         tap.color = DecodeCascadeIndirect(uint(encoded.x * CASCADE_PACK_SCALE + 0.5));
         float scale = cb_hdr.fMaxDepth - 0.1;

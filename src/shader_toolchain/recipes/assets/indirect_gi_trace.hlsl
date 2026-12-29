@@ -6,6 +6,7 @@ struct GiSearch
     float invSpread;
     float3 origin;
     uint mip;
+    float2 gridSize;
     float threshold;
     float thickness;
     float minDistance;
@@ -84,6 +85,7 @@ GiSearch StartGiSearch(IndirectSurface surface, GiHistory history, GiSample cent
     search.invSpread = rcp(1.0 - search.cutoff);
     search.origin = center.position;
     search.mip = SelectGiMip(surface, shiny);
+    search.gridSize = GiGridSize(search.mip);
 
     float threshold = clamp(depth * depth * cb_settings.fThresholdBase, 0.001, 0.05);
     search.threshold = threshold * 0.25;
@@ -155,7 +157,7 @@ GiSample AdvanceGiRay(inout GiSearch search, inout GiTrace trace, float2 offset,
 {
     search.cursor += search.rayStep;
     trace.lastUv = search.cursor.xy + offset;
-    GiSample tap = SampleGi(trace.lastUv, search.mip, search.origin);
+    GiSample tap = SampleGi(trace.lastUv, search.mip, search.gridSize, search.origin);
     float delta = search.cursor.z * (tap.position.z - search.thickness * 3.5) + 1.0;
     bool hit = delta > search.threshold;
     trace.closest = min(trace.closest, hit ? search.cursor.w : trace.closest);

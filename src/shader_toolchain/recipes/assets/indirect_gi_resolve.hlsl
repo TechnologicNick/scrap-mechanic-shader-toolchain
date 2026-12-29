@@ -93,7 +93,7 @@ ScreenBounce ResolveScreenGi(IndirectSurface surface, float materialTag, float s
 #if PS_ULTRA
             float3 reflected = tSSR.SampleLevel(LinearClampClamp_s, trace.lastUv, search.mip);
 #else
-            uint2 pixel = uint2(trace.lastUv * GiGridSize(search.mip));
+            uint2 pixel = uint2(trace.lastUv * search.gridSize);
             float3 reflected = tSSR.Load(int3(pixel, search.mip));
 #endif
             bounce = lerp(bounce, reflected, density * (Square(shiny) * Square(edge)));

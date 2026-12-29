@@ -3,9 +3,6 @@
 import pytest
 
 from shader_toolchain.dataflow import ValueGraph
-from shader_toolchain.hlsl import FEATURE_MARKER, load_semantic_variants, render_factored_module
-from shader_toolchain.recipes.common import asset
-from shader_toolchain.recipes.fullscreen import selector_wrappers
 from shader_toolchain.recipes.indirect_cascade_upscale import UPSCALE_PASSES
 from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
@@ -82,31 +79,10 @@ def policies():
 
 
 @pytest.fixture(scope="module")
-def variants(tmp_path_factory: pytest.TempPathFactory):
-    staging = tmp_path_factory.mktemp("upscale")
-    root = staging / "semantic"
-    module = root / "example.hlsl"
-    definitions = {f"SM_SHADER_{i:016X}": flags for i, flags in enumerate(policies())}
-    assert len(definitions) == 163
-    assert len({tuple(flags) for flags in definitions.values()}) == 163
-    header = [FEATURE_MARKER, "// SM_ENTRY_POINTS mainPS", '#include "include/inputs.hlsl"']
-    header.extend(f'#include "include/{name}.hlsl"' for name in UPSCALE_PASSES)
-    wrappers = selector_wrappers(
-        staging, "example", definitions, header, asset("indirect_cascade_upscale_pixel.hlsl")
+def variants(factored_pixels):
+    return factored_pixels(
+        "indirect_cascade_upscale", policies(), UPSCALE_PASSES, BINDINGS, 163,
     )
-    (root / "include/inputs.hlsl").write_text(BINDINGS)
-    for name in UPSCALE_PASSES:
-        (root / f"include/{name}.hlsl").write_text(asset(name + ".hlsl"))
-    module.write_text(render_factored_module("example", [
-        {"selector": key, "stage": "pixel", "entry_point": "mainPS", "defines": flags,
-         "hlsl": wrappers[key]} for key, flags in definitions.items()
-    ]))
-    for key in definitions:
-        path = root / f"include/example/{key}.hlsl"
-        assert path.stat().st_size < 5000
-        assert "#if" not in path.read_text()
-    sources = load_semantic_variants(module, root, definitions)
-    return {frozenset(flags): sources[key] for key, flags in definitions.items()}
 
 
 def test_cross_filter_and_shadow_policies(variants):

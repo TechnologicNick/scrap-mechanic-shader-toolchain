@@ -2,13 +2,11 @@
 // Project an eight-step ray. A sample in front of the ray shortens
 // the next step, while a sample just behind it lengthens the step.
 float TraceScreenShadow(IndirectSurface surface, float3 origin, float3 lightDirection,
-                        float facing, bool directional)
+                        float facing, bool directional, bool reduced)
 {
     float distanceFade = saturate(surface.depth * 0.002);
     float jitterScale = distanceFade * -1.5 + 1.75;
     float jitter = (abs(surface.noise) + abs(surface.noise)) * jitterScale + 0.00125;
-    uint4 tags = uint4(tMaterial.GatherAlpha(PointClampClamp_s, surface.uv) * 255.0 + 0.5);
-    bool reduced = any((tags & 7u) == 2u);
     float fade = (1.0 - distanceFade * distanceFade) * (reduced ? (directional ? 0.6 : 0.8) : 1.0);
 
     float bias = dot(distanceFade.xx, jitterScale.xx);
@@ -72,13 +70,16 @@ float TraceScreenShadow(IndirectSurface surface, float3 origin, float3 lightDire
 
 ScreenShadows ScreenShadowVisibility(IndirectSurface surface)
 {
+    uint4 tags = uint4(tMaterial.GatherAlpha(PointClampClamp_s, surface.uv) * 255.0 + 0.5);
+    bool reduced = any((tags & 7u) == 2u);
     float depth = ReadAoDepth(surface.uv, surface.mip);
     float3 origin = float3(ViewPlane(surface.screenUv) * depth, -depth);
     float4 visibility = 1.0;
 #if PS_CASCADE
     float facing = dot(surface.normal, cb_vDirectionalLightDirectionView);
     if (facing < 0.33)
-        visibility.x = TraceScreenShadow(surface, origin, cb_vDirectionalLightDirectionView, facing, true);
+        visibility.x = TraceScreenShadow(surface, origin, cb_vDirectionalLightDirectionView,
+                                         facing, true, reduced);
 #endif
 #if PS_SSS_COUNT > 1 || !PS_CASCADE
     MaterialCluster cluster = surface.cluster;
@@ -97,7 +98,8 @@ ScreenShadows ScreenShadowVisibility(IndirectSurface surface)
                 float3 direction = normalize(origin - cb_settings.arrSsLight[i].vPointView);
                 float pointFacing = dot(surface.normal, direction);
                 if (pointFacing < 0.33)
-                    visibility[i] = TraceScreenShadow(surface, origin, direction, pointFacing, false);
+                    visibility[i] = TraceScreenShadow(surface, origin, direction, pointFacing,
+                                                     false, reduced);
             }
         }
     }

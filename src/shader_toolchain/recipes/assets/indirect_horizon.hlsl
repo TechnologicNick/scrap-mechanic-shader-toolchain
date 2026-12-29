@@ -14,19 +14,24 @@ static const float AO_RADIUS_SCALE = 4.0;
 #endif
 
 // Even orthographic variants use perspective positions for the AO grid.
-float3 AoViewPosition(float2 uv, uint mip)
+float3 AoViewPosition(float2 uv, uint mip, uint2 dimensions)
 {
-    float2 size = float2(cb_settings.vuSize >> mip);
+    float2 size = float2(dimensions);
     float encoded = tAoDepth.Load(int3(uint2(uv * size), mip));
     float depth = encoded * encoded * 499.9 + 0.1;
     return DepthGridPosition(uv, size, depth);
 }
 
-float3 HorizonOffset(float2 uv, float3 center, uint mip)
+float3 HorizonOffset(float2 uv, float3 center, uint mip, uint2 dimensions)
 {
+    // Keep the original two branches. An early return makes FXC insert a
+    // select after the load and changes the rounded result on some GPUs.
+    float3 delta;
     if (all(uv <= 1.0) && all(uv >= 0.0))
-        return AoViewPosition(uv, mip) - center;
-    return float3(0.0, 0.0, -1.0);
+        delta = AoViewPosition(uv, mip, dimensions) - center;
+    else
+        delta = float3(0.0, 0.0, -1.0);
+    return delta;
 }
 
 // A linear approximation to acos(x) / sqrt(1 - x). The exponent
@@ -53,6 +58,7 @@ struct HorizonSearch
     float3 center;
     float stepSize;
     float invRange;
+    uint2 dimensions;
 };
 
 float HorizonSlice(IndirectSurface surface, HorizonSearch search, float2 axis, float start)
@@ -71,8 +77,8 @@ float HorizonSlice(IndirectSurface surface, HorizonSearch search, float2 axis, f
     for (int step = 1; step <= AO_STEPS; ++step)
     {
         float2 delta = slope * (start + search.stepSize * step);
-        float3 front = HorizonOffset(surface.uv + delta, search.center, surface.mip);
-        float3 back = HorizonOffset(surface.uv - delta, search.center, surface.mip);
+        float3 front = HorizonOffset(surface.uv + delta, search.center, surface.mip, search.dimensions);
+        float3 back = HorizonOffset(surface.uv - delta, search.center, surface.mip, search.dimensions);
         float2 distances = float2(length(front), length(back));
         float2 heights = float2(dot(front, -surface.view), dot(back, -surface.view));
         float2 cosines = heights * rcp(max(0.0001, distances));
@@ -93,7 +99,8 @@ float HorizonVisibility(IndirectSurface surface, float spread)
     projectedRadius /= max(0.01, surface.depth);
 #endif
     HorizonSearch search;
-    search.center = AoViewPosition(surface.uv, 0) + surface.normal * 0.03;
+    search.dimensions = cb_settings.vuSize >> surface.mip;
+    search.center = AoViewPosition(surface.uv, 0, cb_settings.vuSize) + surface.normal * 0.03;
     search.stepSize = max(3.0, (projectedRadius / AO_STEPS) * clamp(spread, 0.5, 1.5));
 #if PS_ULTRA
     search.stepSize *= 0.5;

@@ -454,6 +454,49 @@ INDIRECT_CASCADE_UPSCALE_PROBES = [
     ("far plane", "SM_SHADER_6A5AFFB8351560F5", "cb_vNearFarViewCorner.y - 1.0", "999.0"),
 ]
 
+INDIRECT_LIGHT_PROBES = [
+    ("point shadow", "SM_SHADER_50F4E7C9B6AB67B7",
+     "visibility[i] = TraceScreenShadow", "visibility[i] = 0.6 * TraceScreenShadow"),
+    ("fourth point", "SM_SHADER_42264E462628CD0E",
+     "visibility[i] = TraceScreenShadow", "visibility[i] = (i == 3 ? 0.6 : 1.0) * TraceScreenShadow"),
+    ("cascade shadow", "SM_SHADER_BC99D8BB857660DE",
+     "visibility.x = TraceScreenShadow", "visibility.x = 0.6 * TraceScreenShadow"),
+    ("advance near hit", "SM_SHADER_14DEC489D94CD186", "stepDepth *= 0.85", "stepDepth *= 0.5"),
+    ("advance behind", "SM_SHADER_14DEC489D94CD186", "stepDepth *= 1.2", "stepDepth *= 1.6"),
+    ("rounded tag", "SM_SHADER_BC99D8BB857660DE", "(tags & 7u) == 2u", "(tags & 7u) == 3u"),
+    ("low horizon", "SM_SHADER_C8226CAD251A2CEA",
+     "search.stepSize * step", "search.stepSize * (step + 1)"),
+    ("high horizon", "SM_SHADER_144A4DCC88EBE22A", "AO_STEPS = 3", "AO_STEPS = 2"),
+    ("orthographic eye", "SM_SHADER_EEE21E1B28245674",
+     "corner + cb_vViewTranslate", "corner - cb_vViewTranslate"),
+    ("local probe", "SM_SHADER_489C343A35C3540B",
+     "(weight * score) * probe.rgb", "(weight * score) * probe.bgr"),
+    ("fallback probe", "SM_SHADER_489C343A35C3540B",
+     "blend.fallback += color * weight", "blend.fallback += color.bgr * weight"),
+    ("metal tint", "SM_SHADER_489C343A35C3540B", "metal.rgb, metal.a", "metal.grb, metal.a"),
+    ("irradiance", "SM_SHADER_6E26988F10B3B1AD", "gi.rgb + gi.rgb", "gi.zyx + gi.zyx"),
+    ("probe AO", "SM_SHADER_E2F8A73FD9B8DD2E",
+     "ao = taAo.SampleLevel", "ao = 0.3 * taAo.SampleLevel"),
+    ("daylight", "SM_SHADER_17A15E48E345A178", "0.6, 1.0 - dark * dark", "0.1, 1.0 - dark * dark"),
+    ("previous camera", "SM_SHADER_6499CBF6AC5FDE82",
+     "cb_xPrevWorldToViewProjection, float4(world, 1.0)", "cb_xViewToProjection, float4(world, 0.5) + float4(1,1,1,1)"),
+    ("negative volatility", "SM_SHADER_6499CBF6AC5FDE82",
+     "if (history.volatility < 0.0)", "if (history.volatility > 0.0)"),
+    ("hit cache", "SM_SHADER_6499CBF6AC5FDE82",
+     "estimated, history.hitCache, blend", "estimated, history.hitCache, blend * 0.5"),
+    ("trace reversal", "SM_SHADER_6499CBF6AC5FDE82", "? 1.0 : -0.5", "? 1.0 : 0.5"),
+    ("paired radiance", "SM_SHADER_6499CBF6AC5FDE82", "b.color * weight.y", "b.color.bgr * weight.y"),
+    ("SSR load", "SM_SHADER_6499CBF6AC5FDE82",
+     "tSSR.Load(int3(pixel, search.mip))", "tSSR.Load(int3(pixel, search.mip)).bgr"),
+    ("SSR sample", "SM_SHADER_1CC9D0B2BA61EB69",
+     "tSSR.SampleLevel(LinearClampClamp_s, trace.lastUv, search.mip)", "tSSR.SampleLevel(LinearClampClamp_s, trace.lastUv, search.mip).bgr"),
+    ("ultra gather", "SM_SHADER_7A72885A7E847814", "int2(mip, mip)", "int2(mip, 0)"),
+    ("AO spread", "SM_SHADER_4BBC2E1DE2D126E1",
+     "HorizonVisibility(surface, history.spread)", "HorizonVisibility(surface, 1.0)"),
+    ("AO ray occlusion", "SM_SHADER_86B8C39B962C270D",
+     "trace.occlusion * (1.5 / 16.0)", "trace.occlusion * (0.5 / 16.0)"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -474,6 +517,7 @@ PROBES = {
     "post_composition": POST_COMPOSITION_PROBES,
     "post_volumetric": POST_VOLUMETRIC_PROBES,
     "indirect_cascade_upscale": INDIRECT_CASCADE_UPSCALE_PROBES,
+    "indirect_light": INDIRECT_LIGHT_PROBES,
 }
 
 
