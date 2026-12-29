@@ -214,22 +214,21 @@ def emit_validated_module(
                 f"{recipe_name} {shader['selector']} semantic recipe changes "
                 f"runtime ABI: {changed}"
             )
-        if shader["stage"] in ("pixel", "vertex"):
-            try:
-                traces = compare_traces(blobs[shader["bundle_index"]], candidate, worker_compiler)
-            except ValueError as error:
-                raise RuntimeError(
-                    f"{recipe_name} {shader['selector']} cannot trace outputs: {error}"
-                ) from error
-            if not traces.matches:
-                changed = traces.changed
-                if traces.before.loops != traces.after.loops:
-                    changed.append("loop count")
-                raise RuntimeError(
-                    f"{recipe_name} {shader['selector']} changed output traces: {', '.join(changed)}"
-                )
-            comparison["traced_outputs"] = len(traces.lanes)
-            comparison["traced_loops"] = traces.before.loops
+        try:
+            traces = compare_traces(blobs[shader["bundle_index"]], candidate, worker_compiler)
+        except ValueError as error:
+            raise RuntimeError(
+                f"{recipe_name} {shader['selector']} cannot trace outputs: {error}"
+            ) from error
+        if not traces.matches:
+            changed = traces.changed
+            if traces.before.loops != traces.after.loops:
+                changed.append("loop count")
+            raise RuntimeError(
+                f"{recipe_name} {shader['selector']} changed output traces: {', '.join(changed)}"
+            )
+        comparison["traced_outputs"] = len(traces.lanes)
+        comparison["traced_loops"] = traces.before.loops
         return index, hlsl_token_sha256(source), comparison
 
     results: list[tuple[str, dict[str, Any]] | None] = [None] * len(tasks)
@@ -263,11 +262,10 @@ def emit_validated_module(
                 "semantic_hlsl_token_sha256": fingerprint,
                 "semantic_assembly_exact": comparison["assembly_exact"],
                 "semantic_abi_compatible": True,
+                "semantic_traced_outputs": comparison["traced_outputs"],
+                "semantic_traced_loops": comparison["traced_loops"],
             }
         )
-        if "traced_outputs" in comparison:
-            shader["semantic_traced_outputs"] = comparison["traced_outputs"]
-            shader["semantic_traced_loops"] = comparison["traced_loops"]
         execution = (executions or {}).get(shader["selector"])
         if execution is None and shader["stage"] == "vertex":
             execution = material_execution(shader, blobs[shader["bundle_index"]])

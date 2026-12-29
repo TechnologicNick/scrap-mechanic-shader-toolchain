@@ -48,3 +48,30 @@ def test_default_recipe_validation_rejects_same_abi_changed_math(
             tmp_path, [shader], [original], compiler, recipe_name="test",
             shared_source=body.replace("1, 2", "1, 3"),
         )
+
+
+def test_compute_recipe_traces_memory_effects_before_publishing_metadata(tmp_path):
+    source = """
+RWStructuredBuffer<uint> bins : register(u1);
+[numthreads(8, 1, 1)]
+void mainCS(uint3 id : SV_DispatchThreadID) {
+    InterlockedAdd(bins[id.x], 1);
+}
+"""
+    compiler = D3DCompiler()
+    original = compiler.compile(source, "mainCS", "cs_5_0")
+    record = {
+        "selector": "SM_SHADER_1234567890ABCDEF", "stage": "compute", "entry_point": "mainCS",
+        "bundle_index": 0, "defines": ["COMPUTE_SHADER"],
+    }
+    with pytest.raises(RuntimeError, match="changed output traces: u1"):
+        emit_validated_module(
+            tmp_path, [record], [original], compiler, recipe_name="scatter",
+            shared_source=source.replace("id.x", "id.y"),
+        )
+    assert "semantic_recipe" not in record
+    emit_validated_module(
+        tmp_path, [record], [original], compiler, recipe_name="scatter", shared_source=source,
+    )
+    assert record["semantic_traced_outputs"] == 2  # Dispatch group and u1
+    assert record["semantic_traced_loops"] == 0
