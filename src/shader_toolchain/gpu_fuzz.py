@@ -908,6 +908,7 @@ def _invoke_harness(
     thread_group: list[int],
     failure_dir: Path | None,
     warp: bool,
+    driver_defaults: bool,
     fixture: str,
 ) -> dict[str, Any]:
     command = [
@@ -982,6 +983,8 @@ def _invoke_harness(
         command.extend(("--failure-dir", str(failure_dir)))
     if warp:
         command.append("--warp")
+    if driver_defaults:
+        command.append("--driver-defaults")
     process = subprocess.run(command, capture_output=True, text=True, check=False)
     if process.returncode not in (0, 2):
         diagnostic = process.stderr.strip() or process.stdout.strip()
@@ -1010,12 +1013,15 @@ def fuzz_semantic_shader(
     failure_dir: Path | None = None,
     harness: Path | None = None,
     warp: bool = False,
+    driver_defaults: bool = False,
     verify_corpus: bool = True,
     source_replacements: dict[str, str] | None = None,
     manifest: dict[str, Any] | None = None,
     expanded_sources: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Compile a semantic shader and compare its output with the recovered DXBC."""
+    if warp and driver_defaults:
+        raise ToolchainError("--driver-defaults only applies to hardware")
     if cases < 1 or width < 1 or height < 1:
         raise ToolchainError("cases, width, and height must be positive")
     if absolute_tolerance < 0 or relative_tolerance < 0:
@@ -1238,20 +1244,13 @@ def fuzz_semantic_shader(
         if shader_stage == "pixel":
             check_stage_linkage(vertex_bytecode, original_pixel)
             check_stage_linkage(vertex_bytecode, candidate)
-        control = _invoke_harness(
-            harness_path,
-            vertex_path,
-            baseline_path,
-            baseline_path,
-            cases=min(cases, 8),
+        # Both invocations must use the same device settings and input layout.
+        shared = dict(
             seed=seed,
             width=width,
             height=height,
             dispatch_width=dispatch_width,
             dispatch_height=dispatch_height,
-            absolute_tolerance=0.0,
-            relative_tolerance=0.0,
-            ulp_tolerance=0,
             textures=textures,
             smooth_texture_slots=smooth_texture_slots,
             monochrome_texture_slots=monochrome_texture_slots,
@@ -1268,9 +1267,14 @@ def fuzz_semantic_shader(
             texture_outputs=texture_outputs,
             shader_stage=shader_stage,
             thread_group=thread_group,
-            failure_dir=None,
             warp=warp,
+            driver_defaults=driver_defaults,
             fixture=fixture,
+        )
+        control = _invoke_harness(
+            harness_path, vertex_path, baseline_path, baseline_path,
+            cases=min(cases, 8), absolute_tolerance=0.0, relative_tolerance=0.0,
+            ulp_tolerance=0, failure_dir=None, **shared,
         )
         if not control["passed"]:
             raise ToolchainError(
@@ -1278,38 +1282,13 @@ def fuzz_semantic_shader(
                 f"at case {control.get('failed_case')}, replay={control.get('replay')}"
             )
         comparison = _invoke_harness(
-            harness_path,
-            vertex_path,
-            baseline_path,
-            candidate_path,
+            harness_path, vertex_path, baseline_path, candidate_path,
             cases=cases,
-            seed=seed,
-            width=width,
-            height=height,
-            dispatch_width=dispatch_width,
-            dispatch_height=dispatch_height,
             absolute_tolerance=absolute_tolerance,
             relative_tolerance=relative_tolerance,
             ulp_tolerance=ulp_tolerance,
-            textures=textures,
-            smooth_texture_slots=smooth_texture_slots,
-            monochrome_texture_slots=monochrome_texture_slots,
-            structured_inputs=structured_inputs,
-            structured_output_elements=structured_output_elements,
-            structured_output_stride=structured_output_stride,
-            structured_outputs=structured_outputs,
-            samplers=samplers,
-            constant_buffers=constant_buffers,
-            output_kind=output_kind,
-            output_components=output_components,
-            output_targets=output_targets,
-            output_target_components=output_target_components,
-            texture_outputs=texture_outputs,
-            shader_stage=shader_stage,
-            thread_group=thread_group,
             failure_dir=failure_dir,
-            warp=warp,
-            fixture=fixture,
+            **shared,
         )
 
     report = {

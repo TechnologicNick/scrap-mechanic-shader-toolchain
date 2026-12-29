@@ -153,6 +153,15 @@ struct Options {
     std::vector<uint32_t> output_target_components;
     std::array<uint32_t, 3> thread_group = {1, 1, 1};
     bool warp = false;
+    bool driver_defaults = false;
+
+    UINT device_flags() const {
+        // On hardware, repeated draws of identical DXBC sometimes diverged
+        // even after a long warmup. Request stable execution from the first
+        // draw. Keep WARP's worker threads and an explicit hardware control.
+        return (warp || driver_defaults) ? 0u : static_cast<UINT>(
+            D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS);
+    }
 };
 
 struct SplitMix64 {
@@ -636,9 +645,14 @@ Options parse_options(int argc, char** argv) {
             }
         } else if (name == "--warp") {
             options.warp = true;
+        } else if (name == "--driver-defaults") {
+            options.driver_defaults = true;
         } else {
             throw std::runtime_error("unknown argument: " + name);
         }
+    }
+    if (options.warp && options.driver_defaults) {
+        throw std::runtime_error("--driver-defaults only applies to hardware");
     }
     if ((options.stage == ShaderStage::pixel && options.vertex.empty())
         || options.baseline.empty() || options.candidate.empty()) {
@@ -819,7 +833,7 @@ public:
                 nullptr,
                 options.warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE,
                 nullptr,
-                0,
+                options.device_flags(),
                 levels.data(),
                 static_cast<UINT>(levels.size()),
                 D3D11_SDK_VERSION,
@@ -2313,20 +2327,6 @@ int main(int argc, char** argv) {
                 runner.update_structured_input(resource, values);
             }
             runner.update_constants(index);
-            if (index == 0 && (is_mesh_material(options) || is_deferred_light(options)) && !options.warp
-                && options.stage == ShaderStage::pixel) {
-                // Prime both pipelines before collecting measurements. Some
-                // drivers switch code paths during the first few draws, even
-                // when the control binds the same shader on both sides.
-                const bool terrain_water = std::any_of(options.textures.begin(),
-                    options.textures.end(), [](const TextureBinding& t) { return t.slot == 20; });
-                const bool gbuffer = is_mesh_material(options) && options.output_targets >= 2;
-                const int warmup = gbuffer ? 1536 : terrain_water ? 1024
-                    : is_deferred_light(options) ? 256 : 32;
-                for (int draw = 0; draw < warmup; ++draw) {
-                    runner.render_pair(index);
-                }
-            }
             const auto [baseline, candidate] = runner.render_pair(index);
             const Comparison comparison = compare_outputs(
                 baseline, candidate, options, runner.integer_lanes());
@@ -2365,6 +2365,7 @@ int main(int argc, char** argv) {
                   << "  \"passed\": " << (passed ? "true" : "false") << ",\n"
                   << "  \"adapter\": \"" << json_escape(runner.adapter_name()) << "\",\n"
                   << "  \"driver\": \"" << (options.warp ? "warp" : "hardware") << "\",\n"
+                  << "  \"device_flags\": " << options.device_flags() << ",\n"
                   << "  \"feature_level\": \""
                   << feature_level_name(runner.feature_level()) << "\",\n"
                   << "  \"stage\": \""

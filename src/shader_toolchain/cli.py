@@ -140,7 +140,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--failure-dir", type=Path, default=Path("gpu-fuzz-failure")
     )
     fuzz_parser.add_argument("--harness", type=Path)
-    fuzz_parser.add_argument("--warp", action="store_true")
+    device = fuzz_parser.add_mutually_exclusive_group()
+    device.add_argument("--warp", action="store_true")
+    device.add_argument(
+        "--driver-defaults", action="store_true",
+        help="allow hardware driver threading optimizations for comparison",
+    )
     fuzz_parser.add_argument(
         "--skip-corpus-verification",
         action="store_true",
@@ -245,6 +250,7 @@ def main() -> int:
                 failure_dir=args.failure_dir,
                 harness=args.harness,
                 warp=args.warp,
+                driver_defaults=args.driver_defaults,
                 verify_corpus=not args.skip_corpus_verification,
                 manifest=manifest,
                 expanded_sources=sources,

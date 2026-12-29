@@ -28,7 +28,9 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
     parser.add_argument("--library", type=Path, help="compare files from sm-shaders export")
-    parser.add_argument("--warp", action="store_true")
+    device = parser.add_mutually_exclusive_group()
+    device.add_argument("--warp", action="store_true")
+    device.add_argument("--driver-defaults", action="store_true")
     parser.add_argument("--report", type=Path, help="save per-selector results as JSON")
     args = parser.parse_args()
     if min(args.cases, args.jobs, args.count) <= 0 or args.start < 0:
@@ -64,6 +66,7 @@ def main() -> int:
                 report = fuzz_semantic_shader(
                     args.corpus, source_name=name, pixel_selector=shader["selector"],
                     cases=args.cases, seed=args.seed, warp=args.warp, verify_corpus=False,
+                    driver_defaults=args.driver_defaults,
                     manifest=manifest, expanded_sources=sources,
                 )
                 if report["baseline_dxbc_sha256"] != shader["dxbc_sha256"]:

@@ -32,6 +32,7 @@ def run_failure(
     assert process.returncode == 2, process.stderr or process.stdout
     report = json.loads(process.stdout)
     assert not report["passed"]
+    assert report["driver"] == "warp" and report["device_flags"] == 0
     assert report["replay"]["baseline_changed_values"] == 0
     assert report["replay"]["candidate_changed_values"] == 0
     return report

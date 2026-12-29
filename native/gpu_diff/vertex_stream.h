@@ -562,6 +562,7 @@ int run_vertex_cases(const Options& options, const Runner& runner) {
               << "{\"stage\":\"vertex\",\"passed\":" << (failed.empty() ? "true" : "false")
               << ",\"adapter\":\"" << json_escape(runner.adapter_name()) << "\""
               << ",\"driver\":\"" << (options.warp ? "warp" : "hardware") << "\""
+              << ",\"device_flags\":" << options.device_flags()
               << ",\"seed\":" << options.seed << ",\"requested_cases\":" << options.cases
               << ",\"tested_cases\":" << tested << ",\"compared_values\":" << tested * width
               << ",\"components_per_vertex\":" << width
