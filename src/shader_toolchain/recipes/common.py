@@ -40,24 +40,6 @@ def asset(name: str) -> str:
     return (Path(__file__).parent / "assets" / name).read_text(encoding="utf-8")
 
 
-def ensure_projection_include(staging: Path) -> None:
-    include_dir = staging / "semantic" / "include"
-    include_dir.mkdir(parents=True, exist_ok=True)
-    path = include_dir / "post_fxaa_abi.hlsl"
-    if not path.exists():
-        path.write_text(
-            asset("post_fxaa_abi.hlsl"), encoding="utf-8", newline="\n"
-        )
-
-
-def ensure_hdr_include(staging: Path) -> None:
-    include_dir = staging / "semantic" / "include"
-    include_dir.mkdir(parents=True, exist_ok=True)
-    path = include_dir / "hdr_abi.hlsl"
-    if not path.exists():
-        path.write_text(asset("hdr_abi.hlsl"), encoding="utf-8", newline="\n")
-
-
 def ensure_asset_include(staging: Path, filename: str) -> None:
     """Copy a shared semantic helper into the generated include directory."""
     include_dir = staging / "semantic" / "include"
@@ -148,18 +130,19 @@ def emit_validated_module(
     shared_source: str | None = None,
 ) -> dict[str, Any]:
     """Emit, compile, reflect, and fingerprint one complete semantic module."""
+    if (shared_source is None) == (bodies is None):
+        raise ValueError(f"{recipe_name} requires exactly one shared source or set of bodies")
     semantic_root = staging / "semantic"
     semantic_root.mkdir(parents=True, exist_ok=True)
     module_path = semantic_root / f"{recipe_name}.hlsl"
     if shared_source is not None:
         module = render_shared_module(recipe_name, shared_source)
-    elif bodies is not None:
+    else:
+        assert bodies is not None
         variants = [
             {**shader, "hlsl": bodies[shader["selector"]]} for shader in shaders
         ]
         module = render_factored_module(recipe_name, variants)
-    else:
-        raise ValueError(f"{recipe_name} needs a shared source or variant bodies")
     module_path.write_text(module, encoding="utf-8", newline="\n")
     definitions = {shader["selector"]: shader["defines"] for shader in shaders}
     expanded = load_semantic_variants(module_path, semantic_root, definitions)

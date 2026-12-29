@@ -1,12 +1,5 @@
-cbuffer cb : register(b0)
-{
-    float4 SMAA_RT_METRICS : packoffset(c0);
-    float4 cb_vSubsampleIndices : packoffset(c1);
-}
-
-SamplerState PointClampClamp_s : register(s1);
-SamplerState LinearClampClamp_s : register(s6);
-
+// The library takes the engine's sampler and texture types through macros.
+// SM_LIBRARY_BEGIN SMAA.hlsl
 #define SMAA_CUSTOM_SL 1
 #define SMAA_INCLUDE_VS 0
 #define SMAA_INCLUDE_PS 1
@@ -24,11 +17,9 @@ SamplerState LinearClampClamp_s : register(s6);
 #define SMAA_FLATTEN [flatten]
 #define SMAA_BRANCH [branch]
 #include "include/SMAA.hlsl"
+// SM_LIBRARY_END
 
 #if defined(EDGE_DETECTION)
-Texture2D<float4> tColor : register(t0);
-Texture2D<float4> tHzb : register(t1);
-
 float2 mainPS(
     float4 position : SV_Position0,
     float2 uv : UV0,
@@ -40,10 +31,6 @@ float2 mainPS(
     return SMAAColorEdgeDetectionPS(uv, offsets, tColor, tHzb);
 }
 #elif defined(BLENDING_WEIGHTS)
-Texture2D<float4> tEdge : register(t0);
-Texture2D<float4> tArea : register(t1);
-Texture2D<float4> tSearch : register(t2);
-
 float4 mainPS(
     float4 position : SV_Position0,
     float2 uv : UV0,
@@ -58,9 +45,6 @@ float4 mainPS(
         cb_vSubsampleIndices);
 }
 #else
-Texture2D<float4> tColor : register(t0);
-Texture2D<float4> tBlend : register(t1);
-
 float4 mainPS(
     float4 position : SV_Position0,
     float2 uv : UV0,

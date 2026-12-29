@@ -635,6 +635,27 @@ CMP_CLUSTER_TO_VOLUMETRICS_PROBES = [
      "while (header != 0)", "header |= 1; while (header != 0)"),
 ]
 
+POST_SMAA_PROBES = [
+    ("edge predicate", "SM_SHADER_EF033546FAC651AD",
+     "SMAA_PREDICATION_THRESHOLD 0.001", "SMAA_PREDICATION_THRESHOLD 0.125"),
+    ("west and north edge taps", "SM_SHADER_3257C5FC1EF6710B",
+     "{ offset0, offset1, offset2 }", "{ offset1, offset0, offset2 }"),
+    ("search bound", "SM_SHADER_10626D253DFB1C19", "coord.x > end &&", "coord.x > end + 0.09 &&"),
+    ("diagonal edge chains", "SM_SHADER_85870AA5B109AF0E",
+     "weights.rg = SMAACalculateDiagWeights", "weights.rg = 0.5 * SMAACalculateDiagWeights"),
+    ("area subtexture", "SM_SHADER_94E0959E38D5F449",
+     "cb_vSubsampleIndices);", "float4(0, 0, 0, 0));"),
+    ("neighborhood tap", "SM_SHADER_B9F39B5C78D21C8F",
+     "(uv, offset, tColor, tBlend);", "(uv, offset.zwxy, tColor, tBlend);"),
+    ("pixel coordinates", "SM_SHADER_B13B50AFDAB9794D",
+     "SMAA_RT_METRICS.zw * uv", "SMAA_RT_METRICS.wz * uv"),
+    ("ultra search extent", "SM_SHADER_5BF46BA97C9B1241", "searchSteps = 64.0", "searchSteps = 32.0"),
+    ("edge direction", "SM_SHADER_DEB937EF7D159A34",
+     "float4(-1.0, 0.0, 0.0, -1.0)", "float4(1.0, 0.0, 0.0, -1.0)"),
+    ("blend direction", "SM_SHADER_FB5A60053508D9DC",
+     "float4(1.0, 0.0, 0.0, 1.0)", "float4(0.0, 1.0, 1.0, 0.0)"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -667,6 +688,7 @@ PROBES = {
     "cmp_water_init_spectrum": CMP_WATER_INIT_SPECTRUM_PROBES,
     "cmp_fsr": CMP_FSR_PROBES,
     "cmp_cluster_to_volumetrics": CMP_CLUSTER_TO_VOLUMETRICS_PROBES,
+    "post_smaa": POST_SMAA_PROBES,
 }
 
 

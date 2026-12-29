@@ -1,11 +1,4 @@
 #include "include/fullscreen_triangle.hlsl"
-#include "include/post_fxaa_abi.hlsl"
-
-cbuffer cb : register(b0)
-{
-    float4 SMAA_RT_METRICS : packoffset(c0);
-    float4 cb_vSubsampleIndices : packoffset(c1);
-}
 
 struct SmaaVertexOutput
 {

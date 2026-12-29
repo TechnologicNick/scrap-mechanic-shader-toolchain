@@ -803,6 +803,7 @@ std::string feature_level_name(D3D_FEATURE_LEVEL level) {
 #include "volumetric_fixture.h"
 #include "comparison.h"
 #include "compute_fixture.h"
+#include "smaa_fixture.h"
 
 class Runner {
 public:
@@ -1275,7 +1276,9 @@ public:
             constants[60 * 4] = 1.0f;
             constants[60 * 4 + 1] = 1.0f;
         }
-        if (options_.fixture == "probe" && binding.slot == 0) {
+        if (smaa_fixture::enabled(options_) && binding.slot == 0) {
+            smaa_fixture::metrics(constants.data(), options_, case_index);
+        } else if (options_.fixture == "probe" && binding.slot == 0) {
             // Cube arrays contain two probes. Cycle through point conversion
             // and four progressively wider cones on both layers.
             constants[0] = float((case_index / 5) % 2);
@@ -2097,6 +2100,12 @@ int main(int argc, char** argv) {
             std::string pattern;
             for (size_t resource = 0; resource < inputs.size(); ++resource) {
                 const auto& texture = options.textures[resource];
+                if (smaa_fixture::enabled(options)) {
+                    pattern = options.fixture;
+                    smaa_fixture::texture(inputs[resource], options, index, texture, random);
+                    runner.update_input(resource, inputs[resource]);
+                    continue;
+                }
                 if (compute_fixture::is_hzb(options)) {
                     pattern = options.fixture;
                     compute_fixture::hzb_texture(inputs[resource], index, texture, random, options);

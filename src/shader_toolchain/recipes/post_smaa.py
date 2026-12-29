@@ -1,28 +1,39 @@
-"""Recognize and emit the three-stage SMAA pipeline."""
+"""Pair the three SMAA passes by phase and search radius."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from .common import (
-    asset,
-    emit_validated_module,
-    ensure_asset_include,
-    ensure_projection_include,
-)
+from ..hlsl import FEATURE_MARKER
+from ..slice_hlsl import ENTRY_MARKER
+from .common import asset, emit_validated_module, ensure_asset_include
+from .fullscreen import FullscreenPass
 
 
-def _ensure_smaa_include(staging: Path) -> None:
-    destination = staging / "semantic" / "include" / "SMAA.hlsl"
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists():
-        return
+_PHASES = {
+    "EDGE_DETECTION": "smaa-edges",
+    "BLENDING_WEIGHTS": "smaa-weights",
+    "NEIGHBORHOOD_BLENDING": "smaa-blend",
+}
+
+
+def _key(flags: list[str]) -> tuple[str, str] | None:
+    phases = _PHASES.keys() & set(flags)
+    presets = [flag for flag in flags if flag.startswith("SMAA_PRESET_")]
+    if len(phases) != 1 or len(presets) != 1:
+        return None
+    phase = phases.pop()
+    # Only the weight pass uses the preset to compute vertex offsets.
+    return phase, presets[0] if phase == "BLENDING_WEIGHTS" else ""
+
+
+def _stage_library(staging: Path) -> None:
     repository = Path(__file__).resolve().parents[3]
+    destination = staging / "semantic" / "include" / "SMAA.hlsl"
     destination.write_text(
         (repository / "third_party" / "SMAA" / "SMAA.hlsl").read_text(encoding="cp1252"),
-        encoding="utf-8",
-        newline="\n",
+        encoding="utf-8", newline="\n",
     )
 
 
@@ -32,77 +43,44 @@ def apply_post_smaa_recipe(
     blobs: list[bytes],
     compiler: Any,
 ) -> dict[str, Any] | None:
-    shaders = [record for record in records if record["source_name"] == "post_smaa"]
-    if len(shaders) != 13 or sum(shader["stage"] == "pixel" for shader in shaders) != 7:
-        return None
-    ensure_asset_include(staging, "fullscreen_triangle.hlsl")
-    ensure_projection_include(staging)
-    _ensure_smaa_include(staging)
-    bodies = {}
-    executions = {}
-    vertices: dict[tuple[str, str], str] = {}
+    shaders = [s for s in records if s["source_name"] == "post_smaa"]
+    vertices = {}
+    pixels = []
     for shader in shaders:
-        defines = set(shader["defines"])
-        stage = next(name for name in (
-            "EDGE_DETECTION", "BLENDING_WEIGHTS", "NEIGHBORHOOD_BLENDING"
-        ) if name in defines)
-        preset = next(
-            (name for name in defines if name.startswith("SMAA_PRESET_")),
-            "SMAA_PRESET_LOW=1",
-        )
-        if shader["stage"] == "vertex":
-            vertices[(stage, preset)] = shader["selector"]
-        prefix = "".join(
-            f"#define {name} {value if separator else '1'}\n"
-            for definition in shader["defines"]
-            for name, separator, value in [definition.partition("=")]
-        )
-        bodies[shader["selector"]] = prefix + asset(
-            "post_smaa_vertex.hlsl" if shader["stage"] == "vertex"
-            else "post_smaa_pixel.hlsl"
-        )
-    for shader in shaders:
-        if shader["stage"] != "pixel":
-            continue
-        defines = set(shader["defines"])
-        stage = next(name for name in (
-            "EDGE_DETECTION", "BLENDING_WEIGHTS", "NEIGHBORHOOD_BLENDING"
-        ) if name in defines)
-        preset = next(name for name in defines if name.startswith("SMAA_PRESET_"))
-        vertex_selector = vertices.get((stage, preset)) or vertices[(stage, "SMAA_PRESET_LOW=1")]
-        if stage == "EDGE_DETECTION":
-            slots = [0, 1]
-            samplers = [{"slot": 1, "filter": "point"}, {"slot": 6, "filter": "linear"}]
-            components = 2
-        elif stage == "BLENDING_WEIGHTS":
-            slots = [0, 1, 2]
-            samplers = [{"slot": 6, "filter": "linear"}]
-            components = 4
+        key = _key(shader["defines"])
+        if key is None or f'{shader["stage"].upper()}_SHADER' not in shader["defines"]:
+            return None
+        stage = shader["stage"], shader["entry_point"]
+        if stage == ("vertex", "mainVS") and key not in vertices:
+            vertices[key] = shader
+        elif stage == ("pixel", "mainPS"):
+            pixels.append((key, shader))
         else:
-            slots = [0, 1]
-            samplers = [{"slot": 6, "filter": "linear"}]
-            components = 4
-        executions[shader["selector"]] = {
-            "kind": "post_smaa",
-            "vertex_selector": vertex_selector,
-            "texture_slots": slots,
-            "texture_kinds": ["2d"] * len(slots),
-            "samplers": samplers,
-            "constant_buffers": [
-                {"slot": 0, "profile": "random"},
-                {"slot": 5, "profile": "projection"},
-            ],
-            "output": "color",
-            "output_components": components,
+            return None
+    # A vertex variant may be shipped without its corresponding pixel pass.
+    if not pixels or any(key not in vertices for key, _ in pixels):
+        return None
+
+    ensure_asset_include(staging, "fullscreen_triangle.hlsl")
+    ensure_asset_include(staging, "post_fxaa_abi.hlsl")
+    _stage_library(staging)
+    source = "\n".join([
+        FEATURE_MARKER, ENTRY_MARKER + "mainVS mainPS", asset("post_smaa_bindings.hlsl"),
+        "#if VERTEX_SHADER", asset("post_smaa_vertex.hlsl"),
+        "#elif PIXEL_SHADER", asset("post_smaa_pixel.hlsl"), "#endif",
+    ])
+    executions = {}
+    for key, pixel in pixels:
+        vertex = vertices[key]
+        draw = FullscreenPass(
+            _PHASES[key[0]], {0: "random", 5: "projection"}, size=(80, 48), smooth=False,
+            texture_sizes={"tArea": (160, 560), "tSearch": (64, 16)},
+        )
+        executions[pixel["selector"]] = {
+            "vertex_selector": vertex["selector"],
+            **draw.execution(blobs[pixel["bundle_index"]], vertex=blobs[vertex["bundle_index"]]),
         }
     return emit_validated_module(
         staging, shaders, blobs, compiler,
-        recipe_name="post_smaa", bodies=bodies, executions=executions,
-        shared_source=(
-            "#if defined(VERTEX_SHADER)\n" +
-            asset("post_smaa_vertex.hlsl") +
-            "#elif defined(PIXEL_SHADER)\n" +
-            asset("post_smaa_pixel.hlsl") +
-            "#endif\n"
-        ),
+        recipe_name="post_smaa", shared_source=source, executions=executions,
     )
