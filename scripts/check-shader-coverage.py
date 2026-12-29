@@ -602,6 +602,28 @@ CMP_CLUSTER_CULLING_PROBES = [
      "uint header = 0;\n    if (ranges.y", "uint header = 1;\n    if (ranges.y"),
 ]
 
+CMP_FFT_BUTTERFLY_SHARED_PROBES = [
+    ("wave dispersion", "SM_SHADER_4CD242A532C34DE2", "water.time * sqrt", "0.5 * water.time * sqrt"),
+    ("inverse butterfly", "SM_SHADER_4CD242A532C34DE2",
+     "? current + RotateComplex", "? current - RotateComplex"),
+    ("checkerboard", "SM_SHADER_0FE22C18369CEAEF", "? -1.0 : 1.0", "? 1.0 : -1.0"),
+    ("column scale", "SM_SHADER_0FE22C18369CEAEF", "(1.0 / SIZE)", "(0.5 / SIZE)"),
+]
+
+CMP_WATER_INIT_SPECTRUM_PROBES = [
+    ("wind direction", "SM_SHADER_562789B84F3EAF29",
+     "waveDirection, water.windDirection", "waveDirection, water.windDirection.yx"),
+    ("Gaussian phase", "SM_SHADER_562789B84F3EAF29", "float2(cosine, sine)", "float2(sine, cosine)"),
+    ("second random number", "SM_SHADER_562789B84F3EAF29", "NextRandom(firstRandom)", "firstRandom"),
+]
+
+CMP_FSR_PROBES = [
+    ("EASU channels", "SM_SHADER_B5AAB340D2283A68",
+     "outputTexture[pixel] = float4(color, 1.0);", "outputTexture[pixel] = float4(color.bgr, 1.0);"),
+    ("RCAS half", "SM_SHADER_CCB50F1969826607",
+     "outputTexture[pixel] = float4(color, 1.0);", "outputTexture[pixel] = float4(color.bgr, 1.0);"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -630,6 +652,9 @@ PROBES = {
     "cmp_depth_bounds": CMP_DEPTH_BOUNDS_PROBES,
     "cmp_hzb_hdr": CMP_HZB_HDR_PROBES,
     "cmp_cluster_culling": CMP_CLUSTER_CULLING_PROBES,
+    "cmp_fft_butterfly_shared": CMP_FFT_BUTTERFLY_SHARED_PROBES,
+    "cmp_water_init_spectrum": CMP_WATER_INIT_SPECTRUM_PROBES,
+    "cmp_fsr": CMP_FSR_PROBES,
 }
 
 

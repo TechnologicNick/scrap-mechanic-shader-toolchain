@@ -5,6 +5,21 @@ void set_uint(float* values, size_t index, uint32_t word) {
     std::memcpy(&values[index], &word, sizeof(word));
 }
 
+void ocean_constants(float* data, uint32_t index) {
+    // Keep the angular frequency real and cover calm and windy spectra.
+    const float angle = 0.15f * float(index);
+    data[0] = 9.81f;
+    data[1] = std::cos(angle);
+    data[2] = std::sin(angle);
+    data[3] = 2.0f + float(index % 17);
+    data[4] = index % 12 == 0 ? 0.0f : 0.02f * float(1 + index % 7);
+    data[5] = 24.0f + float(index % 5) * 16.0f;
+    data[6] = float(index) * 0.075f;
+    data[7] = 0.1f;
+    data[8] = 6.28318548f / data[5];
+    data[9] = data[5] / 256.0f;
+}
+
 uint32_t hdr_dispatches(uint32_t index) {
     return index % 8 == 1 ? 0u : 1u + index % 16;
 }

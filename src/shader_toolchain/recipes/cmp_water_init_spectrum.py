@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module
+from .compute import ComputePass, apply_compute_recipe
 
 
 def apply_cmp_water_init_spectrum_recipe(
@@ -14,30 +14,9 @@ def apply_cmp_water_init_spectrum_recipe(
     blobs: list[bytes],
     compiler: Any,
 ) -> dict[str, Any] | None:
-    shaders = [
-        record for record in records
-        if record["source_name"] == "cmp_water_init_spectrum"
-    ]
-    if len(shaders) != 1 or shaders[0]["entry_point"] != "mainCS":
-        return None
-    shader = shaders[0]
-    execution = {
-        "kind": "compute_texture2d",
-        "width": 256,
-        "height": 256,
-        "thread_group": [32, 32, 1],
-        "texture_slots": [0],
-        "samplers": [],
-        "constant_buffers": [{"slot": 1, "profile": "random"}],
-        "output": "color",
-        "output_components": 2,
-    }
-    return emit_validated_module(
-        staging,
-        shaders,
-        blobs,
-        compiler,
-        recipe_name="cmp_water_init_spectrum",
-        bodies={shader["selector"]: asset("cmp_water_init_spectrum_compute.hlsl")},
-        executions={shader["selector"]: execution},
+    return apply_compute_recipe(
+        staging, records, blobs, compiler, name="cmp_water_init_spectrum",
+        kernel="cmp_water_init_spectrum_compute",
+        includes=("water_params",),
+        dispatch=ComputePass("ocean", size=(256, 256), constants={1: "random"}),
     )

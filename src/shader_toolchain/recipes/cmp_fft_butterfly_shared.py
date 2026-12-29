@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module
+from .compute import ComputePass, apply_compute_recipe
 
 
 def apply_cmp_fft_butterfly_shared_recipe(
@@ -14,40 +14,8 @@ def apply_cmp_fft_butterfly_shared_recipe(
     blobs: list[bytes],
     compiler: Any,
 ) -> dict[str, Any] | None:
-    shaders = [
-        record for record in records
-        if record["source_name"] == "cmp_fft_butterfly_shared"
-    ]
-    if len(shaders) != 2 or any(shader["entry_point"] != "mainCS" for shader in shaders):
-        return None
-    bodies = {}
-    executions = {}
-    for shader in shaders:
-        horizontal = "HORIZONTAL" in shader["defines"]
-        bodies[shader["selector"]] = asset(
-            "cmp_fft_horizontal_compute.hlsl"
-            if horizontal
-            else "cmp_fft_vertical_compute.hlsl"
-        )
-        executions[shader["selector"]] = {
-            "kind": "compute_texture2d",
-            "width": 256,
-            "height": 256,
-            "thread_group": [256, 1, 1],
-            "texture_slots": [0],
-            "samplers": [],
-            "constant_buffers": (
-                [{"slot": 1, "profile": "random"}] if horizontal else []
-            ),
-            "output": "color",
-            "output_components": 2 if horizontal else 1,
-        }
-    return emit_validated_module(
-        staging,
-        shaders,
-        blobs,
-        compiler,
-        recipe_name="cmp_fft_butterfly_shared",
-        bodies=bodies,
-        executions=executions,
+    return apply_compute_recipe(
+        staging, records, blobs, compiler, name="cmp_fft_butterfly_shared",
+        includes=("water_params",),
+        dispatch=ComputePass("ocean", size=(256, 256), constants={1: "random"}),
     )

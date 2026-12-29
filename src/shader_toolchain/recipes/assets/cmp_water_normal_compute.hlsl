@@ -1,24 +1,9 @@
-cbuffer CB_WATER_PARAMS : register(b1)
-{
-    struct
-    {
-        float gravity;
-        float2 windDirection;
-        float windSpeed;
-        float waveAmplitude;
-        float patchSize;
-        float time;
-        float damping;
-        float tauDivPatchSize;
-        float texelSize;
-        float _padding;
-    } water : packoffset(c0);
-}
+#include "include/water_params.hlsl"
 
 Texture2D<float> heightField : register(t0);
 RWTexture2D<float2> encodedNormals : register(u0);
 
-static const uint wrapMask = 256 - 1;
+static const uint wrapMask = SIZE - 1;
 
 float Height(uint2 coordinate)
 {

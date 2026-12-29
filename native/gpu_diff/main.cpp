@@ -945,7 +945,9 @@ public:
         ConstantBinding binding, uint32_t case_index) const {
         const auto profile = binding.profile;
         std::array<float, constant_register_count * 4> constants{};
-        if (profile == ConstantProfile::auto_hdr) {
+        if (options_.fixture == "ocean" && binding.slot == 1) {
+            compute_fixture::ocean_constants(constants.data(), case_index);
+        } else if (profile == ConstantProfile::auto_hdr) {
             const uint32_t dispatch_count = compute_fixture::hdr_dispatches(case_index);
             std::memcpy(&constants[4], &dispatch_count, sizeof(dispatch_count));
         } else if (profile == ConstantProfile::index) {

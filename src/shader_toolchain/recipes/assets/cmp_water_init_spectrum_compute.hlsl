@@ -1,19 +1,4 @@
-cbuffer CB_WATER_PARAMS : register(b1)
-{
-    struct
-    {
-        float gravity;
-        float2 windDirection;
-        float windSpeed;
-        float waveAmplitude;
-        float patchSize;
-        float time;
-        float damping;
-        float tauDivPatchSize;
-        float texelSize;
-        float _padding;
-    } water : packoffset(c0);
-}
+#include "include/water_params.hlsl"
 
 RWTexture2D<float2> initialSpectrum : register(u0);
 
@@ -42,10 +27,12 @@ uint PixelSeed(uint2 pixel)
 void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     uint2 pixel = dispatchThreadId.xy;
+    // Phillips spectrum for this wave vector and wind direction.
     float windLength = water.windSpeed * water.windSpeed / water.gravity;
+    // Phillips spectrum for this wave vector and wind direction.
     float windLengthSquared = windLength * windLength;
 
-    float2 waveVector = (float2(pixel) - 128.0) * water.tauDivPatchSize;
+    float2 waveVector = (float2(pixel) - SIZE * 0.5) * water.tauDivPatchSize;
     float waveNumberSquared = dot(waveVector, waveVector);
     float spectrum = exp2(
         1.44269502 * (-1.0 / (windLengthSquared * waveNumberSquared))
@@ -59,9 +46,10 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     float directionalAlignment = dot(waveDirection, water.windDirection);
     directionalAlignment = directionalAlignment * directionalAlignment;
     spectrum = spectrum * directionalAlignment;
-    spectrum = waveNumber >= 9.99999997e-7 ? spectrum : 0.0;
+    spectrum = waveNumber >= 1.0e-6 ? spectrum : 0.0;
     spectrum = 0.5 * spectrum;
 
+    // Box-Muller transform of the two per-texel random numbers.
     uint firstRandom = NextRandom(PixelSeed(pixel));
     uint secondRandom = NextRandom(firstRandom);
     float uniformRadius = max(
