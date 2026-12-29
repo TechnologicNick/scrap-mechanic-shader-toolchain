@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 from ..hlsl import LOCAL_INCLUDE, hlsl_token_sha256, load_semantic_variants
@@ -14,12 +15,28 @@ from ..sbc import D3DCompiler
 from . import REGISTRY
 
 
+def _headers(root: Path) -> Iterator[Path]:
+    return (
+        path for path in root.rglob("*")
+        if path.suffix.lower() in {".h", ".hlsli", ".hlsl"} and path.is_file()
+    )
+
+
+def _snapshot(corpus: Path) -> dict[Path, bytes]:
+    """Detect editor saves made while a long validation is running."""
+    paths = [
+        corpus / "manifest.json", *_headers(corpus / "semantic"),
+        *(corpus / "metadata" / "semantic-variants").glob("*.json"),
+    ]
+    return {path.relative_to(corpus): hashlib.sha256(path.read_bytes()).digest() for path in paths}
+
+
 def _consumers(root: Path, changed: set[Path]) -> set[str]:
     """Find includes of includes as well as modules that import a helper directly."""
     if not changed:
         return set()
     reverse: dict[Path, set[Path]] = {}
-    for path in root.rglob("*.hlsl"):
+    for path in _headers(root):
         for name in LOCAL_INCLUDE.findall(path.read_text(encoding="utf-8")):
             reverse.setdefault((path.parent / name).resolve(), set()).add(path)
     pending = list(changed)
@@ -47,7 +64,9 @@ def _check_fingerprints(root: Path, name: str, shaders: list[dict]) -> None:
             )
 
 
-def _publish(staging: Path, corpus: Path, files: list[Path]) -> None:
+def _publish(
+    staging: Path, corpus: Path, files: list[Path], *, previous_files: dict[Path, bytes] | None = None,
+) -> None:
     """Replace each file atomically, publishing the manifest last. Roll back on I/O failure."""
     backup = staging / "previous"
     published = []
@@ -57,8 +76,13 @@ def _publish(staging: Path, corpus: Path, files: list[Path]) -> None:
             if not dest.resolve().is_relative_to(corpus):
                 raise ToolchainError(f"refusing to write outside corpus: {relative}")
             src = staging / relative
-            if dest.is_file():
-                if dest.read_bytes() == src.read_bytes():
+            contents = dest.read_bytes() if dest.is_file() else None
+            if previous_files is not None:
+                digest = hashlib.sha256(contents).digest() if contents is not None else None
+                if digest != previous_files.get(relative):
+                    raise ToolchainError(f"{relative} changed during refresh. Keeping the edit.")
+            if contents is not None:
+                if contents == src.read_bytes():
                     continue
                 previous = backup / relative
                 previous.parent.mkdir(parents=True, exist_ok=True)
@@ -84,6 +108,7 @@ def refresh_recipes(
     if not requested or requested - REGISTRY.keys():
         raise ToolchainError(f"expected registered shader modules, got {modules!r}")
     corpus = corpus.resolve()
+    previous_files = _snapshot(corpus)
     manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
     records = manifest["shaders"]
     results = {r["name"]: r for r in manifest["summary"].get("semantic_recipes", [])}
@@ -116,7 +141,7 @@ def refresh_recipes(
                 results[name] = result
                 refreshed[name] = shaders
             changed = set()
-            for path in (staging / "semantic" / "include").rglob("*.hlsl"):
+            for path in _headers(staging / "semantic" / "include"):
                 current = corpus / path.relative_to(staging)
                 if current.is_file() and path.read_bytes() != current.read_bytes():
                     changed.add(current)
@@ -135,5 +160,5 @@ def refresh_recipes(
             path.relative_to(staging) for folder in ("semantic", "metadata")
             for path in (staging / folder).rglob("*") if path.is_file()
         )
-        _publish(staging, corpus, [*files, Path("manifest.json")])
+        _publish(staging, corpus, [*files, Path("manifest.json")], previous_files=previous_files)
     return [results[name] for name in refreshed]

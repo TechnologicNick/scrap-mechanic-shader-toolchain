@@ -96,3 +96,35 @@ def test_publish_rolls_back_replaced_and_new_files(tmp_path):
         refresh._publish(staging, tmp_path, [Path("existing"), Path("additional"), Path("missing")])
     assert (tmp_path / "existing").read_text() == "old"
     assert not (tmp_path / "additional").exists()
+
+
+def test_header_changes_reach_modules_through_mixed_include_extensions(tmp_path):
+    root = tmp_path / "semantic"
+    lib = root / "include"
+    lib.mkdir(parents=True)
+    (root / "effect.hlsl").write_text('#include "include/filter.hlsli"')
+    (lib / "filter.hlsli").write_text('#include "filter.h"')
+    (lib / "filter.h").write_text("float f;")
+    assert refresh._consumers(root, {lib / "filter.h"}) == {"effect"}
+
+
+def test_late_editor_save_aborts_publication_and_keeps_local_text(tmp_path, monkeypatch):
+    _, value = fixture(tmp_path, monkeypatch)
+    refresh.refresh_recipes(tmp_path, ["a", "b"])
+    original = refresh.REGISTRY["b"]
+    module = tmp_path / "semantic/b.hlsl"
+    edit = module.read_text() + "// work in progress\n"
+    manifest = (tmp_path / "manifest.json").read_bytes()
+
+    def save_during_validation(*args):
+        result = original(*args)
+        module.write_text(edit)
+        return result
+
+    monkeypatch.setitem(refresh.REGISTRY, "b", save_during_validation)
+    value[0] = 2
+    with pytest.raises(ToolchainError, match="changed during refresh"):
+        refresh.refresh_recipes(tmp_path, ["b"])
+    assert module.read_text() == edit
+    assert (tmp_path / "manifest.json").read_bytes() == manifest
+    assert "value = 1;" in (tmp_path / "semantic/include/value.hlsl").read_text()
