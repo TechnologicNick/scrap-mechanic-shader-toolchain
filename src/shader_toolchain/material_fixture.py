@@ -9,6 +9,7 @@ from .reflect import ShaderReflector
 from .sbc import D3DCompiler
 
 SURFACE_MODULES = {"main_terrain_surface", "main_editor_terrain_surface"}
+OVERLAY_MODULES = {"main_text", "main_billboard", "main_debug_drawer"}
 
 
 def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any]:
@@ -93,12 +94,13 @@ def material_vertex(
 ) -> bytes:
     from .recipes.common import asset
 
-    layout = source_name if source_name in (
+    layout = source_name if source_name in OVERLAY_MODULES or source_name in (
         "main_particles", "main_voxel_terrain", "main_line", "main_clutter_impostor", "main_impostor",
     ) else "material"
     if source_name in SURFACE_MODULES:
         layout = "terrain_surface"
-    source = asset(layout + "_varyings.hlsl") + "\n" + asset(layout + "_fixture.hlsl")
+    fixture = "overlay" if source_name in OVERLAY_MODULES else layout
+    source = asset(layout + "_varyings.hlsl") + "\n" + asset(fixture + "_fixture.hlsl")
     flags = [name for name in defines if name != "PIXEL_SHADER"]
     if source_name != "main_part":
         flags.append("SM_" + source_name.removeprefix("main_").upper())

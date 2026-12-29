@@ -1,20 +1,3 @@
-#include "include/post_fxaa_abi.hlsl"
-
-#if defined(VS_TRANSFORM_BUFFER)
-#include "include/billboard_transforms_abi.hlsl"
-#endif
-
-struct BillboardVertexOutput
-{
-    float4 position : SV_Position0;
-    float3 texcoord : TEXCOORD0;
-    float alphaScale : TEXCOORD1;
-    uint packedColor : COLOR0;
-    float depthOffset : TEXCOORD2;
-    float minimumSize : TEXCOORD3;
-    float3 viewPosition : VIEW_POSITION0;
-};
-
 float3 CameraFacingOffset(float3 center, float2 dimensions, float2 corner)
 {
     float3 toCamera = normalize(viewToWorld._m03_m13_m23 - center);
@@ -23,7 +6,7 @@ float3 CameraFacingOffset(float3 center, float2 dimensions, float2 corner)
     return right * (corner.x * dimensions.x) + up * (corner.y * dimensions.y);
 }
 
-BillboardVertexOutput mainVS(
+BillboardVaryings mainVS(
     float4 centerAndLayer : POSITION0,
     float4 centerData : CD0,
     float3 dimensionsAndTransform : CD1,
@@ -43,7 +26,7 @@ BillboardVertexOutput mainVS(
     };
 
     float4 vertex = quad[vertexId];
-    BillboardVertexOutput output;
+    BillboardVaryings output;
     output.texcoord = float3(vertex.xy, centerData.w);
     output.alphaScale = depthData.x;
     output.packedColor = packedColor;

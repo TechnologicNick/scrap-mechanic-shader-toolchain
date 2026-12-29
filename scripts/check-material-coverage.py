@@ -267,6 +267,36 @@ EDITOR_SURFACE_PROBES = [
     ("editor paint map", "SM_SHADER_A34C804085865210", "tMatB.Sample(", "tMatA.Sample("),
 ]
 
+TEXT_PROBES = [
+    ("glyph placement", "SM_SHADER_E2960CDAFAF331A1", "glyph + offset", "glyph - offset"),
+    ("clip-space snapping", "SM_SHADER_82BD1412A6AE9BB1",
+     "floor(displaced / pixelSize)", "ceil(displaced / pixelSize)"),
+    ("font normal", "SM_SHADER_DB56ED47C50C8B53",
+     "normalize(input.normal)", "normalize(-input.normal)"),
+    ("text overlay fade", "SM_SHADER_A3F92C6D5EB0A993",
+     "alpha *= cb_overlay.fAlpha;", "alpha *= 0.01;"),
+]
+
+BILLBOARD_PROBES = [
+    ("camera-facing basis", "SM_SHADER_E927E1D357786C38",
+     "cross(toCamera, right)", "cross(right, toCamera)"),
+    ("billboard depth bias", "SM_SHADER_3FA6AF73692DE931",
+     "shiftedPosition.z +=", "shiftedPosition.z -="),
+    ("instanced billboard center", "SM_SHADER_F6D8A7A0857900C7",
+     "transformArray[transformIndex]", "transformArray[0]"),
+    ("alpha mask", "SM_SHADER_97D4DC58FEFEF011", "alphaMask < 0.5", "alphaMask < 0.9"),
+    ("tinted background", "SM_SHADER_5B638E4AD05F9101",
+     "background *= color.rgb;", "background *= 0.0;"),
+    ("solid cutoff", "SM_SHADER_046790B359B44E1F", "127.499992", "192.0"),
+]
+
+DEBUG_DRAWER_PROBES = [
+    ("debug mesh transform", "SM_SHADER_367A9B8344376965",
+     "mul(localToWorld, worldPosition)", "position"),
+    ("depth stripes", "SM_SHADER_DCAA02A4D7DA3793", "450.0 *", "360.0 *"),
+    ("debug visibility", "SM_SHADER_BA95F986B729F96C", "visibility * 0.6", "visibility * 0.2"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -274,6 +304,9 @@ PROBES = {
     "main_voxel_terrain": TERRAIN_PROBES, "main_line": LINE_PROBES,
     "main_clutter_impostor": CLUTTER_BILLBOARD_PROBES, "main_impostor": IMPOSTOR_PROBES,
     "main_terrain_surface": SURFACE_PROBES, "main_editor_terrain_surface": EDITOR_SURFACE_PROBES,
+    "main_text": TEXT_PROBES,
+    "main_billboard": BILLBOARD_PROBES,
+    "main_debug_drawer": DEBUG_DRAWER_PROBES,
 }
 
 

@@ -1,20 +1,4 @@
-#include "include/post_fxaa_abi.hlsl"
-
-struct TextVertexOutput
-{
-    float4 position : SV_Position0;
-#if defined(TRANSFER_COLOR)
-    float3 viewPosition : VIEW_POSITION0;
-    float2 uv : UV0;
-    float3 normal : NORMAL0;
-    float4 color : VERTEXCOLOR0;
-    float3 instanceAsg : INSTANCE_ASG0;
-#else
-    float2 uv : UV0;
-#endif
-};
-
-TextVertexOutput mainVS(
+TextVaryings mainVS(
     float2 glyphPosition : POSITION0,
     float2 uv : UV0,
     float4 localToWorld0 : LTW0,
@@ -25,7 +9,7 @@ TextVertexOutput mainVS(
     float3 offset : OFFSET0,
     float scale : SCALE0)
 {
-    TextVertexOutput output;
+    TextVaryings output;
     output.uv = uv;
 
     // Transform the glyph plane once, preserving the placement of its X/Z
