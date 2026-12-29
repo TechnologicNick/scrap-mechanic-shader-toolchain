@@ -1,0 +1,16 @@
+// Shared choices across the material passes.
+#if PS_PERM_GBUFFER || PS_PERM_PREVIEW
+#define SM_SURFACE 1
+#endif
+
+#if PS_MAT_CAP_DIF || PS_MAT_CAP_MASKED || PS_MAT_CAP_MASKED_GLOW || PS_LIGHT_CAP || PS_LIGHT_CAP_MASKED
+#define SM_CAP_UV 1
+#endif
+
+#if PS_FLOW_MAP_UV0 && !PS_SHADER_QUALITY_LOW
+#define SM_FLOW 1
+#endif
+
+#if PS_MATERIAL_TRANSLUCENT && (PS_PERM_GBUFFER || PS_TRANSLUCENT_MAP_ADD || (PS_TRANSLUCENT_MAP_DIF && !PS_FBDRF_DIF))
+#define SM_THICKNESS 1
+#endif

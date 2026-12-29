@@ -1,0 +1,13 @@
+"""Shared passes for the mesh material family, in HLSL dependency order."""
+
+PIXEL_PASSES = (
+    "material_features",
+    "material_coverage",
+    "material_utility_passes",
+    "material_normals",
+    "material_visualization",
+    "material_surface",
+    "material_gbuffer",
+    "material_lighting",
+    "material_preview",
+)

@@ -1,0 +1,100 @@
+#if SM_SURFACE || PS_PERM_VISUALIZATION
+#if PS_NOR_D_TEX
+// The second UV set can rotate independently. Derive its U direction in
+// screen space from the position and UV gradients, then rotate the detail XY.
+float2 OrientDetailNormal(MaterialVaryings input, float2 detail)
+{
+    float3 n = normalize(input.normal);
+    float3 dx = ddx_coarse(-input.viewPosition);
+    float3 dy = ddy_coarse(-input.viewPosition);
+    float2 u = cross(dy, n).xy * ddx_coarse(input.detailUv.x)
+             + cross(n, dx).xy * ddy_coarse(input.detailUv.x);
+    float angle = atan2(u.y, u.x);
+    float s, c;
+    sincos(angle, s, c);
+    float2 rotated = mul(float2x2(c, -s, s, c), detail);
+    return dot(u, 1.0) != 0.0 ? rotated : detail;
+}
+#endif
+
+#if (PS_SCROLL_MAP_UV0 || (PS_SCROLL_MAP_UV1 && !PS_PERM_VISUALIZATION)) && !PS_SHADER_QUALITY_LOW
+float2 ScrollUv(float2 uv)
+{
+    float2 encoded = tScrollMap.Sample(LinearWrapWrap_s, uv);
+#if PS_PERM_VISUALIZATION
+    float2 speed = encoded == (128.0 / 255.0) ? 0.0 : encoded * 2.0 - 1.0;
+#else
+    encoded = encoded == (128.0 / 255.0) ? 0.5 : encoded;
+    float2 speed = encoded * 2.0 - 1.0;
+#endif
+    return uv - speed * frac(cb_scroll_map.fScrollSpeed * cb_fTime);
+}
+#endif
+
+#if PS_NOR_TEX
+float2 ReadNormalMap(MaterialVaryings input)
+{
+    float2 uv = input.uv.xy;
+#if PS_CUSTOM_TILING
+    uv *= vTextureTiling.z;
+#endif
+#if PS_SCROLL_MAP_UV0 && !PS_SHADER_QUALITY_LOW
+    uv = ScrollUv(uv);
+#endif
+#if PS_TEXTURE_ARRAYS
+    float3 address = float3(uv, vTextureArrayIndices.z);
+    return taNor.SampleBias(LinearWrapWrap_s, address, cb_fMipBias).xy;
+#elif SM_FLOW
+    FlowCoordinates flow = FlowUv(uv);
+    float2 a = tNor.SampleBias(LinearWrapWrap_s, flow.first, cb_fMipBias).xy;
+    float2 b = tNor.SampleBias(LinearWrapWrap_s, flow.second, cb_fMipBias).xy;
+    return lerp(a, b, flow.blend);
+#else
+    return tNor.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias).xy;
+#endif
+}
+
+float3 TangentNormal(MaterialVaryings input)
+{
+    // Decode the observed scale of 2 * (254 / 255).
+    float2 xy = ReadNormalMap(input) * (508.0 / 255.0) - 1.0;
+    float z = sqrt(max(0.0, 1.0 - dot(xy, xy)));
+#if PS_NOR_D_TEX
+    float2 detailUv = input.detailUv;
+#if PS_CUSTOM_TILING
+    detailUv *= vTextureTiling.w;
+#endif
+    float2 detail = tNorD.SampleBias(LinearWrapWrap_s, detailUv, cb_fMipBias).xy;
+    xy += OrientDetailNormal(input, detail * (508.0 / 255.0) - 1.0);
+#endif
+    return float3(xy, z);
+}
+#endif
+
+float3 MaterialNormal(MaterialVaryings input)
+{
+#if PS_BEND_GBUFFER_NORMAL
+    // Rebuild the decal basis from the normal already in the G-buffer.
+    float2 xy = tGbufferNormal.Sample(PointClampClamp_s, input.screen.xy).xy * 2.0 - 1.0;
+    float z = 1.0 - abs(xy.x) - abs(xy.y);
+    float fold = saturate(-z);
+    xy += xy >= 0.0 ? -fold : fold;
+    float3 underlying = normalize(float3(z, xy)).yzx;
+    float3 tangent = cross(underlying, input.bitangent);
+    float3 bitangent = cross(underlying, input.tangent);
+    tangent *= sign(dot(input.tangent.zxy, tangent.zxy));
+    bitangent *= sign(dot(input.bitangent.zxy, bitangent.zxy));
+    float3x3 basis = float3x3(tangent, bitangent, underlying);
+    float3 normal = mul(TangentNormal(input), basis);
+#elif PS_NOR_TEX
+    float3x3 basis = float3x3(input.tangent, input.bitangent, input.normal);
+    float3 normal = normalize(mul(TangentNormal(input), basis));
+#else
+    float3 normal = input.normal;
+#endif
+#if PS_FLIP_BACKFACE_NORMALS
+    normal = input.frontFace ? normal : -normal;
+#endif
+    return normalize(normal);
+}
+#endif
