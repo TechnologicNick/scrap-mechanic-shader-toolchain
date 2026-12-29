@@ -48,6 +48,7 @@
   <ItemGroup>
     <ClCompile Include="main.cpp" />
     <ClInclude Include="vertex_stream.h" />
+    <ClInclude Include="material_fixture.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

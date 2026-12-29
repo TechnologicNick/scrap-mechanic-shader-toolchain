@@ -1,0 +1,102 @@
+// Mesh fixtures use the reflected CB_PROJECTION, CB_PERFRAME and
+// CB_REFLECTIONS layouts. A separate seed per slot distinguishes swapped
+// material buffers of the same size, such as tiling and flow parameters.
+void set_material_constants(
+    float* values, ConstantBinding binding, uint32_t index, const Options& options) {
+    SplitMix64 random{
+        options.seed ^ (uint64_t(index) << 32) ^ (binding.slot + 1u)};
+    const auto set_uint = [&](size_t offset, uint32_t value) {
+        std::memcpy(&values[offset], &value, sizeof(value));
+    };
+    if (binding.profile == ConstantProfile::index) {
+        set_uint(0, index % 32);
+        return;
+    }
+    if (binding.profile == ConstantProfile::projection) {
+        // Exercise both orthographic and perspective depth reconstruction.
+        values[15] = index % 3 == 0 ? 1.0f : 0.0f;
+        values[49 * 4] = 0.05f;
+        values[50 * 4 + 2] = 0.002f;
+        values[50 * 4 + 3] = 500.0f;
+        values[59 * 4 + 1] = float(options.width) / float(options.height);
+        values[59 * 4 + 2] = random.unit() - 0.5f;
+        if (index % 2) {
+            for (size_t reg : {8u, 12u}) {
+                float* matrix = values + reg * 4;
+                matrix[0] = matrix[10] = 0.8f;
+                matrix[2] = reg == 8 ? 0.6f : -0.6f;
+                matrix[8] = -matrix[2];
+            }
+        }
+        return;
+    }
+    if (binding.profile == ConstantProfile::main_light_cluster) {
+        // A single voxel makes the complete 33-word light list addressable.
+        set_uint(0, 1);
+        values[10] = values[11] = 10000.0f;
+        values[20] = float(options.width);
+        values[21] = float(options.height);
+        values[24] = 1.0f / float(options.width);
+        values[25] = 1.0f / float(options.height);
+        return;
+    }
+    if (binding.profile != ConstantProfile::material
+        && binding.profile != ConstantProfile::material_laser) return;
+
+    const size_t count = binding.slot == 12 ? 574 * 4 : 128;
+    for (size_t i = 0; i < count; ++i) values[i] = 0.05f + random.unit() * 0.9f;
+    if (binding.profile == ConstantProfile::material_laser) {
+        values[10] = 0.25f + random.unit() * 2.0f;
+        values[19] = 1.0f + random.unit() * 3.0f;
+        values[28] = 1.0f + random.unit();
+        values[29] = 0.3f;
+        values[30] = 0.1f;
+    } else if (binding.slot == 11) {
+        // Place the viewing volume inside two overlapping reflection probes.
+        for (size_t i = 0; i < 2; ++i) {
+            float* probe = values + i * 40;
+            probe[3] = float(i + 1);
+            probe[7] = float((index + i) % 2);
+            probe[24] = 1.0f;
+            for (size_t axis = 0; axis < 3; ++axis) {
+                probe[4 + axis] = probe[25 + axis] = 6.0f;
+                probe[12 + axis] = probe[32 + axis] = -6.0f;
+                probe[16 + axis] = probe[36 + axis] = 6.0f;
+            }
+        }
+    } else if (binding.slot == 12) {
+        values[3] = float((index / 2) % 2);
+        values[15] = index % 5 == 0 ? 0.0f : random.unit() + 0.5f;
+        values[28] = 60.0f * random.unit();
+        values[14 * 4] = float(options.width);
+        values[14 * 4 + 1] = float(options.height);
+        values[14 * 4 + 2] = 1.0f / float(options.width);
+        values[14 * 4 + 3] = 1.0f / float(options.height);
+        for (size_t i = 0; i < 4; ++i) {
+            float* matrix = values + (15 + i * 4) * 4;
+            std::fill_n(matrix, 16, 0.0f);
+            matrix[0] = matrix[5] = matrix[10] = 0.1f / float(i + 1);
+            matrix[14] = 0.5f;
+            matrix[15] = 1.0f;
+            values[43 * 4 + i] = float(i + 1);
+        }
+    } else if (binding.slot == 13) {
+        values[0] = index % 2 ? 0.75f : 0.25f;
+    }
+}
+
+void fill_material_texture(
+    std::vector<float>& pixels, uint32_t index, uint32_t slot, SplitMix64& random) {
+    // All channels vary spatially, including alpha and array layers. Also
+    // exercise the exact 8-bit neutral scroll value and the cutout boundary.
+    for (size_t i = 0; i < pixels.size(); i += 4) {
+        for (size_t c = 0; c < 4; ++c) {
+            float value = pixels[i + c];
+            if (index % 4 == 2) value = random.unit();
+            else value = 0.75f * value + 0.25f * pixels[i + (c + 1) % 4];
+            pixels[i + c] = value;
+        }
+        if (index % 8 == 3 && slot == 5) pixels[i] = 128.0f / 255.0f;
+        if (index % 8 == 4 && slot == 1) pixels[i] = 0.5f;
+    }
+}

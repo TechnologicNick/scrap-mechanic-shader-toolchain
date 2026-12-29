@@ -1,5 +1,12 @@
+import pytest
+
 from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.features import specialize_features
+from shader_toolchain.material_fixture import (
+    check_material_linkage,
+    material_execution,
+    material_vertex,
+)
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.material import PIXEL_PASSES
 from shader_toolchain.reflect import ShaderReflector
@@ -48,3 +55,41 @@ def test_gbuffer_material_response_preserves_the_asg_channel_order() -> None:
     gloss = graph.format(trace.outputs["SV_TARGET2.y"], 8)
     assert specular.startswith(".w(sample_b:t1(")
     assert gloss.startswith(".y(sample_b:t1(")
+
+
+def test_fixture_uses_the_same_interpolator_registers_as_the_pixel_shader() -> None:
+    flags = [
+        "PIXEL_SHADER", "PS_PERM_GBUFFER", "PS_ASG_TEX", "PS_ASG_UV1",
+        "TRANSFER_UV0", "TRANSFER_UV1", "TRANSFER_VIEW_POSITION",
+        "TRANSFER_COLOR", "TRANSFER_NORMAL", "PS_NO_DIF_TEX",
+    ]
+    pixel = material_pixel(*flags)
+    vertex = material_vertex(D3DCompiler(), flags)
+    check_material_linkage(vertex, pixel)
+    flags.remove("TRANSFER_UV0")
+    # UV1 would shift from zw to xy even though the semantic name survives.
+    with pytest.raises(ValueError, match="UV1"):
+        check_material_linkage(material_vertex(D3DCompiler(), flags), pixel)
+
+
+def test_fixture_preserves_volume_textures_and_exercises_clustered_lights() -> None:
+    code = D3DCompiler().compile("""
+        Texture3D<float> tLaserFog : register(t4);
+        StructuredBuffer<uint> sbVoxelLightIds : register(t11);
+        SamplerState PointWrapWrap_s : register(s0);
+        cbuffer LightProps : register(b8) { float4 color; }
+        float4 main(float3 uv : UV0) : SV_Target {
+            return color * sbVoxelLightIds[0] * tLaserFog.Sample(PointWrapWrap_s, uv);
+        }
+    """, "main", "ps_5_0")
+    fixture = material_execution({"stage": "pixel", "defines": []}, code)
+    assert fixture["texture_kinds"] == ["3d"]
+    assert fixture["texture_slots"] == [4]
+    assert fixture["samplers"][0]["filter"] == "point"
+    assert fixture["structured_inputs"] == [
+        {"slot": 11, "elements": 33, "stride": 4, "profile": "main-light"}
+    ]
+    assert fixture["constant_buffers"] == [
+        {"slot": 8, "profile": "main-light-lights"},
+        {"slot": 13, "profile": "material"},
+    ]

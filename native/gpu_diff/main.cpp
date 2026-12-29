@@ -25,6 +25,8 @@ namespace {
 enum class ConstantProfile {
     projection,
     random,
+    material,
+    material_laser,
     composition,
     composition_fog,
     hdr,
@@ -219,6 +221,8 @@ double parse_double(const std::string& text) {
 ConstantProfile parse_constant_profile(const std::string& profile) {
     if (profile == "projection") return ConstantProfile::projection;
     if (profile == "random") return ConstantProfile::random;
+    if (profile == "material") return ConstantProfile::material;
+    if (profile == "material-laser") return ConstantProfile::material_laser;
     if (profile == "composition") return ConstantProfile::composition;
     if (profile == "composition-fog") return ConstantProfile::composition_fog;
     if (profile == "hdr") return ConstantProfile::hdr;
@@ -265,6 +269,8 @@ const char* constant_profile_name(ConstantProfile profile) {
     switch (profile) {
     case ConstantProfile::projection: return "projection";
     case ConstantProfile::random: return "random";
+    case ConstantProfile::material: return "material";
+    case ConstantProfile::material_laser: return "material-laser";
     case ConstantProfile::composition: return "composition";
     case ConstantProfile::composition_fog: return "composition-fog";
     case ConstantProfile::hdr: return "hdr";
@@ -739,6 +745,8 @@ std::string feature_level_name(D3D_FEATURE_LEVEL level) {
     }
 }
 
+#include "material_fixture.h"
+
 class Runner {
 public:
     explicit Runner(const Options& options) : options_(options) {
@@ -774,9 +782,20 @@ public:
         const TextureBinding& binding = options_.textures.at(index);
         const TextureKind kind = binding.kind;
         const uint32_t mip_levels = binding.mip_levels;
-        const UINT row_pitch = options_.width * 4 * sizeof(float);
+        const bool shadow = options_.fixture == "mesh-material" && binding.slot == 12;
+        const UINT row_pitch = options_.width * (shadow ? 1 : 4) * sizeof(float);
         const UINT slice_pitch = row_pitch * options_.height;
-        if (kind == TextureKind::three_d) {
+        if (shadow) {
+            std::vector<float> depth(options_.width * options_.height);
+            for (uint32_t slice = 0; slice < texture_slices(binding); ++slice) {
+                for (size_t i = 0; i < depth.size(); ++i) {
+                    depth[i] = values[(slice * depth.size() + i) * 4];
+                }
+                context_->UpdateSubresource(
+                    inputs_.at(index).Get(), D3D11CalcSubresource(0, slice, mip_levels),
+                    nullptr, depth.data(), row_pitch, 0);
+            }
+        } else if (kind == TextureKind::three_d) {
             context_->UpdateSubresource(
                 inputs_.at(index).Get(), 0, nullptr, values.data(),
                 row_pitch, slice_pitch);
@@ -813,7 +832,7 @@ public:
     void update_constants(uint32_t case_index) {
         for (size_t index = 0; index < options_.constant_buffers.size(); ++index) {
             const auto constants = constant_values(
-                options_.constant_buffers[index].profile, case_index);
+                options_.constant_buffers[index], case_index);
             context_->UpdateSubresource(
                 constant_buffers_[index].Get(),
                 0,
@@ -864,7 +883,8 @@ public:
     static constexpr size_t constant_register_count = 4096;
 
     std::array<float, constant_register_count * 4> constant_values(
-        ConstantProfile profile, uint32_t case_index) const {
+        ConstantBinding binding, uint32_t case_index) const {
+        const auto profile = binding.profile;
         std::array<float, constant_register_count * 4> constants{};
         if (profile == ConstantProfile::auto_hdr) {
             const uint32_t dispatch_count = 1u + case_index % 16u;
@@ -1307,6 +1327,9 @@ public:
             constants[60 * 4] = 1.0f;
             constants[60 * 4 + 1] = 1.0f;
         }
+        if (options_.fixture == "mesh-material") {
+            set_material_constants(constants.data(), binding, case_index, options_);
+        }
         return constants;
     }
 
@@ -1534,7 +1557,8 @@ private:
         description.Height = options_.height;
         description.MipLevels = binding.mip_levels;
         description.ArraySize = texture_slices(binding);
-        description.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+        description.Format = options_.fixture == "mesh-material" && binding.slot == 12
+            ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT;
         description.SampleDesc.Count = 1;
         description.Usage = D3D11_USAGE_DEFAULT;
         description.BindFlags = bind_flags;
@@ -1682,7 +1706,7 @@ private:
         buffer_description.Usage = D3D11_USAGE_DEFAULT;
         buffer_description.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         for (const ConstantBinding& binding : options_.constant_buffers) {
-            const auto constants = constant_values(binding.profile, 0);
+            const auto constants = constant_values(binding, 0);
             D3D11_SUBRESOURCE_DATA buffer_data{};
             buffer_data.pSysMem = constants.data();
             ComPtr<ID3D11Buffer> buffer;
@@ -1705,6 +1729,17 @@ private:
             sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
             sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
             sampler_description.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            if (options_.fixture == "mesh-material") {
+                if (binding.slot == 0 || binding.slot == 3 || binding.slot == 4) {
+                    sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+                    if (binding.slot != 4) {
+                        sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+                    }
+                } else if (binding.slot == 11) {
+                    sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR;
+                    sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR;
+                }
+            }
             sampler_description.MaxLOD = D3D11_FLOAT32_MAX;
             sampler_description.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
             ComPtr<ID3D11SamplerState> sampler;
@@ -2120,7 +2155,9 @@ int main(int argc, char** argv) {
                     != options.smooth_texture_slots.end();
                 const std::string resource_pattern = smooth
                     ? fill_smooth_case(
-                        inputs[resource], index, options.width, options.height,
+                        inputs[resource], options.fixture == "mesh-material"
+                            ? index + options.textures[resource].slot * 3 : index,
+                        options.width, options.height,
                         texture_slices(options.textures[resource]))
                     : fill_case(
                         inputs[resource],
@@ -2130,6 +2167,11 @@ int main(int argc, char** argv) {
                         random);
                 if (resource == 0) {
                     pattern = resource_pattern;
+                }
+                if (options.fixture == "mesh-material") {
+                    pattern = "material";
+                    fill_material_texture(
+                        inputs[resource], index, options.textures[resource].slot, random);
                 }
                 if (volumetric_fixture && options.textures[resource].slot == 0) {
                     // The shader reads mip 2 as linear view-space depth. Keep
@@ -2263,6 +2305,16 @@ int main(int argc, char** argv) {
                 runner.update_structured_input(resource, values);
             }
             runner.update_constants(index);
+            if (index == 0 && options.fixture == "mesh-material" && !options.warp
+                && options.stage == ShaderStage::pixel) {
+                // Prime both pipelines before collecting measurements. Some
+                // drivers switch code paths during the first few draws, even
+                // when the control binds the same shader on both sides.
+                for (int draw = 0; draw < 32; ++draw) {
+                    runner.render(false);
+                    runner.render(true);
+                }
+            }
             runner.initialize_structured_outputs(index);
             const auto baseline = runner.render(false);
             runner.initialize_structured_outputs(index);

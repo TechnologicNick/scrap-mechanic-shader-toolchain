@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .hlsl import load_semantic_variants
+from .material_fixture import check_material_linkage, material_vertex
 from .reconstruct import ToolchainError, repository_root, verify_output
 from .sbc import D3DCompiler
 
@@ -731,7 +732,9 @@ def select_shader_pair(
             f"found {len(pixels)}"
         )
     execution = pixels[0].get("semantic_execution", {}) if len(pixels) == 1 else {}
-    if execution.get("vertex_harness") in VERTEX_HARNESSES:
+    if execution.get("vertex_harness") in VERTEX_HARNESSES or (
+        execution.get("vertex_harness") == "mesh_material"
+    ):
         return None, pixels[0]
     vertex_selector = execution.get("vertex_selector")
     if vertex_selector:
@@ -961,6 +964,7 @@ def fuzz_semantic_shader(
     warp: bool = False,
     verify_corpus: bool = True,
     source_replacements: dict[str, str] | None = None,
+    manifest: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compile a semantic shader and compare its output with the recovered DXBC."""
     if cases < 1 or width < 1 or height < 1:
@@ -971,7 +975,8 @@ def fuzz_semantic_shader(
         raise ToolchainError("ULP tolerance must be non-negative")
     if verify_corpus:
         verify_output(corpus, verify_hlsl_fingerprints=False)
-    manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
+    if manifest is None:
+        manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
     vertex, shader = select_fuzz_shader(manifest, source_name, pixel_selector)
     shader_stage = shader["stage"]
     execution = shader.get("semantic_execution", {})
@@ -1131,7 +1136,7 @@ def fuzz_semantic_shader(
             "bloom", "ao", "fsr-easu", "fsr-rcas", "index", "auto-hdr",
             "cloud", "cluster-culling",
             "hzb", "godrays", "volumetric-cluster", "volumetric-lights",
-            "volumetric-frame",
+            "volumetric-frame", "material", "material-laser",
         )
         for binding in constant_buffers
     ):
@@ -1185,9 +1190,14 @@ def fuzz_semantic_shader(
         elif vertex is None:
             harness_name = str(execution["vertex_harness"])
             vertex_path = temporary_path / f"{harness_name}.dxbc"
-            vertex_bytecode = compiler.compile(
-                VERTEX_HARNESSES[harness_name], "harnessVS", "vs_5_0"
-            )
+            if harness_name == "mesh_material":
+                vertex_bytecode = material_vertex(compiler, shader["defines"])
+                check_material_linkage(vertex_bytecode, baseline_path.read_bytes())
+                check_material_linkage(vertex_bytecode, candidate)
+            else:
+                vertex_bytecode = compiler.compile(
+                    VERTEX_HARNESSES[harness_name], "harnessVS", "vs_5_0"
+                )
             vertex_path.write_bytes(vertex_bytecode)
             vertex_selector = f"harness:{harness_name}"
         else:

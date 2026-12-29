@@ -215,7 +215,12 @@ class ShaderReflector:
             "variables": variables,
         }
 
-    def abi(self, bytecode: bytes) -> dict[str, Any]:
+    def abi(self, bytecode: bytes, *, include_bindings: bool = False) -> dict[str, Any]:
+        """Return the portable ABI, optionally including names and physical I/O slots.
+
+        A draw fixture needs the actual register layout for VS-to-PS linkage.
+        Keep it opt-in so these details do not alter existing ABI fingerprints.
+        """
         source = ctypes.create_string_buffer(bytecode)
         reflection = ctypes.c_void_p()
         result = self.reflect(
@@ -248,6 +253,7 @@ class ShaderReflector:
                     constant_buffer_bindings[_text(resource.Name)] = resource.BindPoint
                 resources.append(
                     {
+                        **({"name": _text(resource.Name)} if include_bindings else {}),
                         "type": resource.Type,
                         "bind_point": resource.BindPoint,
                         "bind_count": resource.BindCount,
@@ -277,6 +283,7 @@ class ShaderReflector:
                         raise RuntimeError(f"signature reflection failed: 0x{result & 0xffffffff:08x}")
                     output.append(
                         {
+                            **({"register": parameter.Register} if include_bindings else {}),
                             "semantic": _text(parameter.SemanticName).upper(),
                             "index": parameter.SemanticIndex,
                             "system_value": parameter.SystemValueType,
