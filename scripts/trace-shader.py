@@ -1,4 +1,4 @@
-"""Compare value dependencies of original and recompiled SM5 output lanes."""
+"""Compare SM5 output lanes, compute memory effects and synchronization."""
 
 from __future__ import annotations
 
@@ -58,12 +58,11 @@ def batch(args: argparse.Namespace) -> int:
             records = semantic_records(args.corpus, name)
             selected = [
                 s for s in records
-                if s["stage"] in ("pixel", "vertex")
-                and (not args.stage or args.stage == s["stage"])
+                if (not args.stage or args.stage == s["stage"])
                 and all(flag in s["defines"] for flag in args.define or [])
             ]
             if not selected:
-                raise ToolchainError(f"{name} has no matching SM5 vertex or pixel shaders")
+                raise ToolchainError(f"{name} has no matching SM5 shaders")
             sources = expand_semantic_records(args.corpus, records)
             work = (
                 (args.corpus / s["dxbc_path"], s, sources[s["selector"]])
@@ -92,8 +91,6 @@ def inspect_one(args: argparse.Namespace) -> int:
     shader = select_semantic_record(
         records, selector=args.selector, required_defines=args.define
     )
-    if shader["stage"] not in ("vertex", "pixel"):
-        raise ToolchainError("only SM5 vertex and pixel shaders are supported")
     selector = shader["selector"]
     source = expand_semantic_records(args.corpus, records, selector=selector)[selector]
     fields, traces = compare(args.corpus / shader["dxbc_path"], shader, source)
@@ -102,7 +99,7 @@ def inspect_one(args: argparse.Namespace) -> int:
     if fields:
         print("Changed ABI fields", ", ".join(fields))
     if before.loops or after.loops:
-        print(f"Mask loops (original {before.loops}, recompiled {after.loops}). "
+        print(f"Loops (original {before.loops}, recompiled {after.loops}). "
               "Traced up to two iterations per loop.")
     if args.lane and args.lane not in traces.lanes:
         raise ToolchainError("available lanes " + ", ".join(traces.lanes))
@@ -120,7 +117,7 @@ def inspect_one(args: argparse.Namespace) -> int:
         print(f"\n{lane}\n  - {graph.format(a)}\n  + {graph.format(b)}")
     if len(producers) > args.limit:
         print(f"{len(producers) - args.limit} additional producer differences")
-    return 0
+    return 0 if traces.matches and not fields else 2
 
 
 def main() -> int:
@@ -129,10 +126,10 @@ def main() -> int:
     parser.add_argument("module", nargs="+")
     parser.add_argument("--selector")
     parser.add_argument("--define", action="append")
-    parser.add_argument("--lane", help="trace one component, e.g. SV_TARGET0.x or discard0")
+    parser.add_argument("--lane", help="inspect one result, e.g. SV_TARGET0.x, discard0, u0 or g0")
     parser.add_argument("--limit", type=int, default=8, help="maximum producer pairs or failures")
     parser.add_argument("--all", action="store_true", help="check all matching variants")
-    parser.add_argument("--stage", choices=("vertex", "pixel"))
+    parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
     parser.add_argument("--jobs", type=int)
     parser.add_argument("--report", type=Path, help="write all per-variant results as JSON")
     args = parser.parse_args()

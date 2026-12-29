@@ -459,3 +459,151 @@ mov o0.x, r0.y
 def test_unmodeled_continue_paths_are_rejected(body: str) -> None:
     with pytest.raises(ValueError):
         ValueGraph().trace(body)
+
+
+def test_typed_store_keeps_dispatch_shape_and_only_the_addressed_coordinates():
+    graph = ValueGraph()
+    body = """
+cs_5_0
+dcl_uav_typed_texture2d (float,float,float,float) u0
+dcl_thread_group 16, 8, 1
+mov r0.xy, vThreadID.xyxx
+store_uav_typed u0.xyzw, r0.xyxx, vThreadIDInGroup.xyxy
+"""
+    original = graph.trace(body)
+    assert set(original.outputs) == {"threads", "u0"}
+    assert original == graph.trace(body.replace("r0.xyxx", "vThreadID.xyyy"))
+    for edit in [
+        body.replace("16, 8", "8, 16"),
+        body.replace("r0.xyxx", "r0.yxxx"),
+        body.replace("vThreadIDInGroup", "vThreadGroupID"),
+        body.replace("InGroup.xyxy", "InGroup.xyxx"),
+    ]:
+        assert original != graph.trace(edit)
+
+
+def test_structured_load_observes_writes_in_the_right_order_and_resource():
+    graph = ValueGraph()
+    body = """
+dcl_uav_structured u0, 16
+dcl_uav_structured u1, 4
+if_nz cb0[vThreadID.x + 1].w
+    store_structured u0.xy, vThreadID.x, l(4), vThreadGroupID.xyxx
+endif
+ld_structured_indexable(structured_buffer, stride=16)(mixed,mixed,mixed,mixed) r0.x, vThreadID.x, l(4), u0.yxxx
+store_structured u1.x, vThreadID.x, l(0), r0.x
+"""
+    trace = graph.trace(body)
+    for edit in (
+        body.replace("if_nz", "if_z"), body.replace("l(4), v", "l(0), v"),
+        body.replace("u0.xy,", "u0.x,"), body.replace("xyxx", "xxxx"),
+    ):
+        changed = graph.trace(edit)
+        assert all(trace.outputs[u] != changed.outputs[u] for u in ("u0", "u1"))
+    read = next(line for line in body.splitlines() if line.startswith("ld_structured"))
+    before = graph.trace(body.replace(read, "").replace("if_nz", read + "\nif_nz"))
+    assert trace.outputs["u0"] == before.outputs["u0"]
+    assert trace.outputs["u1"] != before.outputs["u1"]
+
+
+def test_group_sync_and_shared_load_are_part_of_the_observable_trace():
+    graph = ValueGraph()
+    body = """
+dcl_tgsm_structured g0, 12, 256
+dcl_uav_structured u3, 4
+store_structured g0.xyz, vThreadIDInGroup.x, l(0), vThreadID.xyzx
+sync_g_t
+ld_structured r0.z, vThreadIDInGroup.y, l(0), g0.xxyx
+store_structured u3.x, vThreadID.x, l(0), r0.z
+"""
+    original = graph.trace(body)
+    assert original.outputs.keys() == {"u3", "g0", "sync"}
+    for edit in (
+        body.replace("sync_g_t", ""), body.replace("g0.xxyx", "g0.xxxx"),
+        body.replace("12, 256", "16, 256"), body.replace("vThreadID.xyzx", "vThreadID.yxzx"),
+        body.replace("sync_g_t", "") + "sync_g_t\n",
+    ):
+        assert original.outputs["u3"] != graph.trace(edit).outputs["u3"]
+
+
+def test_atomic_operation_offset_path_and_loop_carry_are_live():
+    graph = ValueGraph()
+    body = """
+dcl_uav_structured u7, 16
+mov r0.x, vThreadIDInGroup.x
+loop
+    breakc_z r0.x
+    atomic_iadd u7, vThreadID.xyxx, r0.x
+    iadd r0.x, r0.x, l(1)
+endloop
+"""
+    original = graph.trace(body)
+    assert original == graph.trace(body.replace("vThreadID.xyxx", "vThreadID.xyzw"))
+    for edit in (
+        body.replace("atomic_iadd", "atomic_umax"), body.replace("l(1)", "l(2)"),
+        body.replace("breakc_z", "breakc_nz"), body.replace(".xyxx", ".xxxx"),
+    ):
+        assert graph.trace(edit) != original
+
+
+def test_compute_minimum_precision_survives_moves_and_source_modifiers():
+    graph = ValueGraph()
+    body = """
+dcl_uav_typed_texture2d (float,float,float,float) u0
+mov r0.x {min16f}, vThreadID.y {def32 as min16f}
+f32tof16 r1.x, -|r0.x {min16f}|
+store_uav_typed u0.xyzw, vThreadID.xyxx, r1.xxxx
+"""
+    original = graph.trace(body)
+    assert original == graph.trace(body.replace("r0.x {min16f}|", "vThreadID.y {def32 as min16f}|"))
+    assert original != graph.trace(body.replace("min16f", "min16i"))
+    assert original != graph.trace(body.replace("-|r0", "|r0"))
+
+
+@pytest.mark.parametrize("line", [
+    "store_structured u0.x, vThreadID.x, l(0), l(1)",
+    "dcl_uav_structured u0, 16\nstore_structured u0.xz, vThreadID.x, l(0), vThreadID.xyxx",
+    "sync_uglobal", "dcl_tgsm_raw g0, 4",
+])
+def test_unsupported_compute_effects_fail_closed(line: str):
+    with pytest.raises(ValueError):
+        ValueGraph().trace(line)
+
+
+@pytest.mark.parametrize(("lt", "ge", "equivalent"), [
+    ("ult", "uge", True), ("ilt", "ige", True), ("lt", "ge", False),
+])
+def test_early_return_inverts_integer_bounds_only(lt, ge, equivalent):
+    graph = ValueGraph()
+    common = "dcl_uav_structured u0, 4\n"
+    args = "r0.x, vThreadID.x, cb0[0].y\n"
+    store = "store_structured u0.x, vThreadID.x, l(0), vThreadGroupID.x\n"
+    guarded = graph.trace(common + f"{lt} " + args + "if_nz r0.x\n" + store + "endif\nret")
+    early = graph.trace(common + f"{ge} " + args + "if_nz r0.x\nret\nendif\n" + store + "ret")
+    assert (guarded == early) == equivalent
+
+
+def test_compute_trace_cli_checks_real_uav_address_changes(tmp_path):
+    semantic = tmp_path / "semantic"
+    semantic.mkdir()
+    source = """
+RWStructuredBuffer<uint> mask : register(u0);
+[numthreads(8, 1, 1)]
+void mainCS(uint3 id : SV_DispatchThreadID) {
+    InterlockedAdd(mask[id.x], 1u);
+}
+"""
+    (tmp_path / "a.dxbc").write_bytes(D3DCompiler().compile(source, "mainCS", "cs_5_0"))
+    record = dict(
+        source_name="compute", selector="SM_SHADER_1234567890ABCDEF", entry_point="mainCS",
+        stage="compute", defines=[], dxbc_path="a.dxbc", semantic_hlsl_path="semantic/a.hlsl",
+    )
+    (tmp_path / "manifest.json").write_text(json.dumps({"shaders": [record]}))
+    (semantic / "a.hlsl").write_text("// SM_SHARED_MODULE 1\n" + source.replace("id.x", "id.y"))
+    script = Path(__file__).parents[1] / "scripts" / "trace-shader.py"
+    result = subprocess.run(
+        [sys.executable, script, tmp_path, "compute", "--lane", "u0"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 2, result.stderr
+    assert "atomic_iadd" in result.stdout and "changed" in result.stdout

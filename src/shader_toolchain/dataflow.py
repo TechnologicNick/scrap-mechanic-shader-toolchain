@@ -1,4 +1,4 @@
-"""Trace value dependencies in SM5 vertex and pixel disassembly.
+"""Trace value dependencies in SM5 disassembly.
 
 A destination mask updates individual channels in parallel. Interning the value
 of each channel lets us compare two slices independently of register packing,
@@ -7,7 +7,9 @@ D3DDisassemble listings so adjacent float constants stay distinguishable.
 
 This diagnostic inserts a select at each branch join. For light masks and
 terrain parallax it traces two iterations to expose loop-carried dependencies.
-Further iterations and the behavior of texture hardware require execution tests.
+Compute shaders carry a separate memory version for each writable resource.
+Further iterations, interactions between threads and the behavior of texture
+hardware require execution tests.
 """
 
 from __future__ import annotations
@@ -19,14 +21,14 @@ from .sbc import D3DCompiler
 
 LANES = "xyzw"
 _SIGNATURE = re.compile(r"//\s+(\w+)\s+(\d+)\s+([xyzw]+)\s+(\d+)\s+")
-_OPERAND = re.compile(r"(-?)(\|?)([a-z]+\d*)(?:\[(.*?)\])?\.(\w+)\2$")
+_OPERAND = re.compile(r"(-?)(\|?)([a-zA-Z]+\d*)(?:\[(.*?)\])?\.([xyzw]+)\2$")
 _DESTINATION = re.compile(r"([ro]\d+|x\d+\[\d+\]|(x\d+)\[(\w+\.[xyzw]) \+ (\d+)\])\.([xyzw]+)$")
 _ARGUMENTS = re.compile(r",\s*(?![^()]*\))")
 _COMPONENTWISE = frozenset("""
     add mul mad div rcp rsq sqrt exp log frc round_ne round_ni round_pi round_z
     min max ge lt eq ne mov movc iadd imad ineg imin imax ieq ine ilt ige
     umax umin uge ult and or xor not ishl ishr ushr ubfe ibfe bfi
-    utof itof ftou ftoi firstbit_lo firstbit_hi countbits
+    utof itof ftou ftoi firstbit_lo firstbit_hi countbits bfrev f16tof32 f32tof16
     deriv_rtx_coarse deriv_rty_coarse deriv_rtx_fine deriv_rty_fine
 """.split())
 _DUAL = {
@@ -39,7 +41,10 @@ _DUAL = {
 _COMMUTATIVE = frozenset("""
     add mul mad iadd imul imad umul min max and or xor eq ne ieq ine
 """.split())
-_EQUALITY_INVERSE = {"eq": "ne", "ne": "eq", "ieq": "ine", "ine": "ieq"}
+_MASK_INVERSE = {
+    "eq": "ne", "ne": "eq", "ieq": "ine", "ine": "ieq",
+    "ult": "uge", "uge": "ult", "ilt": "ige", "ige": "ilt",
+}
 _COMPARISON_MASKS = frozenset("lt ge eq ne ilt ige ieq ine ult uge".split())
 # Integer loads use the post-swizzle W lane for the mip even for 1D/2D.
 # https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/ld--sm4---asm-
@@ -184,17 +189,18 @@ class ValueGraph:
     def intern(self, op: str, *args: int) -> int:
         if op == "mov":
             return args[0]
+        if op in ("min16f", "min16i", "min16u") and self.values[args[0]].operation == op:
+            return args[0]
         if op == "neg" and self.values[args[0]].operation == "neg":
             # Source modifiers flip the sign bit. FXC sometimes spills the
             # negative view direction and negates it again at a later use.
             return self.values[args[0]].operands[0]
         if op == "zero":
-            # if_z on an inequality mask is the same predicate as if_nz
-            # on equality. Ordered float comparisons can also be unordered
-            # for NaNs, so never turn a negated lt into ge here.
+            # Integer comparisons are exhaustive. Ordered float comparisons
+            # can be unordered for NaNs, so never turn a negated lt into ge.
             condition = self.values[args[0]]
-            if condition.operation in _EQUALITY_INVERSE:
-                return self.intern(_EQUALITY_INVERSE[condition.operation], *condition.operands)
+            if condition.operation in _MASK_INVERSE:
+                return self.intern(_MASK_INVERSE[condition.operation], *condition.operands)
         if op in _COMMUTATIVE and args[0] > args[1]:
             args = (args[1], args[0], *args[2:])
         if op == "and":
@@ -212,8 +218,8 @@ class ValueGraph:
             condition = self.values[args[0]]
             if condition.operation == "zero":
                 args = (condition.operands[0], args[2], args[1])
-            elif condition.operation in ("ne", "ine"):
-                inverse = self.intern(_EQUALITY_INVERSE[condition.operation], *condition.operands)
+            elif condition.operation in ("ne", "ine", "uge", "ige"):
+                inverse = self.intern(_MASK_INVERSE[condition.operation], *condition.operands)
                 args = (inverse, args[2], args[1])
             # Early returns inside an else repeat the enclosing predicate
             # when the paths rejoin. Only the already-taken arm can be live.
@@ -278,6 +284,15 @@ class ValueGraph:
         return differences
 
 
+def _precision(text: str) -> tuple[str, str]:
+    if " {" not in text:
+        return text, ""
+    match = re.fullmatch(r"(.+) \{(?:def32 as )?(min16[fiu])\}", text)
+    if not match:
+        raise ValueError(f"unsupported operand precision: {text}")
+    return match[1], match[2]
+
+
 class _Trace:
     def __init__(self, graph: ValueGraph) -> None:
         self.graph = graph
@@ -285,6 +300,7 @@ class _Trace:
         self.registers: dict[str, int] = {}
         self.outputs: dict[str, str] = {}
         self.tables: dict[str, int] = {}
+        self.memory: dict[str, int] = {}
 
     def _signature(self, line: str, file: str) -> None:
         match = _SIGNATURE.match(line)
@@ -299,6 +315,13 @@ class _Trace:
                     self.outputs[key] = semantic
 
     def _source(self, text: str, width: int = 4) -> tuple[int, ...]:
+        if " {" in text:
+            if text.startswith("-"):
+                return tuple(self.node("neg", v) for v in self._source(text[1:], width))
+            if text.startswith("|") and text.endswith("|"):
+                return tuple(self.node("abs", v) for v in self._source(text[1:-1], width))
+            operand, precision = _precision(text)
+            return tuple(self.node(precision, v) for v in self._source(operand, width))
         if text.startswith("l("):
             values = tuple(self.node(v.strip()) for v in text[2:-1].split(","))
             return values * width if len(values) == 1 else values[:width]
@@ -343,9 +366,12 @@ class _Trace:
         return tuple(result)
 
     def _sample(self, op: str, args: list[str]) -> tuple[int, ...]:
-        if op.startswith("ld_structured_"):
+        if op.startswith("ld_structured"):
             address, offset, resource = args
             inputs = (*self._source(address, 1), *self._source(offset, 1))
+            slot = resource.partition(".")[0]
+            if slot.startswith(("g", "u")):
+                inputs = (self._version(slot), *inputs)
         elif op.startswith(("ld_indexable", "ld_aoffimmi")):
             address, resource = args
             kind = next((name for name in _LOAD_LANES if f"({name})" in op), None)
@@ -375,8 +401,65 @@ class _Trace:
         sample = self.node(f"{operation}:{texture}{kind}", *inputs)
         return tuple(self.node("." + lane, sample) for lane in swizzle)
 
+    def _declare_memory(self, line: str) -> None:
+        # A structured address is (element, byte offset). A typed UAV
+        # consumes just the coordinate lanes required by its dimension.
+        # https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/store-structured--sm5---asm-
+        # https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/store-uav-typed--sm5---asm-
+        op, _, args = line.partition(" ")
+        if op in ("dcl_uav_structured", "dcl_tgsm_structured"):
+            slot = args.partition(",")[0]
+            width = 2
+        elif op.startswith("dcl_uav_typed_"):
+            slot = args.split()[-1]
+            kind = op.removeprefix("dcl_uav_typed_")
+            if kind not in _LOAD_LANES:
+                raise ValueError(f"unsupported UAV dimension {line}")
+            width = len(_LOAD_LANES[kind].removesuffix("w"))
+        else:
+            raise ValueError(f"unsupported memory declaration {line}")
+        self.memory[slot] = width
+        self.registers[slot] = self.node(line)
+
+    def _version(self, slot: str) -> int:
+        if slot not in self.memory:
+            raise ValueError(f"undeclared writable resource {slot}")
+        return self.registers[slot]
+
+    def _write_memory(self, op: str, operands: str) -> None:
+        # Treat effects like register writes. Branch merges, early returns
+        # and the second iteration then include the appropriate prior state.
+        dest, *args = _ARGUMENTS.split(operands)
+        slot, _, mask = dest.partition(".")
+        previous = self._version(slot)
+        if op == "store_structured":
+            address, offset, data = args
+            coords = (*self._source(address, 1), *self._source(offset, 1))
+            if mask not in ("x", "xy", "xyz", "xyzw"):
+                raise ValueError(f"invalid structured write mask {mask}")
+        else:
+            address, data = args
+            coords = self._source(address, self.memory[slot])
+            if op in ("atomic_iadd", "atomic_umax"):
+                mask = "x"
+            elif op != "store_uav_typed" or mask != "xyzw":
+                raise ValueError(f"unsupported memory operation {op} {dest}")
+        payload = self._source(data, len(mask))
+        self.registers[slot] = self.node(f"{op}:{slot}.{mask}", previous, *coords, *payload)
+
+    def _barrier(self, op: str) -> None:
+        if op != "sync_g_t":
+            raise ValueError(f"unsupported barrier {op}")
+        self.registers["sync"] = self.node(op, self.registers.get("sync", self.graph.undefined))
+        for slot in self.memory:
+            if slot.startswith("g"):
+                self.registers[slot] = self.node(op, self._version(slot))
+
     def _instruction(self, line: str) -> None:
         op, _, operands = line.partition(" ")
+        if op.startswith(("store_", "atomic_")):
+            self._write_memory(op, operands)
+            return
         if op.startswith("ld_structured_"):
             op, operands = line.replace(", stride=", ",stride=").split(" ", 1)
         precise = ""
@@ -397,7 +480,7 @@ class _Trace:
         else:
             targets = [(dest, op)]
         # Resolve all sources before changing any destination, even for swaps.
-        if op.startswith(("sample_", "gather4_", "ld_structured_", "ld_indexable", "ld_aoffimmi")):
+        if op.startswith(("sample_", "gather4_", "ld_structured", "ld_indexable", "ld_aoffimmi")):
             values = self._sample(op, args)
         elif op in ("dp2", "dp3", "dp4"):
             size = int(op[-1])
@@ -412,6 +495,7 @@ class _Trace:
         for destination, (target, operation) in enumerate(targets):
             if target == "null":
                 continue
+            target, precision = _precision(target)
             if target in _DEPTH_OUTPUTS:
                 base, array, mask = target, None, "x"
                 self.outputs[base + ".x"] = _DEPTH_OUTPUTS[target]
@@ -446,6 +530,8 @@ class _Trace:
                     value = self.node("sat", value)
                 if lane in precise:
                     value = self.node("precise", value)
+                if precision:
+                    value = self.node(precision, value)
                 if array:
                     for row_name, test in selectors:
                         key = f"{row_name}.{lane}"
@@ -459,7 +545,7 @@ class _Trace:
         return {
             self.outputs.get(key, key): value
             for key, value in self.registers.items()
-            if key.startswith(("o", "discard"))
+            if key.startswith(("o", "discard")) or key in self.memory or key in ("sync", "threads")
         }
 
     def _merge(
@@ -501,7 +587,13 @@ class _Trace:
             elif line.startswith("dcl_indexableTemp"):
                 name, rows = line.split()[1].rstrip("],").split("[")
                 self.tables[name] = int(rows)
-            elif line.startswith(("dcl_", "vs_5_", "ps_5_")):
+            elif line.startswith(("dcl_uav_", "dcl_tgsm_")):
+                self._declare_memory(line)
+            elif line.startswith("dcl_thread_group "):
+                self.registers["threads"] = self.node(line)
+            elif line.startswith("sync_"):
+                self._barrier(line)
+            elif line.startswith(("dcl_", "vs_5_", "ps_5_", "cs_5_")):
                 section = ""
                 continue
             elif line == "ret":
@@ -541,7 +633,7 @@ class _Trace:
                 for predicate, values in reversed(scope.continues):
                     self.registers = self._merge(predicate, values, self.registers)
             elif line.startswith(("breakc_", "if_", "discard_")):
-                op, condition = line.split()
+                op, condition = line.split(maxsplit=1)
                 predicate = self._source(condition, 1)[0]
                 if op in ("if_z", "discard_z", "breakc_nz"):
                     predicate = self.node("zero", predicate)
