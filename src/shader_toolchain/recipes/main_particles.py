@@ -10,7 +10,7 @@ from .material import MeshPipeline, apply_material_recipe
 PARTICLES = MeshPipeline(
     "main_particles_varyings",
     (
-        "material_fog", "material_shadows", "material_cluster",
+        "material_fog", "shadow_filter", "material_shadows", "material_cluster",
         "main_particles_lights", "main_particles_vertex",
     ),
     ("main_particles_pixel",),

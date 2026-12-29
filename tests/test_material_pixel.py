@@ -288,7 +288,9 @@ float main(float3 uv : UV0, uint layer : SV_PrimitiveID) : SV_Target {
 }
 """
     flags = ["PS_SHADER_QUALITY_HIGH", "SM_GLASS_PASS"]
-    body = specialize_features(asset("material_shadows.hlsl"), {"test": flags})["test"]
+    body = specialize_features(
+        asset("shadow_filter.hlsl") + asset("material_shadows.hlsl"), {"test": flags}
+    )["test"]
     compiler = D3DCompiler()
     code = compiler.compile(declarations + body + entry, "main", "ps_5_0")
     graph = ValueGraph()

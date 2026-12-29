@@ -82,3 +82,32 @@ void fill_cloud_texture(std::vector<float>& pixels, uint32_t index, uint32_t slo
         }
     }
 }
+
+void set_shaft_projection(float* values, uint32_t index) {
+    // Tilt the camera and occasionally move the previous frustum off screen.
+    float* view = values + 12 * 4;
+    view[5] = view[10] = 0.8f;
+    view[6] = 0.6f;
+    view[9] = -0.6f;
+    float* previous = values + 44 * 4;
+    previous[0] = previous[5] = 0.05f;
+    previous[12] = index % 4 == 2 ? 2.0f : 0.0f;
+    values[56 * 4] = values[56 * 4 + 1] = index % 3 ? 1.0f : 0.75f;
+}
+
+void fill_shaft_texture(std::vector<float>& pixels, uint32_t index, uint32_t slot,
+                       const Options& options) {
+    if (slot != 0 && slot != 1 && slot != 5) return;
+    for (size_t i = 0; i < pixels.size() / 4; ++i) {
+        float* pixel = pixels.data() + i * 4;
+        if (slot == 0) {
+            pixel[0] = 0.25f + 32.0f * pixel[0];
+        } else if (slot == 1) {
+            const uint32_t x = uint32_t(i % options.width), y = uint32_t(i / options.width);
+            pixel[0] = float((7 * x + 3 * y + index) % 17) / 16.0f;
+        } else if (slot == 5) {
+            pixel[0] = 0.3f + 0.4f * pixel[0];
+            pixel[1] = 0.3f + 0.4f * pixel[1];
+        }
+    }
+}

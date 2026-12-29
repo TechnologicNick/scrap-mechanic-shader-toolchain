@@ -382,6 +382,19 @@ POST_CLOUDS_PROBES = [
      "float limit = coverage * coverage;", "float limit = 0.0;"),
 ]
 
+POST_GODRAYS_PROBES = [
+    ("underwater caustics", "SM_SHADER_B5529A979D0893D3",
+     "return causticShape * distanceFade", "return distanceFade"),
+    ("caustic mip level", "SM_SHADER_B5529A979D0893D3",
+     "waterUv * firstScale, distanceBands.x", "waterUv * firstScale, 0.0"),
+    ("shadow cascade", "SM_SHADER_5C0905CC81C73468",
+     "base * cb_vCascadePixelSize, 1.0", "base * cb_vCascadePixelSize, 0.0"),
+    ("shadow tap", "SM_SHADER_5C0905CC81C73468", "int2(-1, -1)", "int2(-1, 0)"),
+    ("history blend", "SM_SHADER_5C0905CC81C73468", "historyWeight *= 0.8", "historyWeight *= 0.0"),
+    ("ray step count", "SM_SHADER_B5529A979D0893D3",
+     "GOD_RAY_STEP_COUNT = 42", "GOD_RAY_STEP_COUNT = 20"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -398,6 +411,7 @@ PROBES = {
     "indirect_temporal": INDIRECT_TEMPORAL_PROBES,
     "post_sky": POST_SKY_PROBES,
     "post_clouds": POST_CLOUDS_PROBES,
+    "post_godrays": POST_GODRAYS_PROBES,
 }
 
 

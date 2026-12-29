@@ -11,7 +11,7 @@ from .material_bindings import feature_header
 
 LIGHT_PASSES = (
     "material_cluster",
-    "material_shadows",
+    "shadow_filter", "material_shadows",
     "main_light_surface",
     "main_light_brdf",
     "main_light_global",

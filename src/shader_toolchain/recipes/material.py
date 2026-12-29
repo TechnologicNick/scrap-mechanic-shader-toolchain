@@ -23,7 +23,7 @@ PIXEL_PASSES = (
     "material_targets",
     "material_gbuffer",
     "material_impostor",
-    "material_shadows",
+    "shadow_filter", "material_shadows",
     "material_lighting",
     "material_preview",
     "material_forward",

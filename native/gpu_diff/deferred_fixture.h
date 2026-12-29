@@ -5,6 +5,7 @@ bool is_deferred_light(const Options& options) {
 
 bool is_shadow_map(const Options& options, uint32_t slot) {
     return (options.fixture == "mesh-material" && slot == 12)
+        || (options.fixture == "godrays" && slot == 1)
         || (is_deferred_light(options) && (slot == 5 || slot == 6));
 }
 

@@ -1261,11 +1261,10 @@ public:
             constants[13 * 4 + 0] = random.unit();
             constants[13 * 4 + 1] = random.unit();
 
-            const float cascade_size = 32.0f + 96.0f * random.unit();
-            constants[14 * 4 + 0] = cascade_size;
-            constants[14 * 4 + 1] = cascade_size;
-            constants[14 * 4 + 2] = 1.0f / cascade_size;
-            constants[14 * 4 + 3] = 1.0f / cascade_size;
+            constants[14 * 4 + 0] = float(options_.width);
+            constants[14 * 4 + 1] = float(options_.height);
+            constants[14 * 4 + 2] = 1.0f / float(options_.width);
+            constants[14 * 4 + 3] = 1.0f / float(options_.height);
 
             // Cascade 1 maps the camera-centered march into the unit cube.
             // Periodic translation outside the cube explicitly tests reject.
@@ -1354,6 +1353,8 @@ public:
             set_deferred_constants(constants.data(), binding, case_index, options_);
         } else if (is_sky_pass(options_) && binding.slot == 5) {
             set_sky_projection(constants.data(), case_index);
+        } else if (options_.fixture == "godrays" && binding.slot == 5) {
+            set_shaft_projection(constants.data(), case_index);
         } else if (options_.fixture == "indirect-temporal") {
             set_temporal_constants(constants.data(), binding, case_index);
         }
@@ -1775,7 +1776,7 @@ private:
                 sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR;
                 sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR;
             } else if (is_mesh_material(options_) || is_deferred_light(options_)
-                       || is_sky_pass(options_)) {
+                       || is_sky_pass(options_) || options_.fixture == "godrays") {
                 if (binding.slot == 0 || binding.slot == 3 || binding.slot == 4) {
                     sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
                     if (binding.slot != 4) {
@@ -2161,6 +2162,9 @@ int main(int argc, char** argv) {
                 } else if (options.fixture == "clouds") {
                     pattern = options.fixture;
                     fill_cloud_texture(inputs[resource], index, options.textures[resource].slot);
+                } else if (options.fixture == "godrays") {
+                    pattern = options.fixture;
+                    fill_shaft_texture(inputs[resource], index, options.textures[resource].slot, options);
                 } else if (options.fixture == "ssgi-denoise") {
                     pattern = options.fixture;
                     fill_denoise_texture(inputs[resource], index, options.textures[resource].slot, options);

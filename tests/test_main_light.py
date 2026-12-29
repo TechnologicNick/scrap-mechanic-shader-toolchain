@@ -58,7 +58,9 @@ Texture2D<float> tShadowAtlas : register(t6);
 SamplerComparisonState sShadowSamplerLinear_s : register(s12);
 """
     flags = ["SM_DEFERRED_LIGHT", "PS_SHADER_QUALITY_" + quality]
-    source += specialize_features(asset("material_shadows.hlsl"), {"test": flags})["test"]
+    source += specialize_features(
+        asset("shadow_filter.hlsl") + asset("material_shadows.hlsl"), {"test": flags}
+    )["test"]
     source += """
 float main(float4 uv : UV0) : SV_Target {
     return FilterSpot(uv.xy, uv.z, uv.w);
