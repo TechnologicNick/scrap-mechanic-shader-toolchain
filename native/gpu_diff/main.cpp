@@ -2316,7 +2316,8 @@ int main(int argc, char** argv) {
                 // Prime both pipelines before collecting measurements. Some
                 // drivers switch code paths during the first few draws, even
                 // when the control binds the same shader on both sides.
-                for (int draw = 0; draw < 32; ++draw) {
+                const int warmup = options.output_targets == 3 ? 256 : 32;
+                for (int draw = 0; draw < warmup; ++draw) {
                     runner.render(false);
                     runner.render(true);
                 }
