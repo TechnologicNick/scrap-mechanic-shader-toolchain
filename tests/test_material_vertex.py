@@ -20,7 +20,7 @@ cbuffer Frame : register(b12) { float3 cb_vShake; }
 cbuffer Parents : register(b7) { float4x4 transformArray[1024]; }
 cbuffer Bones : register(b4) { float4x4 xBones[128]; }
 """
-    for name in ("material_varyings", "material_vertex", "main_part_vertex"):
+    for name in ("material_varyings", "material_paint", "material_vertex", "main_part_vertex"):
         source += asset(name + ".hlsl") + "\n"
     return specialize_features(source, {"test": ["VERTEX_SHADER", *flags]})["test"]
 
@@ -69,7 +69,7 @@ Texture2D<float3> tPushMap : register(t5);
 """
     source = declarations + "\n".join(
         asset(name + ".hlsl") for name in (
-            "material_varyings", "material_noise", "material_wind", "main_asset_vertex",
+            "material_varyings", "material_paint", "material_noise", "material_wind", "main_asset_vertex",
         )
     )
     flags = [
@@ -95,7 +95,7 @@ cbuffer CB_TRANSFORMS : register(b7) { float4x4 transformArray[1024]; }
 """
     source = declarations + "\n".join(
         asset(name + ".hlsl") for name in (
-            "material_varyings", "material_vertex", "main_block_vertex",
+            "material_varyings", "material_paint", "material_vertex", "main_block_vertex",
         )
     )
     flags = [

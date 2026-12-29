@@ -224,11 +224,21 @@ LINE_PROBES = [
      "float separation = depth.y - depth.x;", "float separation = -12.0;"),
 ]
 
+CLUTTER_BILLBOARD_PROBES = [
+    ("quad top edge", "SM_SHADER_91655805A33D125E", "up * size.y", "up * 0.0"),
+    ("noise tint", "SM_SHADER_91655805A33D125E", "ClutterTint(colorAndSlot, noise)",
+     "ClutterTint(colorAndSlot, 0.0)"),
+    ("packed layer", "SM_SHADER_39D285786583C800", "float3(input.uv, input.layer)",
+     "float3(input.uv, 0.0)"),
+    ("billboard cutout", "SM_SHADER_39D285786583C800", "diffuse.a < 0.2", "diffuse.a < 0.8"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
     "main_light": LIGHT_PROBES, "main_particles": PARTICLE_PROBES,
     "main_voxel_terrain": TERRAIN_PROBES, "main_line": LINE_PROBES,
+    "main_clutter_impostor": CLUTTER_BILLBOARD_PROBES,
 }
 
 

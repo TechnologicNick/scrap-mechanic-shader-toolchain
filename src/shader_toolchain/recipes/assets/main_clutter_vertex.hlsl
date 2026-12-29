@@ -13,14 +13,6 @@ struct ClutterVertex
     uint colorAndSlot : COLOR_INDEX;
 };
 
-uint HashInstance(uint seed)
-{
-    uint value = seed * 0x2c9277b5u + 0xac564b05u;
-    value ^= value >> ((value >> 28) + 4);
-    value *= 0x108ef2d9u;
-    return value ^ (value >> 22);
-}
-
 #if VS_SLOPE_ROTATE
 float3x3 SlopeFrame(float3 n)
 {
@@ -111,10 +103,8 @@ MaterialVaryings mainVS(ClutterVertex vertex)
     result.fade = abs(offset.z) < 0.1 ? 0.3 : 1.2;
 #endif
 #if TRANSFER_COLOR
-    float3 paint = UnpackPaint(vertex.colorAndSlot).rgb;
     float noise = SimplexKernel(origin.xy * 1.5);
-    float tint = noise * 10.4 + 0.96;
-    result.color = paint * tint;
+    result.color = ClutterTint(vertex.colorAndSlot, noise);
 #if TRANSFER_OCCLUSION
     result.occlusion = min(0.7, abs(local.z) / (noise * 78.0 + 0.6));
 #endif

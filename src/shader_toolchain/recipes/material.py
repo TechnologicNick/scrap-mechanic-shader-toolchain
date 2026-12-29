@@ -11,6 +11,7 @@ from .common import asset, emit_validated_module, ensure_asset_include
 from .material_bindings import feature_header
 
 PIXEL_PASSES = (
+    "material_paint",
     "material_features",
     "material_fog",
     "material_coverage",
@@ -53,9 +54,9 @@ class MeshPipeline:
 
 
 def _material_pipeline(source_name: str, features: set[str]) -> MeshPipeline:
-    vertex = ["material_fog", "material_vertex"]
+    vertex = ["material_fog", "material_paint", "material_vertex"]
     if source_name == "main_clutter":
-        vertex.append("material_ground_normal")
+        vertex.extend(("material_ground_normal", "material_clutter"))
     if features & {"VS_WIND_BASE", "VS_WIND", "VS_LASER_DISPLACEMENT"}:
         vertex.append("material_noise")
     if "VS_WIND_BASE" in features:

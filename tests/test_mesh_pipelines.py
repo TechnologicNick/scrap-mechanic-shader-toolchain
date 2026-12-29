@@ -2,6 +2,7 @@ from shader_toolchain.dataflow import compare_traces
 from shader_toolchain.hlsl import FEATURE_MARKER, render_shared_module, semantic_module_variants
 from shader_toolchain.material_fixture import material_vertex
 from shader_toolchain.recipes.common import asset
+from shader_toolchain.recipes.main_clutter_impostor import CLUTTER_IMPOSTOR
 from shader_toolchain.recipes.main_line import LINE
 from shader_toolchain.recipes.material import MeshPipeline
 from shader_toolchain.reflect import ShaderReflector, check_stage_linkage
@@ -47,3 +48,24 @@ SamplerState PointClampClamp_s : register(s1);
     across = src.replace("output.along = -corner.y;", "output.along = corner.z;")
     wrong = compiler.compile(across, "mainVS", "vs_5_0")
     assert "TEXCOORD1.x" in compare_traces(vertex, wrong, compiler).changed
+
+
+def test_clutter_billboard_packs_array_layer_in_the_last_tint_channel() -> None:
+    declarations = """
+cbuffer CB_PROJECTION : register(b5) { float4x4 viewToWorld, worldToView, worldToViewProjection; }
+cbuffer CB_CLUTTER_IMPOSTOR : register(b6) {
+    struct { float fScaleVariance; float2 vSize; float padding; } vecClutterSlots[256];
+}
+Texture2DArray<float4> taDiffuse : register(t0);
+SamplerState LinearClampClamp_s : register(s6);
+"""
+    compiler = D3DCompiler()
+    vs = stage_source(CLUTTER_IMPOSTOR, ["VERTEX_SHADER", "GBUFFER"], declarations)
+    flags = ["PIXEL_SHADER", "GBUFFER"]
+    ps = stage_source(CLUTTER_IMPOSTOR, flags, declarations)
+    vertex = compiler.compile(vs, "mainVS", "vs_5_0")
+    pixel = compiler.compile(ps, "mainPS", "ps_5_0")
+    check_stage_linkage(vertex, pixel)
+    check_stage_linkage(material_vertex(compiler, flags, "main_clutter_impostor"), pixel)
+    outputs = ShaderReflector().abi(vertex, include_bindings=True)["outputs"]
+    assert {(s["index"], s["mask"]) for s in outputs if s["register"] == 3} == {(3, 7), (4, 8)}

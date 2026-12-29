@@ -11,7 +11,6 @@ float EncodeTangentAngle(float3 normal, float3 direction)
 }
 #endif
 
-#if PS_PERM_GBUFFER || PS_PERM_IMPOSTOR || SM_REFLECTION_PASS || SM_VOXEL_TERRAIN
 float2 EncodeViewNormal(float3 normal)
 {
     float3 oct = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
@@ -25,9 +24,7 @@ float2 EncodeViewNormal(float3 normal)
     float2 folded = (1.0 - abs(oct.yx)) * signs;
     return (positive.z ? oct.xy : folded) * 0.5 + 0.5;
 }
-#endif
 
-#if PS_PERM_GBUFFER || SM_VOXEL_TERRAIN
 struct GBuffer
 {
     float4 albedoGlow : SV_Target0;
@@ -37,4 +34,3 @@ struct GBuffer
     float parallaxDepth : SV_Target3;
 #endif
 };
-#endif

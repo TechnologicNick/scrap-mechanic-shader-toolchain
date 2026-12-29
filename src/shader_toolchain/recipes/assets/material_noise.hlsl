@@ -1,4 +1,3 @@
-#if VS_WIND_BASE || VS_WIND || VS_LASER_DISPLACEMENT || (SM_CLUTTER && TRANSFER_COLOR)
 // Three-corner simplex noise shared by laser displacement, wind and ground tint.
 // Callers apply the normalization factor of 130 at different points.
 float3 PermuteNoiseCorners(float3 cell)
@@ -35,4 +34,3 @@ float SimplexKernel(float2 p)
     kernel *= kernel;
     return dot(normalization * kernel, gradient);
 }
-#endif

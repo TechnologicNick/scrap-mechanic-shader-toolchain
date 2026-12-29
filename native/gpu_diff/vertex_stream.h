@@ -59,6 +59,7 @@ struct VertexStream {
             const std::string name = resource.Name;
             if (name == "CB_CHUNK") terrain = true;
             if (name == "CB_LINE") vertices_per_instance = 6;
+            if (name == "CB_CLUTTER_IMPOSTOR") vertices_per_instance = 4;
             if (particles.bind(resource)) continue;
             const bool cascades = name == "taCascades";
             const bool shadow = cascades || name == "tShadowAtlas";
