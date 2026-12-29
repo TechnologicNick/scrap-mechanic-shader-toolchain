@@ -2323,7 +2323,9 @@ int main(int argc, char** argv) {
                 // Prime both pipelines before collecting measurements. Some
                 // drivers switch code paths during the first few draws, even
                 // when the control binds the same shader on both sides.
-                const int warmup = options.output_targets == 3 ? 256 : 32;
+                const bool terrain_water = std::any_of(options.textures.begin(),
+                    options.textures.end(), [](const TextureBinding& t) { return t.slot == 20; });
+                const int warmup = terrain_water ? 1024 : options.output_targets >= 2 ? 256 : 32;
                 for (int draw = 0; draw < warmup; ++draw) {
                     runner.render(false);
                     runner.render(true);
