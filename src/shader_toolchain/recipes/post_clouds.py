@@ -5,7 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module, ensure_recovered_cbuffer_include
+from .common import (
+    asset,
+    emit_validated_module,
+    ensure_asset_include,
+    ensure_recovered_cbuffer_include,
+)
 
 
 def apply_post_clouds_recipe(
@@ -19,6 +24,7 @@ def apply_post_clouds_recipe(
         "triangleVS", "mainPS"
     }:
         return None
+    ensure_asset_include(staging, "fullscreen_triangle.hlsl")
     ensure_recovered_cbuffer_include(
         staging, "post_clouds", "CB_PROJECTION", "post_clouds_projection_abi.hlsl"
     )

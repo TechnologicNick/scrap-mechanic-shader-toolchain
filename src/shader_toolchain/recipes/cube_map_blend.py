@@ -5,7 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module, ensure_projection_include
+from .common import (
+    asset,
+    emit_validated_module,
+    ensure_asset_include,
+    ensure_projection_include,
+)
 
 
 def apply_cube_map_blend_recipe(
@@ -21,6 +26,7 @@ def apply_cube_map_blend_recipe(
         "triangleVS", "mainPS"
     }:
         return None
+    ensure_asset_include(staging, "fullscreen_triangle.hlsl")
     ensure_projection_include(staging)
     bodies = {}
     executions = {}

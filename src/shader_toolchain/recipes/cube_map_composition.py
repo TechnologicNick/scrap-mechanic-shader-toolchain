@@ -8,6 +8,7 @@ from typing import Any
 from .common import (
     asset,
     emit_validated_module,
+    ensure_asset_include,
     ensure_projection_include,
     ensure_recovered_cbuffer_include,
 )
@@ -28,6 +29,7 @@ def apply_cube_map_composition_recipe(
         "triangleVS", "mainPS"
     }:
         return None
+    ensure_asset_include(staging, "fullscreen_triangle.hlsl")
     ensure_projection_include(staging)
     ensure_recovered_cbuffer_include(
         staging, "cube_map_composition", "CB_PERFRAME", "perframe_abi.hlsl"
@@ -36,7 +38,9 @@ def apply_cube_map_composition_recipe(
     executions = {}
     for shader in shaders:
         if shader["stage"] == "vertex":
-            bodies[shader["selector"]] = asset("cube_map_blend_vertex.hlsl")
+            bodies[shader["selector"]] = (
+                "#define SM_CUBE_COMPOSITION 1\n" + asset("cube_map_blend_vertex.hlsl")
+            )
         else:
             bodies[shader["selector"]] = asset("cube_map_composition_pixel.hlsl")
             executions[shader["selector"]] = {

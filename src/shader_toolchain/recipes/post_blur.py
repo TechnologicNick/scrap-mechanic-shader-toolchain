@@ -5,7 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module, ensure_projection_include
+from .common import (
+    asset,
+    emit_validated_module,
+    ensure_asset_include,
+    ensure_projection_include,
+)
 
 
 def apply_post_blur_recipe(
@@ -20,6 +25,7 @@ def apply_post_blur_recipe(
     if entry_points != expected or len(shaders) != 3:
         return None
 
+    ensure_asset_include(staging, "fullscreen_triangle.hlsl")
     ensure_projection_include(staging)
 
     assets = {

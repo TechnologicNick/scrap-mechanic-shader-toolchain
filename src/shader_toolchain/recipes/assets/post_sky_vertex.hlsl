@@ -1,3 +1,4 @@
+#include "include/fullscreen_triangle.hlsl"
 #include "include/post_fxaa_abi.hlsl"
 
 struct SkyVertexOutput
@@ -9,20 +10,9 @@ struct SkyVertexOutput
 
 SkyVertexOutput triangleVS(uint vertexId : SV_VertexID)
 {
-    static const float2 positions[3] = {
-        float2(-1.0, -1.0),
-        float2( 3.0, -1.0),
-        float2(-1.0,  3.0)
-    };
-    static const float2 texcoords[3] = {
-        float2(0.0, 0.0),
-        float2(2.0, 0.0),
-        float2(0.0, 2.0)
-    };
-
     SkyVertexOutput output;
-    output.position = float4(positions[vertexId], 0.0, 1.0);
-    output.uv = texcoords[vertexId] * cb_vRenderScale;
-    output.unscaledUv = texcoords[vertexId];
+    output.position = FullscreenPosition(vertexId);
+    output.uv = FullscreenUv(vertexId) * cb_vRenderScale;
+    output.unscaledUv = FullscreenUv(vertexId);
     return output;
 }

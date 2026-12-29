@@ -5,7 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module, ensure_projection_include
+from .common import (
+    asset,
+    emit_validated_module,
+    ensure_asset_include,
+    ensure_projection_include,
+)
 
 
 def _ensure_smaa_include(staging: Path) -> None:
@@ -30,6 +35,7 @@ def apply_post_smaa_recipe(
     shaders = [record for record in records if record["source_name"] == "post_smaa"]
     if len(shaders) != 13 or sum(shader["stage"] == "pixel" for shader in shaders) != 7:
         return None
+    ensure_asset_include(staging, "fullscreen_triangle.hlsl")
     ensure_projection_include(staging)
     _ensure_smaa_include(staging)
     bodies = {}

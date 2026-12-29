@@ -8,6 +8,7 @@ from typing import Any
 from .common import (
     asset,
     emit_validated_module,
+    ensure_asset_include,
     ensure_projection_include,
     ensure_recovered_cbuffer_include,
 )
@@ -24,6 +25,7 @@ def apply_post_sky_recipe(
         "triangleVS", "mainPS"
     }:
         return None
+    ensure_asset_include(staging, "fullscreen_triangle.hlsl")
     ensure_projection_include(staging)
     ensure_recovered_cbuffer_include(
         staging, "post_sky", "CB_PERFRAME", "perframe_abi.hlsl"

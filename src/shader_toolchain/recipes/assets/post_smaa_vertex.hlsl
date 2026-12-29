@@ -1,3 +1,4 @@
+#include "include/fullscreen_triangle.hlsl"
 #include "include/post_fxaa_abi.hlsl"
 
 cbuffer cb : register(b0)
@@ -26,15 +27,9 @@ struct SmaaVertexOutput
 
 SmaaVertexOutput mainVS(uint vertexId : SV_VertexID0)
 {
-    static const float2 positions[3] = {
-        float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0)
-    };
-    static const float2 coordinates[3] = {
-        float2(0.0, 0.0), float2(2.0, 0.0), float2(0.0, 2.0)
-    };
     SmaaVertexOutput output;
-    output.position = float4(positions[vertexId], 0.0, 1.0);
-    float2 uv = coordinates[vertexId] * cb_vRenderScale;
+    output.position = FullscreenPosition(vertexId);
+    float2 uv = FullscreenUv(vertexId) * cb_vRenderScale;
     output.uv = uv;
 #if defined(BLENDING_WEIGHTS)
     output.pixelCoordinate = SMAA_RT_METRICS.zw * uv;

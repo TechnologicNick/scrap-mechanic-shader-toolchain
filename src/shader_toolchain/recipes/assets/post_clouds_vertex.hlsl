@@ -1,3 +1,5 @@
+#include "include/fullscreen_triangle.hlsl"
+
 struct FullscreenVertexOutput
 {
     float4 position : SV_Position0;
@@ -6,14 +8,8 @@ struct FullscreenVertexOutput
 
 FullscreenVertexOutput triangleVS(uint vertexId : SV_VertexID0)
 {
-    static const float2 positions[3] = {
-        float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0)
-    };
-    static const float2 coordinates[3] = {
-        float2(0.0, 0.0), float2(2.0, 0.0), float2(0.0, 2.0)
-    };
     FullscreenVertexOutput output;
-    output.position = float4(positions[vertexId], 0.0, 1.0);
-    output.uv = coordinates[vertexId];
+    output.position = FullscreenPosition(vertexId);
+    output.uv = FullscreenUv(vertexId);
     return output;
 }
