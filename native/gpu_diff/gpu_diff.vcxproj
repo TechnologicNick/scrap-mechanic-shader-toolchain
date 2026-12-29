@@ -47,9 +47,11 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
+    <ClInclude Include="comparison.h" />
     <ClInclude Include="vertex_stream.h" />
     <ClInclude Include="material_fixture.h" />
     <ClInclude Include="deferred_fixture.h" />
+    <ClInclude Include="particle_fixture.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

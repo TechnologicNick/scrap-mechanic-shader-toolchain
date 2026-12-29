@@ -418,7 +418,10 @@ int run_vertex_cases(const Options& options, const Runner& runner) {
     const size_t width = stream.fields.size();
     uint64_t exact = 0;
     UINT tested = 0;
-    std::string failed;
+    std::string failed, replay;
+    size_t failed_case = 0;
+    std::vector<bool> integer_lanes;
+    for (const auto& field : stream.fields) integer_lanes.push_back(field.integer);
     double max_error = 0;
     uint32_t max_ulp = 0;
     while (tested < options.cases) {
@@ -427,21 +430,16 @@ int run_vertex_cases(const Options& options, const Runner& runner) {
         auto input = stream.vertices(random, tested / VertexStream::batch_size);
         auto a = stream.draw(baseline, count);
         auto b = stream.draw(candidate, count);
-        // Integers must always match bitwise. In particular two palette entries
-        // with NaN bit patterns must never be treated as equal floats.
-        for (size_t j = 0; j < a.size(); ++j) {
-            if (stream.fields[j % width].integer && std::memcmp(&a[j], &b[j], 4) != 0) {
-                failed = stream.fields[j % width].label;
-                break;
-            }
-        }
-        auto comparison = compare_outputs(a, b, options.absolute_tolerance,
-            options.relative_tolerance, options.ulp_tolerance, width);
+        auto comparison = compare_outputs(a, b, options, integer_lanes);
         max_error = std::max(max_error, comparison.max_absolute_error);
         max_ulp = std::max(max_ulp, comparison.max_ulp_error);
         exact += comparison.exact_values;
-        if (!comparison.passed || !failed.empty()) {
-            if (failed.empty()) failed = stream.fields[comparison.worst_index % width].label;
+        if (!comparison.passed) {
+            failed = stream.fields[comparison.worst_index % width].label;
+            failed_case = tested + comparison.worst_index / width;
+            const auto again_a = stream.draw(baseline, count);
+            const auto again_b = stream.draw(candidate, count);
+            replay = replay_report(options, a, b, again_a, again_b, integer_lanes);
             if (!options.failure_dir.empty()) {
                 std::filesystem::create_directories(options.failure_dir);
                 for (size_t slot = 0; slot < stream.blocks.size(); ++slot) {
@@ -475,7 +473,11 @@ int run_vertex_cases(const Options& options, const Runner& runner) {
               << ",\"tested_cases\":" << tested << ",\"compared_values\":" << tested * width
               << ",\"components_per_vertex\":" << width
               << ",\"exact_values\":" << exact << ",\"max_ulp_error\":" << max_ulp
-              << ",\"max_absolute_error\":" << (std::isfinite(max_error) ? max_error : -1.0)
-              << ",\"failed_semantic\":\"" << json_escape(failed) << "\"}\n";
+              << ",\"max_absolute_error\":" << error_number(max_error)
+              << ",\"failed_semantic\":\"" << json_escape(failed) << "\"";
+    if (!failed.empty()) {
+        std::cout << ",\"failed_case\":" << failed_case << ",\"replay\":" << replay;
+    }
+    std::cout << "}\n";
     return failed.empty() ? 0 : 2;
 }

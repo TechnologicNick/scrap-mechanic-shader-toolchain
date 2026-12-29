@@ -652,8 +652,8 @@ Options parse_options(int argc, char** argv) {
     if (options.stage == ShaderStage::compute && options.depth_output) {
         throw std::runtime_error("compute stage does not support depth output");
     }
-    if (options.depth_output && options.output_targets != 1) {
-        throw std::runtime_error("depth output requires one output target");
+    if (options.depth_output && (options.output_targets != 1 || options.output_components != 1)) {
+        throw std::runtime_error("depth output requires one single-channel target");
     }
     if (options.structured_output_elements > 0 && options.structured_outputs.empty()) {
         options.structured_outputs.push_back({
@@ -1995,72 +1995,7 @@ std::string fill_smooth_case(
     return "smooth_gradient";
 }
 
-uint32_t ordered_float(float value) {
-    uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    if ((bits & 0x80000000u) != 0) {
-        return 0x80000000u - (bits & 0x7fffffffu);
-    }
-    return 0x80000000u + bits;
-}
-
-Comparison compare_outputs(
-    const std::vector<float>& baseline,
-    const std::vector<float>& candidate,
-    double absolute_tolerance,
-    double relative_tolerance,
-    uint32_t ulp_tolerance,
-    size_t components_per_pixel) {
-    Comparison result;
-    result.compared_values = baseline.size();
-    std::vector<bool> differing_pixels(
-        baseline.size() / components_per_pixel, false);
-    for (size_t index = 0; index < baseline.size(); ++index) {
-        const float first = baseline[index];
-        const float second = candidate[index];
-        uint32_t first_bits = 0;
-        uint32_t second_bits = 0;
-        std::memcpy(&first_bits, &first, sizeof(first_bits));
-        std::memcpy(&second_bits, &second, sizeof(second_bits));
-        if (first_bits == second_bits) {
-            ++result.exact_values;
-            continue;
-        }
-        if (std::isnan(first) && std::isnan(second)) {
-            ++result.exact_values;
-            continue;
-        }
-        const double absolute = std::abs(static_cast<double>(first) - second);
-        const double scale = std::max(std::abs(static_cast<double>(first)),
-                                      std::abs(static_cast<double>(second)));
-        const double relative = scale > 0.0 ? absolute / scale : absolute;
-        uint32_t ulp = std::numeric_limits<uint32_t>::max();
-        if (std::isfinite(first) && std::isfinite(second)) {
-            const uint32_t a = ordered_float(first);
-            const uint32_t b = ordered_float(second);
-            ulp = a > b ? a - b : b - a;
-        }
-        if (absolute > result.max_absolute_error) {
-            result.max_absolute_error = absolute;
-            result.worst_index = index;
-            result.worst_baseline = first;
-            result.worst_candidate = second;
-        }
-        result.max_relative_error = std::max(result.max_relative_error, relative);
-        result.max_ulp_error = std::max(result.max_ulp_error, ulp);
-        const bool finite_match = std::isfinite(first) && std::isfinite(second)
-            && (ulp <= ulp_tolerance
-                || absolute <= absolute_tolerance + relative_tolerance * scale);
-        if (!finite_match) {
-            result.passed = false;
-            ++result.differing_values;
-            differing_pixels[index / components_per_pixel] = true;
-        }
-    }
-    result.differing_pixels = static_cast<uint64_t>(std::count(
-        differing_pixels.begin(), differing_pixels.end(), true));
-    return result;
-}
+#include "comparison.h"
 
 template <typename T>
 void write_raw(const std::filesystem::path& path, const std::vector<T>& values) {
@@ -2080,7 +2015,8 @@ void preserve_failure(
     const std::vector<std::vector<float>>& inputs,
     const std::vector<float>& baseline,
     const std::vector<float>& candidate,
-    const Comparison& comparison) {
+    const Comparison& comparison,
+    const std::string& replay) {
     if (options.failure_dir.empty()) {
         return;
     }
@@ -2121,9 +2057,10 @@ void preserve_failure(
            << "  \"ulp_tolerance\": " << options.ulp_tolerance << ",\n"
            << "  \"output\": \""
            << (options.depth_output ? "depth" : "color") << "\",\n"
-           << "  \"max_absolute_error\": " << comparison.max_absolute_error << ",\n"
-           << "  \"max_relative_error\": " << comparison.max_relative_error << ",\n"
+           << "  \"max_absolute_error\": " << error_number(comparison.max_absolute_error) << ",\n"
+           << "  \"max_relative_error\": " << error_number(comparison.max_relative_error) << ",\n"
            << "  \"max_ulp_error\": " << comparison.max_ulp_error << ",\n"
+           << "  \"replay\": " << replay << ",\n"
            << "  \"worst_value_index\": " << comparison.worst_index << "\n"
            << "}\n";
 }
@@ -2160,6 +2097,7 @@ int main(int argc, char** argv) {
         std::string failed_pattern;
         uint32_t failed_case = 0;
         Comparison failure;
+        std::string replay;
         const bool volumetric_fixture = std::any_of(
             options.constant_buffers.begin(),
             options.constant_buffers.end(),
@@ -2350,17 +2288,13 @@ int main(int argc, char** argv) {
                     runner.render(true);
                 }
             }
-            runner.initialize_structured_outputs(index);
-            const auto baseline = runner.render(false);
-            runner.initialize_structured_outputs(index);
-            const auto candidate = runner.render(true);
-            const Comparison comparison = compare_outputs(
-                baseline,
-                candidate,
-                options.absolute_tolerance,
-                options.relative_tolerance,
-                options.ulp_tolerance,
-                options.output_components);
+            const auto draw = [&](bool candidate) {
+                runner.initialize_structured_outputs(index);
+                return runner.render(candidate);
+            };
+            const auto baseline = draw(false);
+            const auto candidate = draw(true);
+            const Comparison comparison = compare_outputs(baseline, candidate, options);
             ++tested_cases;
             exact_values += comparison.exact_values;
             compared_values += comparison.compared_values;
@@ -2374,6 +2308,9 @@ int main(int argc, char** argv) {
                 failed_pattern = pattern;
                 failed_case = index;
                 failure = comparison;
+                const auto again_baseline = draw(false);
+                const auto again_candidate = draw(true);
+                replay = replay_report(options, baseline, candidate, again_baseline, again_candidate);
                 preserve_failure(
                     options,
                     index,
@@ -2381,7 +2318,8 @@ int main(int argc, char** argv) {
                     inputs,
                     baseline,
                     candidate,
-                    comparison);
+                    comparison,
+                    replay);
                 break;
             }
         }
@@ -2472,10 +2410,11 @@ int main(int argc, char** argv) {
                   << options.structured_output_stride << ",\n"
                   << "  \"compared_values\": " << compared_values << ",\n"
                   << "  \"exact_values\": " << exact_values << ",\n"
-                  << "  \"max_absolute_error\": " << max_absolute_error << ",\n"
-                  << "  \"max_relative_error\": " << max_relative_error << ",\n"
+                  << "  \"max_absolute_error\": " << error_number(max_absolute_error) << ",\n"
+                  << "  \"max_relative_error\": " << error_number(max_relative_error) << ",\n"
                   << "  \"max_ulp_error\": " << max_ulp_error;
         if (!passed) {
+            const auto location = locate_output(options, failure.worst_index);
             std::cout << ",\n"
                       << "  \"failed_case\": " << failed_case << ",\n"
                       << "  \"failed_pattern\": \""
@@ -2483,8 +2422,11 @@ int main(int argc, char** argv) {
                       << "  \"differing_values\": " << failure.differing_values << ",\n"
                       << "  \"differing_pixels\": " << failure.differing_pixels << ",\n"
                       << "  \"worst_value_index\": " << failure.worst_index << ",\n"
-                      << "  \"worst_baseline\": " << failure.worst_baseline << ",\n"
-                      << "  \"worst_candidate\": " << failure.worst_candidate;
+                      << "  \"worst_baseline\": " << readback_number(failure.worst_baseline) << ",\n"
+                      << "  \"worst_candidate\": " << readback_number(failure.worst_candidate) << ",\n"
+                      << "  \"worst_output\": \"" << location.label << "\",\n"
+                      << "  \"worst_element\": " << location.element << ",\n"
+                      << "  \"replay\": " << replay;
         }
         std::cout << "\n}\n";
         return passed ? 0 : 2;

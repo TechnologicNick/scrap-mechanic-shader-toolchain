@@ -1,0 +1,75 @@
+"""Small integration checks for the optional D3D11 differential harness."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from shader_toolchain.sbc import D3DCompiler
+
+HARNESS = Path("build/gpu_diff/sm-gpu-diff.exe")
+pytestmark = pytest.mark.skipif(not HARNESS.is_file(), reason="build the D3D11 harness first")
+
+
+def run_failure(tmp_path: Path, stage: str, original: str, mutation: str, *args: str) -> dict:
+    compiler = D3DCompiler()
+    profile = "vs_5_0" if stage == "vertex" else "ps_5_0"
+    left, right = tmp_path / "left.dxbc", tmp_path / "right.dxbc"
+    left.write_bytes(compiler.compile(original, "main", profile))
+    right.write_bytes(compiler.compile(mutation, "main", profile))
+    process = subprocess.run(
+        [
+            HARNESS, "--stage", stage, "--baseline", left, "--candidate", right,
+            "--width", "3", "--height", "3", "--cases", "7", "--warp", *args,
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    assert process.returncode == 2, process.stderr or process.stdout
+    report = json.loads(process.stdout)
+    assert not report["passed"]
+    assert report["replay"]["baseline_changed_values"] == 0
+    assert report["replay"]["candidate_changed_values"] == 0
+    return report
+
+
+def test_replay_locates_the_last_single_channel_target(tmp_path: Path) -> None:
+    vertex = tmp_path / "vertex.dxbc"
+    vertex.write_bytes(D3DCompiler().compile("""
+float4 main(uint id : SV_VertexID) : SV_Position {
+    float2 pos = id == 0 ? float2(-1, -1) : id == 1 ? float2(3, -1) : float2(-1, 3);
+    return float4(pos, 0.5, 1);
+}
+""", "main", "vs_5_0"))
+    shader = """
+void main(out float4 color : SV_Target0, out float2 normal : SV_Target1, out float z : SV_Target2) {
+    color = 0;
+    normal = 0;
+    z = 1;
+}
+"""
+    result = run_failure(
+        tmp_path, "pixel", shader, shader.replace("z = 1", "z = 2"),
+        "--vertex", str(vertex), "--output-targets", "3", "--output-target-components", "4,2,1",
+        "--failure-dir", str(tmp_path / "failure"),
+    )
+    assert result["failed_case"] == 0 and result["tested_cases"] == 1
+    assert result["worst_output"] == "SV_Target2.x"
+    assert result["worst_value_index"] == 54
+    assert result["differing_pixels"] == result["replay"]["pair_differing_values"] == 9
+    saved = json.loads((tmp_path / "failure/failure.json").read_text())
+    assert saved["replay"] == result["replay"]
+
+
+def test_replay_keeps_packed_nan_payloads_bit_exact(tmp_path: Path) -> None:
+    shader = """
+void main(float3 p : POSITION, out float4 clip : SV_Position, out uint data : DATA) {
+    clip = float4(p, 1);
+    data = 0x7fc00001u;
+}
+"""
+    result = run_failure(tmp_path, "vertex", shader, shader.replace("01u", "02u"))
+    assert result["failed_semantic"].upper() == "DATA0.X"
+    assert result["failed_case"] == 0
+    assert result["replay"]["pair_differing_values"] == 7
+    assert result["exact_values"] == 28

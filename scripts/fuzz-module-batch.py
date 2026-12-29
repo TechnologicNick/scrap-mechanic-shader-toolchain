@@ -64,8 +64,13 @@ def main() -> int:
                 comparison = report["comparison"]
                 passed = comparison["passed"] and comparison["tested_cases"] == args.cases
                 if not passed:
-                    print(f"FAIL {name} {shader['selector']} {comparison.get('first_failure', '')}",
-                          flush=True)
+                    case = comparison.get("failed_case", "?")
+                    output = comparison.get("worst_output") or comparison.get("failed_semantic")
+                    replay = comparison.get("replay", {})
+                    print(
+                        f"FAIL {name} {shader['selector']} case={case} output={output} "
+                        f"max_ulp={comparison.get('max_ulp_error')} replay={replay}", flush=True,
+                    )
                 return {
                     **row, "passed": passed, "comparison": comparison,
                     "baseline_dxbc_sha256": report["baseline_dxbc_sha256"],

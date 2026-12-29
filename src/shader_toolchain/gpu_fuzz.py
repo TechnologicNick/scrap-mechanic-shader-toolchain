@@ -1244,7 +1244,10 @@ def fuzz_semantic_shader(
             fixture=fixture,
         )
         if not control["passed"]:
-            raise ToolchainError("GPU control run exceeded its tolerance")
+            raise ToolchainError(
+                f"GPU control run exceeded its tolerance on the original shader "
+                f"at case {control.get('failed_case')}, replay={control.get('replay')}"
+            )
         comparison = _invoke_harness(
             harness_path,
             vertex_path,
