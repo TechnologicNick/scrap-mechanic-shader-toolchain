@@ -17,9 +17,9 @@ struct BillboardVertexOutput
 
 float3 CameraFacingOffset(float3 center, float2 dimensions, float2 corner)
 {
-    float3 toCamera = normalize(viewToWorld._m23_m03_m13 - center.zxy);
-    float3 right = normalize(float3(-toCamera.z, toCamera.x, 0.0));
-    float3 up = cross(right, toCamera);
+    float3 toCamera = normalize(viewToWorld._m03_m13_m23 - center);
+    float3 right = normalize(cross(toCamera, float3(0, 0, -1)));
+    float3 up = cross(toCamera, right);
     return right * (corner.x * dimensions.x) + up * (corner.y * dimensions.y);
 }
 
@@ -50,35 +50,32 @@ BillboardVertexOutput mainVS(
     output.depthOffset = depthData.y;
     output.minimumSize = min(dimensionsAndTransform.x, dimensionsAndTransform.y);
 
-#if defined(VS_TRANSFORM_BUFFER)
-    uint transformIndex = uint(dimensionsAndTransform.z);
-    float3 center = mul(transformArray[transformIndex], float4(centerData.xyz, 1.0)).xyz;
-    center += CameraFacingOffset(center, dimensionsAndTransform.xy, vertex.zw);
-    float4 viewPosition = mul(worldToView, float4(center, 1.0));
-    output.viewPosition = viewPosition.xyz;
-    float projectedDepth = cb_xViewToProjection._m23
-        / (cb_xViewToProjection._m22 + viewPosition.z + depthData.x * depthData.y);
-    output.position = mul(cb_xViewToProjection, viewPosition);
-    output.position.z = projectedDepth * output.position.w;
-#elif defined(VS_CLIP_SPACE)
+#if defined(VS_CLIP_SPACE)
     float2 corner = (vertex.zw + pixelOffset) * dimensionsAndTransform.xy;
     float4 anchor = mul(worldToViewProjection, float4(centerData.xyz, 1.0));
     float2 pixelSize = 2.0 * cb_vInvRenderScale * cb_vContainerPixelSize * anchor.w;
     float2 snapped = floor((anchor.xy + corner * pixelSize) / pixelSize) * pixelSize;
     output.position = float4(snapped, anchor.zw);
     output.viewPosition = mul(worldToView, float4(centerData.xyz, 1.0)).xyz;
-#if defined(VS_OVERLAY_DEPTH_OFFSET)
-    float viewDepth = output.viewPosition.z + depthData.x * depthData.y;
-    float projectedDepth = cb_xViewToProjection._m23
-        / (cb_xViewToProjection._m22 + viewDepth);
-    output.position.z = projectedDepth * output.position.w;
-#endif
 #else
     float3 center = centerData.xyz;
+#if defined(VS_TRANSFORM_BUFFER)
+    uint transformIndex = uint(dimensionsAndTransform.z);
+    center = mul(transformArray[transformIndex], float4(center, 1.0)).xyz;
+#endif
     center += CameraFacingOffset(center, dimensionsAndTransform.xy, vertex.zw);
     float4 viewPosition = mul(worldToView, float4(center, 1.0));
     output.viewPosition = viewPosition.xyz;
     output.position = mul(cb_xViewToProjection, viewPosition);
+#endif
+
+#if defined(VS_OVERLAY_DEPTH_OFFSET)
+    // Project the shifted depth separately so the original clip W and
+    // screen-space extent survive the offset.
+    float3 shiftedPosition = output.viewPosition;
+    shiftedPosition.z += depthData.x * depthData.y;
+    float2 shiftedDepth = mul(cb_xViewToProjection, float4(shiftedPosition, 1.0)).zw;
+    output.position.z = output.position.w * (shiftedDepth.x / shiftedDepth.y);
 #endif
     return output;
 }

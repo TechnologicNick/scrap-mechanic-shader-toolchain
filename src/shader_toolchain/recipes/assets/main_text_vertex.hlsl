@@ -14,15 +14,6 @@ struct TextVertexOutput
 #endif
 };
 
-float3 AffinePosition(
-    float3 localPosition, float4 localToWorld0, float4 localToWorld1, float4 localToWorld2)
-{
-    return float3(localToWorld0.x, localToWorld1.x, localToWorld2.x) * localPosition.x
-        + float3(localToWorld0.y, localToWorld1.y, localToWorld2.y) * localPosition.y
-        + float3(localToWorld0.z, localToWorld1.z, localToWorld2.z) * localPosition.z
-        + float3(localToWorld0.w, localToWorld1.w, localToWorld2.w);
-}
-
 TextVertexOutput mainVS(
     float2 glyphPosition : POSITION0,
     float2 uv : UV0,
@@ -37,8 +28,15 @@ TextVertexOutput mainVS(
     TextVertexOutput output;
     output.uv = uv;
 
+    // Transform the glyph plane once, preserving the placement of its X/Z
+    // axes even when the displayed quad is snapped to screen pixels.
+    float4x4 localToWorld = float4x4(
+        localToWorld0, localToWorld1, localToWorld2, float4(0, 0, 0, 1));
+    float4x4 localToView = mul(worldToView, localToWorld);
+    float3 glyph = float3(glyphPosition.x, 0.0, glyphPosition.y);
+
 #if defined(VS_CLIP_SPACE)
-    float3 translation = float3(localToWorld0.w, localToWorld1.w, localToWorld2.w);
+    float3 translation = localToWorld._m03_m13_m23;
     float4 anchor = mul(worldToViewProjection, float4(translation, 1.0));
     float2 pixelSize = 2.0 * cb_vContainerPixelSize * anchor.w;
     float2 displaced = anchor.xy + (glyphPosition + offset.xz) * pixelSize * scale;
@@ -48,25 +46,15 @@ TextVertexOutput mainVS(
 #else
     output.position = float4(displaced, anchor.zw);
 #endif
-    float3 localNormal = float3(localToWorld0.y, localToWorld1.y, localToWorld2.y);
-    output.normal = -mul((float3x3)worldToView, localNormal);
-    float3 localGlyph = float3(glyphPosition.x, 0.0, glyphPosition.y);
-    output.viewPosition = mul(worldToView, float4(
-        AffinePosition(localGlyph, localToWorld0, localToWorld1, localToWorld2), 1.0)).xyz;
+    float4 viewPosition = mul(localToView, float4(glyph, 1.0));
 #else
-    float3 localGlyph = float3(glyphPosition.x, 0.0, glyphPosition.y) + offset;
-    float3 worldPosition = AffinePosition(
-        localGlyph, localToWorld0, localToWorld1, localToWorld2);
-    float4 viewPosition = mul(worldToView, float4(worldPosition, 1.0));
+    float4 viewPosition = mul(localToView, float4(glyph + offset, 1.0));
     output.position = mul(cb_xViewToProjection, viewPosition);
-#if defined(TRANSFER_COLOR)
-    output.viewPosition = viewPosition.xyz;
-    float3 localNormal = float3(localToWorld0.y, localToWorld1.y, localToWorld2.y);
-    output.normal = -mul((float3x3)worldToView, localNormal);
-#endif
 #endif
 
 #if defined(TRANSFER_COLOR)
+    output.viewPosition = viewPosition.xyz;
+    output.normal = -localToView._m01_m11_m21;
     output.color = color.wzyx;
     output.instanceAsg = instanceAsg.xyz;
 #endif
