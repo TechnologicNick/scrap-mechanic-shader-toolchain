@@ -7,7 +7,7 @@ a filter. Keep those entry points distinct when extracting their call graphs.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +36,7 @@ def _stage_includes(staging: Path, name: str, bodies: list[str]) -> None:
 
 _CONSTANTS = {0: "random", 5: "projection", 9: "hdr", 12: "random"}
 _SCREEN = FullscreenPass("", _CONSTANTS, size=None, smooth=False)
+_SCALED = replace(_SCREEN, fixture="scaled-copy")
 _GUI = FullscreenPass("", _CONSTANTS, size=None, smooth=False, vertex_harness="fullscreen_gui")
 _VOLUME = FullscreenPass("", _CONSTANTS, size=None, smooth=False, mips={"tHzb": 4})
 
@@ -125,11 +126,11 @@ FIXED_PASSES = (
     FixedPass("copy_depth"),
     FixedPass("copy_depth_rect_to_color", FullscreenPass("", {0: "rect"}, size=None, smooth=False)),
     FixedPass("copy_downscale"),
-    FixedPass("copy_rgba"),
+    FixedPass("copy_rgba", _SCALED),
     FixedPass("copy_to_shadow_atlas", vertex_entry="mainVS"),
-    FixedPass("cube_map_blend", vertex_entry="triangleVS", paired=True),
+    FixedPass("cube_map_blend", _SCALED, vertex_entry="triangleVS", paired=True),
     FixedPass(
-        "cube_map_composition", vertex_entry="triangleVS", vertex_asset="cube_map_blend_vertex",
+        "cube_map_composition", _SCALED, vertex_entry="triangleVS", vertex_asset="cube_map_blend_vertex",
         paired=True, vertex_flag="SM_CUBE_COMPOSITION",
     ),
     FixedPass("cube_map_face_composition"),
@@ -144,10 +145,10 @@ FIXED_PASSES = (
                   "mainPS_TexturedL8A8": "gui_textured_l8a8_pixel",
                   "mainPS_TexturedBackground": "gui_textured_background_pixel",
               }),
-    FixedPass("gui_blurry_background", _GUI, vertex_entry="mainVS"),
+    FixedPass("gui_blurry_background", replace(_GUI, fixture="gui-background"), vertex_entry="mainVS"),
     FixedPass("gui_silhouette", _GUI, vertex_entry="mainVS"),
     FixedPass("gui_texture_3d", _GUI),
-    FixedPass("gui_texture_box_array", _GUI),
+    FixedPass("gui_texture_box_array", replace(_GUI, fixture="gui-array")),
     FixedPass("post_blur", vertex_entry="triangleVS", paired=True, pixels={
         "mainHorizontalPS": "post_blur_horizontal", "mainVerticalPS": "post_blur_vertical",
     }),
@@ -164,5 +165,5 @@ FIXED_PASSES = (
     FixedPass("post_resolve_transparency"),
     FixedPass("save_paused"),
     FixedPass("ssgi_prepass"),
-    FixedPass("upres_clouds"),
+    FixedPass("upres_clouds", replace(_SCREEN, fixture="cloud-upsample")),
 )

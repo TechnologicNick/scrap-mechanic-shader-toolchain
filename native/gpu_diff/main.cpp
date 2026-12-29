@@ -1278,6 +1278,27 @@ public:
         }
         if (smaa_fixture::enabled(options_) && binding.slot == 0) {
             smaa_fixture::metrics(constants.data(), options_, case_index);
+        } else if (options_.fixture == "scaled-copy" && binding.slot == 5) {
+            // Cube vertices use the current viewport. Backbuffer copies
+            // use the previous one, which can differ along either axis.
+            constants[53 * 4]     = 1.0f - 0.125f * float(case_index % 3);
+            constants[53 * 4 + 1] = 1.0f - 0.125f * float(case_index % 5);
+            constants[56 * 4]     = 1.0f - 0.125f * float(case_index % 4);
+            constants[56 * 4 + 1] = 1.0f - 0.125f * float((case_index / 4) % 4);
+        } else if (options_.fixture == "scaled-copy" && binding.slot == 12) {
+            constants[7 * 4 + 1] = float(case_index % 33) / 32.0f;
+        } else if (options_.fixture == "gui-background" && binding.slot == 0) {
+            constants[0] = float(options_.width);
+            constants[1] = float(options_.height);
+            constants[2] = float(case_index % 5) / 4.0f;
+            constants[3] = float((case_index / 5) % 5) / 4.0f;
+        } else if (options_.fixture == "gui-array" && binding.slot == 0) {
+            constants[4] = float(case_index % texture_slices(TextureKind::two_d_array));
+        } else if (options_.fixture == "cloud-upsample" && binding.slot == 0) {
+            constants[0] = 1.0f - 0.125f * float(case_index % 3);
+            constants[1] = 1.0f - 0.125f * float(case_index % 5);
+            constants[2] = 1.0f / float(options_.width);
+            constants[3] = 1.0f / float(options_.height);
         } else if (options_.fixture == "probe" && binding.slot == 0) {
             // Cube arrays contain two probes. Cycle through point conversion
             // and four progressively wider cones on both layers.
@@ -1744,7 +1765,8 @@ private:
                 sampler_description.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
             } else if (is_mesh_material(options_) || is_deferred_light(options_)
                        || is_sky_pass(options_) || options_.fixture == "godrays"
-                       || options_.fixture == "composition" || is_indirect_light(options_)) {
+                       || options_.fixture == "composition" || is_indirect_light(options_)
+                       || options_.fixture == "scaled-copy") {
                 if (binding.slot == 0 || binding.slot == 3 || binding.slot == 4) {
                     sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
                     if (binding.slot != 4) {

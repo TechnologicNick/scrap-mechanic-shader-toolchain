@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from shader_toolchain.gpu_fuzz import fuzz_semantic_shader
+from shader_toolchain.materialize import expand_semantic_records
 from shader_toolchain.reconstruct import ToolchainError, verify_output
 
 
@@ -351,7 +352,7 @@ INDIRECT_TEMPORAL_PROBES = [
     ("reprojected radiance", "SM_SHADER_96DFB334F4AB10F2",
      "lerp(moving, stationary, blend)", "stationary"),
     ("previous HDR", "SM_SHADER_558741279267933D",
-     "color /= mad(luminance", "color *= mad(luminance"),
+     "return color / mad(luminance", "return color * mad(luminance"),
     ("far depth", "SM_SHADER_558741279267933D", "depth > 800.0", "depth > 1800.0"),
     ("depth mip", "SM_SHADER_96DFB334F4AB10F2",
      "const float depthMip = 1.0", "const float depthMip = 2.0"),
@@ -656,6 +657,218 @@ POST_SMAA_PROBES = [
      "float4(1.0, 0.0, 0.0, 1.0)", "float4(0.0, 1.0, 1.0, 0.0)"),
 ]
 
+BLOOM_DOWNRES_PROBES = [
+    ("central texel", "SM_SHADER_C2819A11EE7DA343", "4.0 * SampleInput(uv)", "2.0 * SampleInput(uv)"),
+]
+
+BLOOM_FIRST_DOWNRES_PROBES = [
+    ("exposure threshold", "SM_SHADER_F5958BB33C48E588",
+     "cb_bloom.fMinThreshold, hdr.glowy", "cb_bloom.fMinThreshold, 0.0"),
+    ("lower right weight", "SM_SHADER_F5958BB33C48E588", "2.0 * ((d.weight", "1.0 * ((d.weight"),
+]
+
+BLOOM_LAST_UPRES_PROBES = [
+    ("linear-space addition", "SM_SHADER_586E44C8BFD77C58", "0.2 * bloom", "0.1 * bloom"),
+]
+
+BLOOM_UPRES_PROBES = [
+    ("diagonal weight", "SM_SHADER_8FB1851178AF344D", "2.0 * sw", "1.0 * sw"),
+]
+
+BLOOM_UPRES_DEPTH_PROBES = [
+    ("axial depth rejection", "SM_SHADER_33D7BE286F2664A8", "delta > 0.0", "delta < 0.0"),
+]
+
+BLUR_DOWN_RES_PROBES = [
+    ("diagonal offsets", "SM_SHADER_A98A7D1AF5598D11", "uv - offset", "uv + offset"),
+]
+
+BLUR_PUSHMAP_A_PROBES = [
+    ("16-depth maximum", "SM_SHADER_DD2F7B5B305C506F", "max(north, south)", "min(north, south)"),
+]
+
+BLUR_PUSHMAP_B_PROBES = [
+    ("edge fade", "SM_SHADER_41B8B85C5C78D218", "5.0 * edgeDistance", "1.0 * edgeDistance"),
+]
+
+BLUR_VOL_A_PROBES = [
+    ("occluding neighbor", "SM_SHADER_0F30396C97594B53", "delta > 0.0", "delta < 0.0"),
+]
+
+BLUR_VOL_B_PROBES = [
+    ("depth radius", "SM_SHADER_FFB67C3FFA7B3BF8", "14.0, 3.5", "3.0, 3.5"),
+    ("half-size limit", "SM_SHADER_FFB67C3FFA7B3BF8", "cb_vRenderScale * 0.5", "cb_vRenderScale"),
+]
+
+COMPILING_SHADERS_PROBES = [
+    ("animation", "SM_SHADER_5E01C1A67EDC70BA", "5.0 * parameters.time", "2.0 * parameters.time"),
+]
+
+COPY_AUTO_HDR_PROBES = [
+    ("exposure", "SM_SHADER_50AC827622E0E27D", "hdr.exponent);", "1.0);"),
+]
+
+COPY_BLEND_PROBES = [
+    ("blend order", "SM_SHADER_DEB25849445E6EBB", "lerp(first, second", "lerp(second, first"),
+]
+
+COPY_CLOUDS_PROBES = [
+    ("dither", "SM_SHADER_3436D40F5E33841C", "noise * average.a", "0.0 * average.a"),
+    ("low opacity", "SM_SHADER_3436D40F5E33841C", "sum.a < 9.0", "sum.a < 6.0"),
+]
+
+COPY_DEPTH_PROBES = [
+    ("depth coordinate", "SM_SHADER_4EEE52EFA1D7FCAE",
+     "PointClampClamp, uv", "PointClampClamp, uv.yx"),
+]
+
+COPY_DEPTH_RECT_TO_COLOR_PROBES = [
+    ("non-square rectangle", "SM_SHADER_9A05534FEEA6B143",
+     "rectangle.width, rectangle.height", "rectangle.width, rectangle.width"),
+    ("source offset", "SM_SHADER_9A05534FEEA6B143", "uv * extent + origin", "uv * extent"),
+]
+
+COPY_DOWNSCALE_PROBES = [
+    ("linear color", "SM_SHADER_1958D8BA81F1A7A4", "0.0).rgb", "0.0).bgr"),
+]
+
+COPY_RGBA_PROBES = [
+    ("previous viewport", "SM_SHADER_DCFE7233D3C9E4D8", "uv *= cb_vPrevRenderScale;", "uv *= 1.0;"),
+    ("green plane", "SM_SHADER_268F0665949E1F73", "color.ggg", "color.rrr"),
+    ("alpha plane", "SM_SHADER_56031F96329BF0E4", "color.aaa", "color.rrr"),
+    ("independent scales", "SM_SHADER_56031F96329BF0E4",
+     "uv *= cb_vPrevRenderScale", "uv *= cb_vPrevRenderScale.yx"),
+]
+
+COPY_TO_SHADOW_ATLAS_PROBES = [
+    ("last corner", "SM_SHADER_D76700B209090CDA", "corner = rectangle.xw", "corner = rectangle.xy"),
+    ("atlas coordinates", "SM_SHADER_4B18F8FC88E998B3",
+     "PointClampClamp, uv", "PointClampClamp, uv.yx"),
+]
+
+CUBE_MAP_BLEND_PROBES = [
+    ("negative Y", "SM_SHADER_AF424468A1CAD78A", "-1.0, negative.y));", "-1.0, positive.y));"),
+    ("temporal factor", "SM_SHADER_AF424468A1CAD78A", "previous, current", "current, previous"),
+    ("current viewport", "SM_SHADER_D15E411768D362C5", "* cb_vRenderScale", "* cb_vPrevRenderScale"),
+]
+
+CUBE_MAP_COMPOSITION_PROBES = [
+    ("ground face", "SM_SHADER_968686D0297AD3FE", "float3(uv, 3.0)", "float3(uv, 2.0)"),
+    ("sky transition", "SM_SHADER_968686D0297AD3FE", "litDetail, detail.a", "litDetail, 0.0"),
+    ("lower left origin", "SM_SHADER_B790B04A3EDBEFED", "float2(0.0, 2.0)", "float2(0.0, -2.0)"),
+]
+
+CUBE_MAP_FACE_COMPOSITION_PROBES = [
+    ("underwater fog", "SM_SHADER_7731D2E6E5BA63AB", "height < cb_fWaterFogHeight", "false"),
+    ("vertical fade", "SM_SHADER_7731D2E6E5BA63AB", "1.0 - fade * fade", "1.0 - fade"),
+]
+
+CUBE_MAP_FACE_PRESENT_PROBES = [
+    ("radial depth", "SM_SHADER_44F05AD795D638D6", "length(ray)", "depth"),
+]
+
+GEN_GI_AO_PROBE_PROBES = [
+    ("tangent orientation", "SM_SHADER_4FDD287A2FDB470F",
+     "hemisphere * diagonal", "-hemisphere * diagonal"),
+    ("openness lower bound", "SM_SHADER_4FDD287A2FDB470F",
+     "openness * openness, minimumSampleWeight", "openness * openness, 0.0"),
+]
+
+GEN_REFLECTION_PROBE_PROBES = [
+    ("roughness", "SM_SHADER_37F176D72167457A", "0.25 * cb_param.fMipLevel", "0.0"),
+    ("mirror fold", "SM_SHADER_CCA61E48300995BB", "-uv : uv", "uv : uv"),
+    ("cube layer", "SM_SHADER_45A05DC613BF9831",
+     "PointClampClamp,\n                                    float4(direction, cb_param.fIndex)", "PointClampClamp, float4(direction, 0.0)"),
+    ("hemisphere rotation", "SM_SHADER_1601783FC3FE5C73",
+     "tangent * azimuth.x", "tangent * azimuth.y"),
+]
+
+GUI_PROBES = [
+    ("background alpha", "SM_SHADER_D85F76B88EAA37D6",
+     "backgroundColor * uncovered", "backgroundColor"),
+    ("luminance alpha", "SM_SHADER_9F4111E18A975547", "luminanceAlpha.y", "luminanceAlpha.x"),
+    ("tint", "SM_SHADER_7344E94EDF2F7237", "return color *", "return color.bgra *"),
+    ("vertex color", "SM_SHADER_35B2B407650686F1", "outputColor = color", "outputColor = color.bgra"),
+]
+
+GUI_BLURRY_BACKGROUND_PROBES = [
+    ("foreground threshold", "SM_SHADER_1DEFE2DA8EDCE5A5",
+     "foreground.a < viewportMixFactor.z", "foreground.a < 0.0"),
+    ("screen coordinates", "SM_SHADER_1DEFE2DA8EDCE5A5",
+     "position.xy / viewportMixFactor.xy", "position.yx / viewportMixFactor.xy"),
+]
+
+GUI_SILHOUETTE_PROBES = [
+    ("swapped varyings", "SM_SHADER_F2F3DA293DF0F052",
+     "outputTextureCoordinates = textureCoordinates", "outputTextureCoordinates = textureCoordinates.yx"),
+    ("tint blend", "SM_SHADER_F06C5C8C86BFB029", "sampled.a), silhouetteColor.a", "sampled.a), 0.0"),
+]
+
+GUI_TEXTURE_3D_PROBES = [
+    ("volume slice", "SM_SHADER_CD1173D2B140064B",
+     "float3(textureCoordinates, 0.0)", "float3(textureCoordinates, 1.0)"),
+]
+
+GUI_TEXTURE_BOX_ARRAY_PROBES = [
+    ("array slice", "SM_SHADER_BA3EDD0E9CA27E90",
+     "float3(textureCoordinates, arrayIndex)", "float3(textureCoordinates, 0.0)"),
+    ("sixth array layer", "SM_SHADER_BA3EDD0E9CA27E90",
+     "float3(textureCoordinates, arrayIndex)", "float3(textureCoordinates, min(4.0, arrayIndex))"),
+]
+
+POST_BLUR_PROBES = [
+    ("horizontal taps", "SM_SHADER_FAB2017F8A9C057D",
+     "position.xy, false, true", "position.xy, true, true"),
+    ("vertical taps", "SM_SHADER_CDDB9BB70C2F006D",
+     "position.xy, true, true", "position.xy, false, true"),
+]
+
+POST_DEPTH_TO_PUSHMAP_PROBES = [
+    ("gradient ring", "SM_SHADER_2BC089033084690C", "tap < 5", "tap < 4"),
+    ("previous direction decay", "SM_SHADER_2BC089033084690C",
+     "previousDirection - decay", "previousDirection + decay"),
+    ("depth history", "SM_SHADER_2BC089033084690C",
+     "max(encodedPreviousDepth, centerDepth)", "centerDepth"),
+]
+
+POST_DOF_PROBES = [
+    ("near blur", "SM_SHADER_00C3B47E3518D4A3", "viewDepth - 0.4", "viewDepth - 0.2"),
+    ("far blur", "SM_SHADER_B43DF1F35A9D0CAC", "viewDepth - 25.0", "viewDepth - 125.0"),
+    ("outer taps", "SM_SHADER_00C3B47E3518D4A3", "uv + outerStep", "uv - outerStep"),
+]
+
+POST_DOWNSAMPLE_PROBES = [
+    ("diagonal offsets", "SM_SHADER_561175E2F8C64D62", "uv - offset", "uv + offset"),
+    ("vertical filter", "SM_SHADER_20428452DFFCFE3B", "uv, true, false", "uv, false, false"),
+]
+
+POST_FXAA_PROBES = [
+    ("subpixel position", "SM_SHADER_AD271D5DDB1D1DF2",
+     "0.75 * cb_vContainerPixelSize", "0.25 * cb_vContainerPixelSize"),
+    ("luma rejection", "SM_SHADER_5098D83798AA5E07",
+     "? innerColor : outerColor", "? outerColor : outerColor"),
+]
+
+POST_RESOLVE_TRANSPARENCY_PROBES = [
+    ("weight normalization", "SM_SHADER_91505A86617B00CA",
+     "accumulation / alphaWeight.y", "accumulation"),
+    ("zero weight", "SM_SHADER_91505A86617B00CA", ": accumulation;", ": 0.0;"),
+]
+
+SAVE_PAUSED_PROBES = [
+    ("pulse rate", "SM_SHADER_2862FD86C310D7AF", "4.0 * parameters.time", "2.0 * parameters.time"),
+]
+
+SSGI_PREPASS_PROBES = [
+    ("cardinal samples", "SM_SHADER_A635D59286C71D59", "east + south", "east + north"),
+    ("normalized depth", "SM_SHADER_A635D59286C71D59", "sqrt(normalizedDepth)", "normalizedDepth"),
+    ("skip distant surfaces", "SM_SHADER_A635D59286C71D59", "depth > hdr.maximumDepth", "false"),
+]
+
+UPRES_CLOUDS_PROBES = [
+    ("quarter pixel", "SM_SHADER_459550458732BE19", "0.25 * pixelSize", "0.5 * pixelSize"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -689,16 +902,58 @@ PROBES = {
     "cmp_fsr": CMP_FSR_PROBES,
     "cmp_cluster_to_volumetrics": CMP_CLUSTER_TO_VOLUMETRICS_PROBES,
     "post_smaa": POST_SMAA_PROBES,
+    "bloom_downres": BLOOM_DOWNRES_PROBES,
+    "bloom_first_downres": BLOOM_FIRST_DOWNRES_PROBES,
+    "bloom_last_upres": BLOOM_LAST_UPRES_PROBES,
+    "bloom_upres": BLOOM_UPRES_PROBES,
+    "bloom_upres_depth": BLOOM_UPRES_DEPTH_PROBES,
+    "blur_down_res": BLUR_DOWN_RES_PROBES,
+    "blur_pushmap_a": BLUR_PUSHMAP_A_PROBES,
+    "blur_pushmap_b": BLUR_PUSHMAP_B_PROBES,
+    "blur_vol_a": BLUR_VOL_A_PROBES,
+    "blur_vol_b": BLUR_VOL_B_PROBES,
+    "compiling_shaders": COMPILING_SHADERS_PROBES,
+    "copy_auto_hdr": COPY_AUTO_HDR_PROBES,
+    "copy_blend": COPY_BLEND_PROBES,
+    "copy_clouds": COPY_CLOUDS_PROBES,
+    "copy_depth": COPY_DEPTH_PROBES,
+    "copy_depth_rect_to_color": COPY_DEPTH_RECT_TO_COLOR_PROBES,
+    "copy_downscale": COPY_DOWNSCALE_PROBES,
+    "copy_rgba": COPY_RGBA_PROBES,
+    "copy_to_shadow_atlas": COPY_TO_SHADOW_ATLAS_PROBES,
+    "cube_map_blend": CUBE_MAP_BLEND_PROBES,
+    "cube_map_composition": CUBE_MAP_COMPOSITION_PROBES,
+    "cube_map_face_composition": CUBE_MAP_FACE_COMPOSITION_PROBES,
+    "cube_map_face_present": CUBE_MAP_FACE_PRESENT_PROBES,
+    "gen_gi_ao_probe": GEN_GI_AO_PROBE_PROBES,
+    "gen_reflection_probe": GEN_REFLECTION_PROBE_PROBES,
+    "gui": GUI_PROBES,
+    "gui_blurry_background": GUI_BLURRY_BACKGROUND_PROBES,
+    "gui_silhouette": GUI_SILHOUETTE_PROBES,
+    "gui_texture_3d": GUI_TEXTURE_3D_PROBES,
+    "gui_texture_box_array": GUI_TEXTURE_BOX_ARRAY_PROBES,
+    "post_blur": POST_BLUR_PROBES,
+    "post_depth_to_pushmap": POST_DEPTH_TO_PUSHMAP_PROBES,
+    "post_dof": POST_DOF_PROBES,
+    "post_downsample": POST_DOWNSAMPLE_PROBES,
+    "post_fxaa": POST_FXAA_PROBES,
+    "post_resolve_transparency": POST_RESOLVE_TRANSPARENCY_PROBES,
+    "save_paused": SAVE_PAUSED_PROBES,
+    "ssgi_prepass": SSGI_PREPASS_PROBES,
+    "upres_clouds": UPRES_CLOUDS_PROBES,
 }
 
 
 def check(corpus: Path, manifest: dict, cases: int, warp: bool, module: str) -> list[dict]:
+    # Factored modules validate their dispatch tree against every selector.
+    records = [s for s in manifest["shaders"] if s["source_name"] == module]
+    sources = expand_semantic_records(corpus, records)
     checked = set()
     results = []
     for label, selector, original, edit in PROBES[module]:
         options = dict(
             source_name=module, pixel_selector=selector, cases=cases, warp=warp,
-            verify_corpus=False, manifest=manifest,
+            verify_corpus=False, manifest=manifest, expanded_sources=sources,
         )
         if selector not in checked:
             baseline = fuzz_semantic_shader(corpus, **options)
