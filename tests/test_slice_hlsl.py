@@ -76,8 +76,19 @@ def test_changes_only_affect_the_permutations_reaching_the_edited_symbol() -> No
     assert changed(MODULE.replace("float4 position", "float3 position")) == {"ps", "vs"}
 
 
+def test_simple_type_aliases_retain_their_definition_and_underlying_type() -> None:
+    source = MODULE.replace(
+        "float4 Tint(int",
+        "typedef float4 Paint;\ntypedef Paint Color;\ntypedef float Unused;\nColor Tint(int",
+    )
+    vs, ps = semantic_module_variants(source, DEFINITIONS).values()
+    assert "typedef float4 Paint;" in ps and "typedef Paint Color;" in ps
+    assert "Unused" not in ps and "typedef" not in vs
+    assert D3DCompiler().compile(ps, "shade", "ps_5_0")
+
+
 @pytest.mark.parametrize("extra", [
-    "typedef float4 Paint;", "#define PAINT(a) (a)", "struct Missing { float a;",
+    "typedef float4 Paint[4];", "#define PAINT(a) (a)", "struct Missing { float a;",
     "static const int a = 1, b = 2;", "#include \"unknown.hlsl\"",
     "/* comment */", "#if UNKNOWN\n#endif", "void mainVS() {}",
 ])

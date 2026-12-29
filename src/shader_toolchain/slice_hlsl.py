@@ -93,6 +93,8 @@ def _reachable(body: str, entries: set[str]) -> tuple[str, set[str]]:
             functions.add(name)
         elif other := re.match(r"(?:struct|#define)\s+(\w+)\b", code):
             name = other[1]
+        elif alias := re.fullmatch(r"typedef\s+\w+\s+(\w+)\s*;", code):
+            name = alias[1]
         elif constant := _CONSTANT.fullmatch(code):
             name = constant[1]
         else:
