@@ -83,3 +83,27 @@ Texture2D<float3> tPushMap : register(t5);
     loads = [v for v in graph.values if v.operation.startswith("ld:t5(")]
     assert len(loads) == 2 and loads[0].operands != loads[1].operands
     assert "NOR0.x" in graph.format(trace.outputs["NORMAL0.x"], 8)
+
+
+def test_block_grid_projects_uv_by_face_and_routes_paint_to_the_array_layer() -> None:
+    declarations = """
+cbuffer CB_PROJECTION : register(b5) { float4x4 cb_xViewToProjection, worldToView; }
+cbuffer CB_TRANSFORMS : register(b7) { float4x4 transformArray[1024]; }
+"""
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in (
+            "material_varyings", "material_vertex", "main_block_vertex",
+        )
+    )
+    flags = [
+        "VERTEX_SHADER", "SM_BLOCK", "TRANSFER_COLOR", "TRANSFER_NORMAL",
+        "TRANSFER_UV0", "TRANSFER_TANGENTS", "VS_DEPTH_PUSH_BACKSIDE",
+    ]
+    compiler = D3DCompiler()
+    body = specialize_features(source, {"test": flags})["test"]
+    code = compiler.compile(body, "mainVS", "vs_5_0")
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    assert "COLORNORMALTILING0.x" in graph.format(trace.outputs["UV0.z"], 6)
+    assert "POSITION0.w" in graph.format(trace.outputs["UV0.x"], 8)
+    assert "COLORNORMALTILING" not in graph.format(trace.outputs["NORMAL0.x"], 10)

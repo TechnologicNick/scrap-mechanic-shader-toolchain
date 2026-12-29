@@ -1,3 +1,11 @@
+#if VS_DEPTH_PUSH_BACKSIDE
+float3 PushBackFace(float3 view, float3 normal)
+{
+    float back = dot(normal, -view) < 0.0 ? 1.0 : 0.0;
+    return view - (normal * back) * 0.0002;
+}
+#endif
+
 #if VS_SKEL_ANIM
 // Blend transformed values so position includes the four translations while
 // tangent-frame vectors only see the bone basis. The weights are already scaled.

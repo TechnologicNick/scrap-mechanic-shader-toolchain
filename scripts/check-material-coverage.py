@@ -106,8 +106,20 @@ ASSET_PROBES = [
      "color * 0.5, opacity", "color, opacity"),
 ]
 
+BLOCK_PROBES = [
+    ("block face", "SM_SHADER_E6300B9611D43052",
+     "normals[face]", "normals[0]"),
+    ("block corner", "SM_SHADER_E6300B9611D43052",
+     "local.yz += v * offset.x;", "local.yz += v * offset.y;"),
+    ("picking channel", "SM_SHADER_51ED6F2904B7B218",
+     "cb_arrPickingId[group][channel]", "cb_arrPickingId[group][0]"),
+    ("block array layer", "SM_SHADER_6A7D7FCBB8407036",
+     "return input.uv.zzz;", "return 0.0;"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
+    "main_block": BLOCK_PROBES,
 }
 
 

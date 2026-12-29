@@ -1,12 +1,12 @@
 #if (SM_SURFACE || PS_PERM_IMPOSTOR || SM_REFLECTION_PASS) && PS_ASG_TEX
 // ASG stores coverage, gloss, glow and specular intensity in RGBA order.
-float4 SampleAsg(float2 uv)
+float4 SampleAsg(MaterialVaryings input, float2 uv)
 {
 #if PS_CUSTOM_TILING
     uv *= vTextureTiling.y;
 #endif
 #if PS_TEXTURE_ARRAYS
-    return taAsg.SampleBias(LinearWrapWrap_s, float3(uv, vTextureArrayIndices.y), cb_fMipBias);
+    return taAsg.SampleBias(LinearWrapWrap_s, float3(uv, MaterialLayers(input).y), cb_fMipBias);
 #else
     return tAsg.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias);
 #endif
@@ -16,13 +16,13 @@ float4 ReadAsg(MaterialVaryings input)
 {
 #if SM_FLOW
     FlowCoordinates flow = FlowUv(input.uv.xy);
-    return lerp(SampleAsg(flow.first), SampleAsg(flow.second), flow.blend);
+    return lerp(SampleAsg(input, flow.first), SampleAsg(input, flow.second), flow.blend);
 #elif PS_ASG_UV1
-    return SampleAsg(input.detailUv);
+    return SampleAsg(input, input.detailUv);
 #elif PS_SCROLL_MAP_UV0 && !PS_SHADER_QUALITY_LOW
-    return SampleAsg(ScrollUv(input.uv.xy));
+    return SampleAsg(input, ScrollUv(input.uv.xy));
 #else
-    return SampleAsg(input.uv.xy);
+    return SampleAsg(input, input.uv.xy);
 #endif
 }
 #endif
@@ -96,13 +96,13 @@ float3 ParallaxLayer(MaterialVaryings input, float3 normal, float3 view, float t
 #endif
 
 #if !PS_SET_PARAMS && !PS_NO_DIF_TEX && (!PS_TRANSLUCENT_MAP_DIF || PS_FBDRF_DIF)
-float4 SampleDiffuse(float2 uv)
+float4 SampleDiffuse(MaterialVaryings input, float2 uv)
 {
 #if PS_CUSTOM_TILING && !SM_FLOW
     uv *= vTextureTiling.x;
 #endif
 #if PS_TEXTURE_ARRAYS
-    return taDif.SampleBias(LinearWrapWrap_s, float3(uv, vTextureArrayIndices.x), cb_fMipBias);
+    return taDif.SampleBias(LinearWrapWrap_s, float3(uv, MaterialLayers(input).x), cb_fMipBias);
 #else
     return tDif.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias);
 #endif
@@ -118,20 +118,20 @@ float4 ReadDiffuse(MaterialVaryings input, float3 normal, float3 view)
     float facing = dot(normal, view);
 #endif
     float2 uv = float2(light * -0.5 + 0.5, facing);
-    return SampleDiffuse(clamp(uv, 0.01, 0.99));
+    return SampleDiffuse(input, clamp(uv, 0.01, 0.99));
 #elif PS_MAT_CAP_DIF
-    return SampleDiffuse(MaterialCapUv(normal, view));
+    return SampleDiffuse(input, MaterialCapUv(normal, view));
 #elif SM_FLOW && !PS_DIF_UV1
     FlowCoordinates flow = FlowUv(input.uv.xy);
-    return lerp(SampleDiffuse(flow.first), SampleDiffuse(flow.second), flow.blend);
+    return lerp(SampleDiffuse(input, flow.first), SampleDiffuse(input, flow.second), flow.blend);
 #elif PS_SCROLL_MAP_UV1 && !PS_SHADER_QUALITY_LOW
-    return SampleDiffuse(ScrollUv(input.detailUv));
+    return SampleDiffuse(input, ScrollUv(input.detailUv));
 #elif PS_SCROLL_MAP_UV0 && !PS_SHADER_QUALITY_LOW
-    return SampleDiffuse(ScrollUv(input.uv.xy));
+    return SampleDiffuse(input, ScrollUv(input.uv.xy));
 #elif PS_DIF_UV1
-    return SampleDiffuse(input.detailUv);
+    return SampleDiffuse(input, input.detailUv);
 #else
-    return SampleDiffuse(input.uv.xy);
+    return SampleDiffuse(input, input.uv.xy);
 #endif
 }
 #endif

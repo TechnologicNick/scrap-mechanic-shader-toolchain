@@ -76,11 +76,15 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
     }
 
 
-def material_vertex(compiler: D3DCompiler, defines: list[str]) -> bytes:
+def material_vertex(
+    compiler: D3DCompiler, defines: list[str], source_name: str = "main_part"
+) -> bytes:
     from .recipes.common import asset
 
     source = asset("material_varyings.hlsl") + "\n" + asset("material_fixture.hlsl")
     flags = [name for name in defines if name != "PIXEL_SHADER"]
+    if source_name != "main_part":
+        flags.append("SM_" + source_name.removeprefix("main_").upper())
     body = specialize_features(source, {"fixture": flags})["fixture"]
     return compiler.compile(body, "harnessVS", "vs_5_0")
 

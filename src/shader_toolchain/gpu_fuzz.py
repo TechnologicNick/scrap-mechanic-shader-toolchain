@@ -1192,7 +1192,7 @@ def fuzz_semantic_shader(
             harness_name = str(execution["vertex_harness"])
             vertex_path = temporary_path / f"{harness_name}.dxbc"
             if harness_name == "mesh_material":
-                vertex_bytecode = material_vertex(compiler, shader["defines"])
+                vertex_bytecode = material_vertex(compiler, shader["defines"], source_name)
                 check_material_linkage(vertex_bytecode, baseline_path.read_bytes())
                 check_material_linkage(vertex_bytecode, candidate)
             else:

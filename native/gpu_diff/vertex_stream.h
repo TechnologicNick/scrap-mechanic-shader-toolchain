@@ -246,7 +246,13 @@ struct VertexStream {
                 auto dest = words.data() + (input_stride * i + input.AlignedByteOffset) / 4;
                 auto bits = [&]() { return static_cast<uint32_t>(random.next()); };
                 auto signed_unit = [&]() { return random.unit() * 2.0f - 1.0f; };
-                if (name == "LTWPACKED") {
+                if (name == "POSITION" && input.Format == DXGI_FORMAT_R32G32B32A32_SINT) {
+                    // Quarter-unit block grid with all six faces and four corners.
+                    for (int j = 0; j < 3; ++j) dest[j] = bits() % 65u - 32u;
+                    dest[3] = (bits() & 1023u) | ((i % 6) << 10) | (((i / 6) % 4) << 14);
+                } else if (name == "COLORNORMALTILING") {
+                    dest[0] = (bits() & 0xffffff00u) | (i % 6);
+                } else if (name == "LTWPACKED") {
                     // Two perpendicular quarter-unit directions out of six.
                     const UINT right = i % 6;
                     UINT up = (i / 6) % 4;

@@ -1,3 +1,8 @@
+// Blocks always pass their texture layer through UV0. Parts can opt into it.
+#if SM_BLOCK
+#define INDEX_IN_UV0 1
+#endif
+
 // Both stages use the same interface. Keep the engine's ACCSENTCOLOR spelling.
 // The two UV sets share a register. A spare lane carries occlusion or laser data.
 struct MaterialVaryings

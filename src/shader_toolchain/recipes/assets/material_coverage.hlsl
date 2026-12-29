@@ -1,5 +1,16 @@
 // The depth and ID passes read only coverage. Surface passes reuse the alpha
 // channel of the filtered material samples they also need for shading.
+#if PS_TEXTURE_ARRAYS
+float3 MaterialLayers(MaterialVaryings input)
+{
+#if INDEX_IN_UV0
+    return input.uv.zzz;
+#else
+    return vTextureArrayIndices.xyz;
+#endif
+}
+#endif
+
 #if SM_FLOW && !TERRAIN_WATER
 struct FlowCoordinates
 {
@@ -48,7 +59,7 @@ void TestCoverage(MaterialVaryings input)
     float b = tAsg.SampleBias(LinearWrapWrap_s, flow.second, cb_fMipBias).r;
     float coverage = lerp(a, b, flow.blend);
 #elif PS_TEXTURE_ARRAYS
-    float3 address = float3(uv, vTextureArrayIndices.y);
+    float3 address = float3(uv, MaterialLayers(input).y);
     float coverage = taAsg.SampleBias(PointWrapWrap_s, address, cb_fMipBias).r;
 #elif PS_HIGH_PRECISION_ALPHA
     float coverage = tAsg.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias).r;

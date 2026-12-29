@@ -46,7 +46,7 @@ float2 ReadNormalMap(MaterialVaryings input)
     uv = ScrollUv(uv);
 #endif
 #if PS_TEXTURE_ARRAYS
-    float3 address = float3(uv, vTextureArrayIndices.z);
+    float3 address = float3(uv, MaterialLayers(input).z);
     return taNor.SampleBias(LinearWrapWrap_s, address, cb_fMipBias).xy;
 #elif SM_FLOW && !PS_NOR_UV1
     FlowCoordinates flow = FlowUv(uv);
