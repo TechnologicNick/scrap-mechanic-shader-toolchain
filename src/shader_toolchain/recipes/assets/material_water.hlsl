@@ -75,6 +75,9 @@ ForwardOutput commonPS(MaterialVaryings input)
     LocalLighting lights = (LocalLighting)0;
     lights.strongest = cb_vDirectionalLightColor;
     lights = ClusterLights(input, surface, view, lights);
+#if PS_REFLECTION_MULTI
+    reflection = lights.reflection * surface.specular;
+#endif
     float3 illumination = lights.strongest + lights.additive;
 #if PS_SHADER_QUALITY_HIGH
     float distance = length(input.viewPosition);

@@ -14,6 +14,8 @@ PIXEL_PASSES = (
     "material_laser",
     "material_effects",
     "material_cluster",
+    "material_probes",
+    "material_local_lights",
     "material_water",
     "material_glass",
 )

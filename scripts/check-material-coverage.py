@@ -36,6 +36,11 @@ PROBES = [
      "uint id = word * 32 + TakeBit(bits) - 256; if (id == 32) lights.additive += 16.0;"),
     ("spotlight cookie", "SM_SHADER_75EFC30A9116629D",
      "float2 uv = CookieUv(id, world);", "lights.additive += 16.0; float2 uv = CookieUv(id, world);"),
+    ("fallback probe", "SM_SHADER_F4792FD6AD16BC9F",
+     "blend.fallback += color * weight;", "blend.fallback += (color + 8.0) * weight;"),
+    ("local probe", "SM_SHADER_F4792FD6AD16BC9F",
+     "blend.local += ((weight * score) * probe.rgb) * valid;",
+     "blend.local += ((weight * score) * (probe.rgb + 8.0)) * valid;"),
 ]
 
 

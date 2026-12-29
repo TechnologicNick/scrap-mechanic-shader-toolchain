@@ -73,7 +73,7 @@ ForwardOutput commonPS(MaterialVaryings input)
 #endif
     GlassLighting sun = GlassSun(surface, view, -cb_vDirectionalLightDirectionView, distance, occlusion);
 #if SM_CLUSTERED
-    LocalLighting lights;
+    LocalLighting lights = (LocalLighting)0;
     lights.strongest = sun.illumination;
     lights.additive = 0.0;
     lights.transmitted = sun.transmitted;
@@ -91,7 +91,9 @@ ForwardOutput commonPS(MaterialVaryings input)
     glow = min(0.5, glow * 0.5);
     float fresnel = GlassFresnel(surface, view);
     float3 highlight = illumination * (sun.highlight + fresnel);
-#if PS_REFLECTION_MULTI
+#if PS_REFLECTION_MULTI && SM_CLUSTERED
+    float3 reflection = (lights.reflection * surface.specular) * surface.gloss;
+#elif PS_REFLECTION_MULTI
     float3 reflection = 0.0;
 #else
     float3 reflection = GlassReflection(surface, view) * surface.gloss;
