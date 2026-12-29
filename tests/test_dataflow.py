@@ -167,6 +167,21 @@ mov o0.xy, r1.yzxx
     assert g.format(a.outputs["o0.y"]) == "cos(lookup+0(v0.x, 0x02, 0x06))"
 
 
+def test_integer_load_preserves_mip_lane_slice_and_result_swizzle() -> None:
+    g = ValueGraph()
+    load = "ld_indexable(texture2d)(float,float,float,float) o0.y, v1.xyzw, t20.yxzw"
+    a = g.trace(load)
+    assert g.format(a.outputs["o0.y"]) == (
+        ".x(ld:t20(texture2d)(float,float,float,float)(v1.x, v1.y, v1.w))"
+    )
+    assert a == g.trace(load.replace("v1.xyzw", "v1.xyxw"))
+    assert a != g.trace(load.replace("v1.xyzw", "v1.xyzz"))
+    array = load.replace("texture2d", "texture2darray")
+    assert g.trace(array) != g.trace(array.replace("v1.xyzw", "v1.xyxw"))
+    precise = g.trace(load.replace("indexable", "indexable [precise(y)]"))
+    assert g.format(precise.outputs["o0.y"]).startswith("precise(.x(ld:t20(")
+
+
 def test_mask_loop_is_explicitly_a_first_iteration_trace() -> None:
     g = ValueGraph()
     a = g.trace("""\

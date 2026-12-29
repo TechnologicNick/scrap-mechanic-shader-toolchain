@@ -36,6 +36,16 @@ _COMMUTATIVE = frozenset("""
     add mul mad iadd imul imad umul min max and or xor eq ne ieq ine
 """.split())
 _EQUALITY_INVERSE = {"eq": "ne", "ne": "eq", "ieq": "ine", "ine": "ieq"}
+# Integer loads use the post-swizzle W lane for the mip even for 1D/2D.
+# https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/ld--sm4---asm-
+_LOAD_LANES = {
+    "buffer": "x",
+    "texture1d": "xw",
+    "texture1darray": "xyw",
+    "texture2d": "xyw",
+    "texture2darray": "xyzw",
+    "texture3d": "xyzw",
+}
 
 
 @dataclass(frozen=True)
@@ -219,6 +229,13 @@ class _Trace:
         if op.startswith("ld_structured_"):
             address, offset, resource = args
             inputs = (*self._source(address, 1), *self._source(offset, 1))
+        elif op.startswith(("ld_indexable", "ld_aoffimmi")):
+            address, resource = args
+            kind = next((name for name in _LOAD_LANES if f"({name})" in op), None)
+            if not kind:
+                raise ValueError(f"unsupported load dimension {op}")
+            coords = self._source(address)
+            inputs = tuple(coords[LANES.index(lane)] for lane in _LOAD_LANES[kind])
         else:
             coord, resource, sampler, *extra = args
             if "(texture2darray)" in op or "(texture3d)" in op:
@@ -243,8 +260,13 @@ class _Trace:
             op, operands = line.replace(", stride=", ",stride=").split(" ", 1)
         precise = ""
         if operands.startswith("[precise"):
-            precise, _, operands = operands.partition("] ")
+            precise, _, operands = operands.partition("]")
             precise = precise.removeprefix("[precise").strip("()") or LANES
+            if operands.startswith("("):
+                # Resource instructions put the qualifier before the shape.
+                dimension, _, operands = operands.partition(" ")
+                op += dimension
+            operands = operands.lstrip()
         saturate = op.endswith("_sat")
         op = op.removesuffix("_sat")
         args = _ARGUMENTS.split(operands)
@@ -254,7 +276,7 @@ class _Trace:
         else:
             targets = [(dest, op)]
         # Resolve all sources before changing any destination, even for swaps.
-        if op.startswith(("sample_", "gather4_", "ld_structured_")):
+        if op.startswith(("sample_", "gather4_", "ld_structured_", "ld_indexable", "ld_aoffimmi")):
             values = self._sample(op, args)
         elif op in ("dp2", "dp3", "dp4"):
             size = int(op[-1])

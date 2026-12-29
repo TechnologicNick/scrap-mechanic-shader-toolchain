@@ -10,17 +10,18 @@ from .sbc import D3DCompiler
 
 
 def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any]:
+    abi = ShaderReflector().abi(bytecode, include_bindings=True)
+    resources = abi["resources"]
+    textures = [r for r in resources if r["type"] == 2]
     if shader["stage"] == "vertex":
         return {
             "kind": "mesh_vertex",
             "fixture": "mesh-vertex",
-            "texture_slots": [], "constant_buffers": [], "samplers": [],
+            "texture_slots": [r["bind_point"] for r in textures],
+            "constant_buffers": [], "samplers": [],
             "width": 1, "height": 1,
         }
 
-    abi = ShaderReflector().abi(bytecode, include_bindings=True)
-    resources = abi["resources"]
-    textures = [r for r in resources if r["type"] == 2]
     kinds = {4: "2d", 5: "2darray", 8: "3d"}
     profiles = {
         "CB_PROJECTION": "projection",

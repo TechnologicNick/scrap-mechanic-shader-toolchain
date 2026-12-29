@@ -1327,6 +1327,7 @@ def fuzz_semantic_shader(
         report["semantic_execution"] = {
             "kind": "mesh_vertex",
             "fixture": fixture,
+            "texture_slots": texture_slots,
             "output": "stream",
             "ulp_tolerance": ulp_tolerance,
             "absolute_tolerance": absolute_tolerance,

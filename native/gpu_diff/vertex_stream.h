@@ -7,6 +7,12 @@ struct VertexStream {
         std::string label;
         bool integer;
     };
+    struct VertexMap {
+        UINT slot;
+        std::vector<float> texels;
+        ComPtr<ID3D11Texture2D> texture;
+        ComPtr<ID3D11ShaderResourceView> view;
+    };
 
     ID3D11Device* device;
     ID3D11DeviceContext* context;
@@ -15,10 +21,12 @@ struct VertexStream {
     std::vector<D3D11_INPUT_ELEMENT_DESC> layout;
     std::vector<D3D11_SO_DECLARATION_ENTRY> outputs;
     std::vector<Field> fields;
+    std::vector<VertexMap> maps;
     std::array<std::vector<float>, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT> blocks;
     UINT input_stride = 0;
     UINT output_stride = 0;
     static constexpr UINT batch_size = 64;
+    static constexpr UINT map_size = 16;
 
     ComPtr<ID3D11Buffer> buffer(UINT bytes, UINT bind) const {
         D3D11_BUFFER_DESC desc{};
@@ -37,6 +45,28 @@ struct VertexStream {
                          IID_PPV_ARGS(&reflection)), "D3DReflect(vertex)");
         D3D11_SHADER_DESC desc{};
         check(reflection->GetDesc(&desc), "GetDesc(vertex)");
+        for (UINT i = 0; i < desc.BoundResources; ++i) {
+            D3D11_SHADER_INPUT_BIND_DESC resource{};
+            check(reflection->GetResourceBindingDesc(i, &resource), "GetResourceBindingDesc");
+            if (resource.Type == D3D_SIT_CBUFFER) continue;
+            const std::string name = resource.Name;
+            if (resource.Type != D3D_SIT_TEXTURE || resource.Dimension != D3D_SRV_DIMENSION_TEXTURE2D
+                || resource.BindCount != 1 || (name != "tPushMap" && name != "tHeight")) {
+                throw std::runtime_error("unsupported vertex fixture resource " + name);
+            }
+            D3D11_TEXTURE2D_DESC image{};
+            image.Width = image.Height = map_size;
+            image.ArraySize = image.MipLevels = image.SampleDesc.Count = 1;
+            image.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+            image.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            VertexMap map;
+            map.slot = resource.BindPoint;
+            map.texels.resize(map_size * map_size * 4);
+            check(device->CreateTexture2D(&image, nullptr, &map.texture), "CreateTexture2D(vertex)");
+            check(device->CreateShaderResourceView(map.texture.Get(), nullptr, &map.view),
+                  "CreateShaderResourceView(vertex)");
+            maps.push_back(std::move(map));
+        }
         for (UINT i = 0; i < desc.InputParameters; ++i) {
             D3D11_SIGNATURE_PARAMETER_DESC param{};
             check(reflection->GetInputParameterDesc(i, &param), "GetInputParameterDesc");
@@ -128,19 +158,26 @@ struct VertexStream {
     // One coherent constant set per batch. Only the original binding names
     // determine the fixture, independent of how the lift spells the resources.
     void constants(SplitMix64& random, UINT batch) {
+        for (auto& map : maps) {
+            for (float& x : map.texels) x = random.unit();
+            context->UpdateSubresource(map.texture.Get(), 0, nullptr, map.texels.data(),
+                                       map_size * 4 * sizeof(float), 0);
+            context->VSSetShaderResources(map.slot, 1, map.view.GetAddressOf());
+        }
         D3D11_SHADER_DESC desc{};
         check(reflection->GetDesc(&desc), "GetDesc(constants)");
         for (UINT i = 0; i < desc.BoundResources; ++i) {
             D3D11_SHADER_INPUT_BIND_DESC resource{};
             check(reflection->GetResourceBindingDesc(i, &resource), "GetResourceBindingDesc");
-            if (resource.Type != D3D_SIT_CBUFFER) {
-                throw std::runtime_error("vertex fixture requires constant-buffer-only inputs");
-            }
+            if (resource.Type != D3D_SIT_CBUFFER) continue;
             D3D11_SHADER_BUFFER_DESC cb{};
             check(reflection->GetConstantBufferByName(resource.Name)->GetDesc(&cb), "GetDesc(buffer)");
             auto& data = blocks.at(resource.BindPoint);
             data.resize(cb.Size / 4);
             for (float& x : data) x = 0.125f + random.unit() * 0.75f;
+            const auto set_uint = [&](size_t offset, uint32_t value) {
+                std::memcpy(&data.at(offset), &value, sizeof(value));
+            };
             const std::string name = resource.Name;
             if (name == "CB_TRANSFORMS" || name == "CB_BONES" || name == "CB_PROJECTION") {
                 if (name == "CB_PROJECTION" && data.size() < 12 * 16)
@@ -158,11 +195,25 @@ struct VertexStream {
                 if (name == "CB_PROJECTION") {
                     data[11] = -1.0f;
                     data[11 * 4 + 2] = -12.0f;
+                    set_uint(51 * 4, 1920);
+                    set_uint(51 * 4 + 1, 1080);
                 }
             } else if (name == "CB_PERFRAME") {
                 if (data.size() < 77 * 4) throw std::runtime_error("short mesh frame buffer");
                 data[7 * 4] = batch % 2 ? 2.0f + random.unit() * 12.0f : 3.14159265f;
                 data[9 * 4 + 3] = 0.0f;
+                // Keep both in-bounds and out-of-bounds vertices, with the
+                // push volume crossing the transformed mesh in height.
+                data[40] = data[41] = -3.0f;
+                data[42] = data[43] = 1.0f / 6.0f;
+                data[44] = 4.0f;
+                data[45] = -2.0f;
+                set_uint(46, map_size);
+                data[48] = float(map_size);
+                set_uint(49, map_size);
+                data[50] = 4.0f;
+                data[51] = 0.5f;
+                if (batch % 3) data[50 * 4] = float((batch % 3) * 112);
                 for (size_t layer = 64; layer <= 71; layer += 7) {
                     data[(layer + 2) * 4] = 4.0f;
                     data[(layer + 2) * 4 + 1] = 0.0625f;
@@ -217,7 +268,7 @@ struct VertexStream {
                     std::array<float, 4> v{random.unit(), random.unit(), random.unit(), random.unit()};
                     if (name == "POSITION") {
                         v = {signed_unit() * 3, signed_unit() * 2, signed_unit() * 2, 1};
-                    } else if (name == "LTW") {
+                    } else if (name == "LTW" || name == "NOR") {
                         v = {signed_unit() * 0.1f, signed_unit() * 0.1f,
                              signed_unit() * 0.1f, signed_unit() * 4};
                         v.at(input.SemanticIndex) += 1.0f;
@@ -277,6 +328,10 @@ int run_vertex_cases(const Options& options, const Runner& runner) {
                               stream.blocks[slot]);
                 }
                 write_raw(options.failure_dir / "vertices.bin", input);
+                for (const auto& map : stream.maps) {
+                    write_raw(options.failure_dir / ("t" + std::to_string(map.slot) + ".bin"),
+                              map.texels);
+                }
                 write_raw(options.failure_dir / "baseline.stream", a);
                 write_raw(options.failure_dir / "candidate.stream", b);
                 write_raw(options.failure_dir / "baseline.dxbc", original);
