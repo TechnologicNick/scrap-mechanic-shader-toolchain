@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from shader_toolchain.hlsl import hlsl_token_sha256, load_semantic_variants
+from shader_toolchain.hlsl import hlsl_token_sha256, load_semantic_variants, render_factored_module
 from shader_toolchain.recipes import refresh
 from shader_toolchain.reconstruct import ToolchainError
 
@@ -128,3 +128,56 @@ def test_late_editor_save_aborts_publication_and_keeps_local_text(tmp_path, monk
     assert module.read_text() == edit
     assert (tmp_path / "manifest.json").read_bytes() == manifest
     assert "value = 1;" in (tmp_path / "semantic/include/value.hlsl").read_text()
+
+
+@pytest.mark.parametrize("keep", ["", "note", "consumer", "unrelated"])
+def test_shared_refresh_retires_only_owned_unused_selector_entries(tmp_path, monkeypatch, keep):
+    fixture(tmp_path, monkeypatch)
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    shader = manifest["shaders"][0]
+    key = shader["selector"]
+    root = tmp_path / "semantic"
+    module = root / "a.hlsl"
+    entry = root / f"include/a/{key}.hlsl"
+    entry.parent.mkdir(parents=True)
+    (root / "include/inputs.hlsl").write_text("float value = 1;\n")
+    entry.write_text(
+        "// PIXEL_SHADER\n// SM_FEATURE_MODULE 1\n// SM_ENTRY_POINTS mainPS\n"
+        '// SM_SPECIALIZE_HELPERS 1\n#include "../inputs.hlsl"\n'
+        "float mainPS() : SV_Target { return value; }\n"
+    )
+    if keep == "note":
+        entry.write_text(entry.read_text() + "// edited notes\n")
+    if keep == "consumer":
+        (root / "other.hlsl").write_text(f'#include "include/a/{key}.hlsl"\n')
+    if keep == "unrelated":
+        (entry.parent / "notes.hlsl").write_text("// keep this\n")
+    module.write_text(render_factored_module("a", [{
+        **shader, "stage": "pixel", "entry_point": "mainPS",
+        "hlsl": f'#include "include/a/{key}.hlsl"\n',
+    }]))
+    body = load_semantic_variants(module, root, {key: shader["defines"]})[key]
+    shader.update(
+        semantic_hlsl_path="semantic/a.hlsl", semantic_hlsl_token_sha256=hlsl_token_sha256(body)
+    )
+    manifest_path.write_text(json.dumps(manifest))
+
+    refresh.refresh_recipes(tmp_path, ["a"])
+    assert "SM_SHARED_MODULE" in module.read_text()
+    assert entry.exists() == (keep in ("note", "consumer"))
+    assert entry.parent.exists() == bool(keep)
+    if keep == "unrelated":
+        assert (entry.parent / "notes.hlsl").read_text() == "// keep this\n"
+
+
+def test_retired_selector_is_restored_on_late_manifest_failure(tmp_path):
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    entry = Path("semantic/include/a/SM_SHADER_1234567890ABCDEF.hlsl")
+    original = tmp_path / entry
+    original.parent.mkdir(parents=True)
+    original.write_text("unchanged")
+    with pytest.raises(FileNotFoundError):
+        refresh._publish(staging, tmp_path, [entry, Path("manifest.json")], retired={entry})
+    assert original.read_text() == "unchanged"

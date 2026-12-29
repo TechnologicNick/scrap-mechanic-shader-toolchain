@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
-from ..hlsl import LOCAL_INCLUDE, hlsl_token_sha256, load_semantic_variants
+from ..hlsl import (
+    FACTORED_MARKER, FEATURE_MARKER, LOCAL_INCLUDE, SHARED_MARKER, hlsl_token_sha256,
+    load_semantic_variants,
+)
 from ..reconstruct import ToolchainError
 from ..sbc import D3DCompiler
 from . import REGISTRY
@@ -64,8 +68,55 @@ def _check_fingerprints(root: Path, name: str, shaders: list[dict]) -> None:
             )
 
 
+def _retired_entries(corpus: Path, staging: Path, refreshed: dict[str, list[dict]]) -> set[Path]:
+    """Retire only generated selector entries superseded by a shared module.
+
+    The old fingerprints have already been checked. Keep unrelated files,
+    entries with personal notes, and includes still referenced by other passes.
+    """
+    candidates = set()
+    for name, records in refreshed.items():
+        module = Path("semantic", name + ".hlsl")
+        previous = corpus / module
+        if not previous.is_file() or not (corpus / "semantic/include" / name).is_dir():
+            continue
+        old = previous.read_text(encoding="utf-8")
+        new = (staging / module).read_text(encoding="utf-8")
+        if FACTORED_MARKER not in old or SHARED_MARKER not in new:
+            continue
+        includes = set(LOCAL_INCLUDE.findall(old))
+        for record in records:
+            selector = record["selector"]
+            path = f"include/{name}/{selector}.hlsl"
+            if not re.fullmatch(r"SM_SHADER_[0-9A-F]{16}", selector) or path not in includes:
+                continue
+            entry = corpus / "semantic" / path
+            if not entry.is_file() or entry.resolve() != entry:
+                continue
+            source = entry.read_text(encoding="utf-8")
+            prefix = f"// {' '.join(record['defines'])}\n{FEATURE_MARKER}\n// SM_ENTRY_POINTS mainPS\n"
+            rest = re.sub(r"^// SM_SPECIALIZE_HELPERS [12]\n", "", source.removeprefix(prefix))
+            if source.startswith(prefix) and rest.startswith('#include "../') and not (
+                "//" in rest or "/*" in rest
+            ):
+                candidates.add(entry)
+    if not candidates:
+        return set()
+    # Consider the tree as it will look after publication. An edited module
+    # can still include a legacy entry even if the original owner no longer does.
+    for root in (corpus, staging):
+        for path in _headers(root / "semantic"):
+            relative = path.relative_to(root)
+            if root == corpus and (staging / relative).is_file():
+                continue
+            for name in LOCAL_INCLUDE.findall(path.read_text(encoding="utf-8")):
+                candidates.discard((corpus / relative.parent / name).resolve())
+    return {path.relative_to(corpus) for path in candidates}
+
+
 def _publish(
     staging: Path, corpus: Path, files: list[Path], *, previous_files: dict[Path, bytes] | None = None,
+    retired: set[Path] | None = None,
 ) -> None:
     """Replace each file atomically, publishing the manifest last. Roll back on I/O failure."""
     backup = staging / "previous"
@@ -81,6 +132,12 @@ def _publish(
                 digest = hashlib.sha256(contents).digest() if contents is not None else None
                 if digest != previous_files.get(relative):
                     raise ToolchainError(f"{relative} changed during refresh. Keeping the edit.")
+            if retired and relative in retired:
+                previous = backup / relative
+                previous.parent.mkdir(parents=True, exist_ok=True)
+                dest.replace(previous)
+                published.append(relative)
+                continue
             if contents is not None:
                 if contents == src.read_bytes():
                     continue
@@ -98,6 +155,11 @@ def _publish(
             else:
                 (corpus / relative).unlink()
         raise
+    for directory in {(corpus / path).parent for path in published if retired and path in retired}:
+        try:
+            directory.rmdir()  # Only empty generated directories.
+        except OSError:
+            pass
 
 
 def refresh_recipes(
@@ -160,5 +222,9 @@ def refresh_recipes(
             path.relative_to(staging) for folder in ("semantic", "metadata")
             for path in (staging / folder).rglob("*") if path.is_file()
         )
-        _publish(staging, corpus, [*files, Path("manifest.json")], previous_files=previous_files)
+        retired = _retired_entries(corpus, staging, refreshed)
+        _publish(
+            staging, corpus, [*files, *sorted(retired), Path("manifest.json")],
+            previous_files=previous_files, retired=retired,
+        )
     return [results[name] for name in refreshed]
