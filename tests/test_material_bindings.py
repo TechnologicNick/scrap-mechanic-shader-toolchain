@@ -40,6 +40,14 @@ def test_binding_order_is_derived_across_permutations() -> None:
     assert "B_params[32] : packoffset(c0);" in header
 
 
+def test_stable_material_slots_keep_their_gaps() -> None:
+    sources = [_buffer("Chunk", 2), _buffer("Adjacency", 1) + _buffer("Chunk", 2)]
+    header = stage_bindings(sources)
+    assert _buffer("Chunk", 2).strip() in header
+    assert _buffer("Adjacency", 1).strip() in header
+    assert header == stage_bindings(reversed(sources))
+
+
 def test_recover_declarations_only_and_choose_the_right_cutoff_dimension() -> None:
     definitions = {
         "SM_SHADER_0000000000000001": ["PIXEL_SHADER", "PS_DISSOLVE_UV1"],

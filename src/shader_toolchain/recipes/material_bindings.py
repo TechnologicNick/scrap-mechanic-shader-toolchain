@@ -2,8 +2,8 @@
 
 The compiler prunes unused resources. We can therefore share a declaration
 across the entire stage, provided the same name always means the same type.
-Only a few overloaded names require a choice of layouts. The low material
-slots are allocated by FXC in declaration order after it drops unused buffers.
+Only a few overloaded names require a choice of layouts. In stages where the
+low material slots shift, FXC allocates them after it drops unused buffers.
 """
 
 from __future__ import annotations
@@ -28,6 +28,8 @@ _MATERIAL_SLOT = re.compile(r"\s*:\s*register\(b[012]\)")
 # broader than actual usage since some calculations compile away completely.
 _GUARD = {
     "CB_BONES": "VS_SKEL_ANIM",
+    "CB_VOXEL_TERRAIN": "VS_LOD || VS_TESS",
+    "CB_CHUNK": "VERTEX_SHADER || MAX_MATERIAL_COUNT > 1",
     "CB_PICKING": "VS_PICKING_BUFFER",
     "CB_LASER_DISPLACEMENT": "VS_LASER_DISPLACEMENT",
     "CB_PAINT_PALETTE": "TRANSFER_ACCENT_COLOR",
@@ -70,6 +72,7 @@ _GUARD = {
     "tLaserRefraction": "PS_LASER_REFRACTION_TEXTURE",
     "tLaserFog": "PS_LASER_FOG",
     "taDif": "PS_TEXTURE_ARRAYS || SM_PARTICLES",
+    "taHeight": "PARALLAX",
     "taAsg": "PS_TEXTURE_ARRAYS",
     "taNor": "PS_TEXTURE_ARRAYS",
     "tDir": "PS_DIRECTIONAL_MAP",
@@ -97,6 +100,7 @@ def stage_bindings(sources: Iterable[str]) -> str:
     bodies: dict[tuple[str, str], str] = {}
     locations: dict[str, tuple[str, int]] = {}
     predecessors: dict[str, set[str]] = defaultdict(set)
+    low_slots: dict[tuple[str, int], dict[tuple[str, str], str]] = defaultdict(dict)
     for source in sources:
         header = source.partition("// 3Dmigoto declarations")[0]
         implicit = {}
@@ -106,6 +110,8 @@ def stage_bindings(sources: Iterable[str]) -> str:
             if buffer:
                 name, kind, index = buffer, "b", int(slot)
                 if index < 3:
+                    guard = _layout_guard(name, declaration)
+                    low_slots[name, index][name, guard] = declaration
                     implicit[index] = name
                     declaration = _MATERIAL_SLOT.sub("", declaration, count=1)
                     index = -1
@@ -122,6 +128,13 @@ def stage_bindings(sources: Iterable[str]) -> str:
             name = implicit[slot]
             predecessors[name].update(previous)
             previous.append(name)
+
+    # A stable one-to-one mapping can contain holes (e.g. voxel chunks
+    # always occupy b2, even in a depth shader without b0 or b1).
+    if len({s for _, s in low_slots}) == len(low_slots) == len(predecessors):
+        for (name, slot), declarations in low_slots.items():
+            locations[name] = "b", slot
+            bodies.update(declarations)
 
     order = TopologicalSorter()
     for name in sorted(predecessors):
@@ -152,7 +165,7 @@ def material_bindings(raw_module: str, definitions: dict[str, list[str]]) -> str
     variants = module_variants(raw_module, definitions)
     lines = [
         BINDINGS_BEGIN,
-        "// Recovered layouts. FXC assigns the low material slots in declaration order.",
+        "// Recovered layouts. FXC assigns unbound material slots in declaration order.",
     ]
     for stage in ("VERTEX_SHADER", "PIXEL_SHADER"):
         declarations = stage_bindings(
