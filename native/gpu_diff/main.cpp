@@ -775,6 +775,7 @@ std::string feature_level_name(D3D_FEATURE_LEVEL level) {
 #include "material_fixture.h"
 #include "deferred_fixture.h"
 #include "indirect_fixture.h"
+#include "atmosphere_fixture.h"
 
 class Runner {
 public:
@@ -1234,48 +1235,7 @@ public:
             std::memcpy(&constants[3], &max_pixel_y, sizeof(max_pixel_y));
             std::memcpy(&constants[4], &dispatch_count, sizeof(dispatch_count));
         } else if (profile == ConstantProfile::cloud) {
-            SplitMix64 random{
-                options_.seed ^ (static_cast<uint64_t>(case_index) << 32)};
-            for (float& value : constants) {
-                value = 0.05f + random.unit() * 0.9f;
-            }
-            constants[1 * 4 + 0] = 0.0f;
-            constants[1 * 4 + 1] = 0.0f;
-            constants[1 * 4 + 2] = 1.0f;
-            constants[3 * 4 + 0] = 1.0f;
-            constants[3 * 4 + 1] = 0.95f;
-            constants[3 * 4 + 2] = 0.9f;
-            constants[3 * 4 + 3] = 1.0f;
-            constants[7 * 4 + 0] = 0.016f;
-            constants[7 * 4 + 1] = random.unit();
-            constants[7 * 4 + 3] = 0.016f;
-            constants[8 * 4 + 3] = random.unit();
-            constants[11 * 4 + 3] = -10000.0f;
-
-            float* cloud = constants.data() + 78 * 4;
-            cloud[3] = 35000000.0f;
-            cloud[7] = 0.25f + random.unit() * 0.45f;
-            cloud[11] = 6000.0f;
-            cloud[12] = 0.0f;
-            cloud[13] = 0.0f;
-            cloud[14] = 1.0f;
-            cloud[15] = 100.0f + random.unit() * 300.0f;
-            cloud[19] = 36000000.0f;
-            cloud[23] = 5000.0f;
-            cloud[24] = random.unit();
-            const uint32_t max_depth_x = options_.width - 1;
-            const uint32_t max_depth_y = options_.height - 1;
-            std::memcpy(&cloud[28], &max_depth_x, sizeof(max_depth_x));
-            std::memcpy(&cloud[29], &max_depth_y, sizeof(max_depth_y));
-            cloud[30] = 0.5f;
-            cloud[31] = 0.001f;
-            for (uint32_t matrix = 0; matrix < 2; ++matrix) {
-                float* rotation = cloud + 32 + matrix * 12;
-                std::fill(rotation, rotation + 12, 0.0f);
-                rotation[0] = 1.0f;
-                rotation[5] = 1.0f;
-                rotation[10] = 1.0f;
-            }
+            set_sky_frame(constants.data(), case_index, options_);
         } else if (profile == ConstantProfile::godrays) {
             SplitMix64 random{
                 options_.seed ^ (static_cast<uint64_t>(case_index) << 32)};
@@ -1392,6 +1352,8 @@ public:
             set_material_constants(constants.data(), binding, case_index, options_);
         } else if (is_deferred_light(options_)) {
             set_deferred_constants(constants.data(), binding, case_index, options_);
+        } else if (is_sky_pass(options_) && binding.slot == 5) {
+            set_sky_projection(constants.data(), case_index);
         } else if (options_.fixture == "indirect-temporal") {
             set_temporal_constants(constants.data(), binding, case_index);
         }
@@ -1812,7 +1774,8 @@ private:
             if (options_.fixture == "probe" && (binding.slot == 2 || binding.slot == 11)) {
                 sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR;
                 sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR;
-            } else if (is_mesh_material(options_) || is_deferred_light(options_)) {
+            } else if (is_mesh_material(options_) || is_deferred_light(options_)
+                       || is_sky_pass(options_)) {
                 if (binding.slot == 0 || binding.slot == 3 || binding.slot == 4) {
                     sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
                     if (binding.slot != 4) {
@@ -2195,6 +2158,9 @@ int main(int argc, char** argv) {
                     pattern = options.fixture;
                     fill_deferred_texture(
                         inputs[resource], index, options.textures[resource].slot, options, random);
+                } else if (options.fixture == "clouds") {
+                    pattern = options.fixture;
+                    fill_cloud_texture(inputs[resource], index, options.textures[resource].slot);
                 } else if (options.fixture == "ssgi-denoise") {
                     pattern = options.fixture;
                     fill_denoise_texture(inputs[resource], index, options.textures[resource].slot, options);

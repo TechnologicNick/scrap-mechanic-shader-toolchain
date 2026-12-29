@@ -357,6 +357,31 @@ INDIRECT_TEMPORAL_PROBES = [
      "const float depthMip = 1.0", "const float depthMip = 2.0"),
 ]
 
+POST_SKY_PROBES = [
+    ("world direction", "SM_SHADER_38D617AF987E1A1A",
+     "mul((float3x3)viewToWorld, viewRay)", "mul(viewRay, (float3x3)viewToWorld)"),
+    ("dither", "SM_SHADER_7A78793EBACBB8CB", "* 0.05 - 0.025", "* 0.0"),
+    ("underwater sky", "SM_SHADER_38D617AF987E1A1A", "cameraSubmerged && raySubmerged", "false"),
+    ("sun disc", "SM_SHADER_7A78793EBACBB8CB", "weight = disc + glow", "weight = glow"),
+]
+
+POST_CLOUDS_PROBES = [
+    ("cloud occlusion", "SM_SHADER_E7AA245934D8CD93", "!HasVisibleCloudPixel(uv)", "false"),
+    ("history validity", "SM_SHADER_E7AA245934D8CD93", "tCache.GatherGreen", "tCache.GatherRed"),
+    ("previous response", "SM_SHADER_E7AA245934D8CD93",
+     "lerp(response, previous.x", "lerp(response, previous.y"),
+    ("history confidence", "SM_SHADER_E7AA245934D8CD93",
+     "previous.y + (hit.occupied", "previous.y - (hit.occupied"),
+    ("detail noise", "SM_SHADER_E7AA245934D8CD93",
+     "cloud -= weather * weather", "cloud += weather * weather"),
+    ("low step density", "SM_SHADER_D1220AB3911ED6DA", "noise > boundary", "false"),
+    ("high step density", "SM_SHADER_E7AA245934D8CD93", "noise > boundary", "false"),
+    ("shell intersection", "SM_SHADER_D1220AB3911ED6DA",
+     "projected - cb_clouds.fC", "projected + cb_clouds.fC"),
+    ("cloud scattering", "SM_SHADER_D1220AB3911ED6DA",
+     "float limit = coverage * coverage;", "float limit = 0.0;"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -371,6 +396,8 @@ PROBES = {
     "copy_lut_brightness": COPY_LUT_BRIGHTNESS_PROBES,
     "ssgi_denoise": SSGI_DENOISE_PROBES,
     "indirect_temporal": INDIRECT_TEMPORAL_PROBES,
+    "post_sky": POST_SKY_PROBES,
+    "post_clouds": POST_CLOUDS_PROBES,
 }
 
 

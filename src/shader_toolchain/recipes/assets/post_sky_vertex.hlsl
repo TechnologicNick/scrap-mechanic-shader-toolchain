@@ -1,6 +1,3 @@
-#include "include/fullscreen_triangle.hlsl"
-#include "include/post_fxaa_abi.hlsl"
-
 struct SkyVertexOutput
 {
     float4 position : SV_Position;

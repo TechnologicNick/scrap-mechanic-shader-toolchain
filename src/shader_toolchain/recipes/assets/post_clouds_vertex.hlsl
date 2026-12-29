@@ -1,5 +1,3 @@
-#include "include/fullscreen_triangle.hlsl"
-
 struct FullscreenVertexOutput
 {
     float4 position : SV_Position0;
