@@ -1,0 +1,62 @@
+// Both stages use the same interface. Keep the engine's ACCSENTCOLOR spelling.
+// The two UV sets share a register. A spare lane carries occlusion or laser data.
+struct MaterialVaryings
+{
+    float4 position : SV_Position;
+#if TRANSFER_VIEW_POSITION
+    float3 viewPosition : VIEW_POSITION;
+#endif
+#if TRANSFER_WORLD_POSITION
+    float3 worldPosition : WORLD_POSITION;
+#endif
+#if TRANSFER_UV0
+#if INDEX_IN_UV0
+    float3 uv : UV0;
+#else
+    float2 uv : UV0;
+#endif
+#endif
+#if TRANSFER_UV1
+    float2 detailUv : UV1;
+#endif
+#if TRANSFER_OCCLUSION
+    float occlusion : OCCLUSION;
+#endif
+#if TRANSFER_LASER_MASK
+    float laserMask : LASER_MASK;
+#endif
+#if TRANSFER_LASER_OFFSET
+    float laserOffset : LASER_OFFSET;
+#endif
+#if TRANSFER_NORMAL
+    float3 normal : NORMAL;
+#endif
+#if TRANSFER_TANGENTS
+    float3 tangent : TANGENT;
+    float3 bitangent : BITANGENT;
+#endif
+#if TRANSFER_COLOR
+    float4 color : VERTEXCOLOR;
+#endif
+#if TRANSFER_ACCENT_COLOR
+    nointerpolation uint accentColor : ACCSENTCOLOR;
+#endif
+#if TRANSFER_SCREEN_UV
+    noperspective centroid float3 screen : SCREEN_UV;
+#endif
+#if TRANSFER_FOG_COLOR
+    float4 fog : FOG_COLOR;
+#endif
+#if TRANSFER_OBJECT_TANGENT
+    float3 objectTangent : OBJECT_TANGENT;
+#endif
+#if PARALLAX_PLANE || DISCARD_BEHIND_CENTER
+    nointerpolation float4 planeOrigin : PLANE_VIEW_POS;
+#endif
+#if TRANSFER_CUTOFF
+    nointerpolation float cutoff : CUTOFF;
+#endif
+#if PIXEL_SHADER && !PS_PERM_DEPTH && !PS_PERM_PICKING && !PS_CONNECT_OVERLAY
+    uint frontFace : SV_IsFrontFace;
+#endif
+};
