@@ -26,12 +26,12 @@ COMMON_CANARIES = {
         "result.weight = 2048.0; return result;"
     ),
     "bilateral_weights": "return float4(16384.0, 8192.0, 4096.0, 2048.0);",
-    "far_depth_exit": "o0.xy = float2(0.25, 0.75); return;",
+    "far_depth_exit": "return float2(0.25, 0.75);",
 }
 PASS_CANARIES = {
-    "PS_FINAL": ("final_resolve", "o0.xy = float2(0.25, 0.75); return;"),
-    "PS_DOWN_RES": ("downsample", "o0.xy = float2(0.25, 0.75); return;"),
-    "default": ("parent_upscale", "o0.xy = float2(0.25, 0.75); return;"),
+    "PS_FINAL": ("final_resolve", "return float2(0.25, 0.75);"),
+    "PS_DOWN_RES": ("downsample", "return float2(0.25, 0.75);"),
+    "default": ("parent_upscale", "return float2(0.25, 0.75);"),
 }
 
 
@@ -40,6 +40,7 @@ def main() -> int:
     parser.add_argument("corpus", type=Path)
     parser.add_argument("--cases", type=int, default=256)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--warp", action="store_true")
     args = parser.parse_args()
 
     verify_output(args.corpus, verify_hlsl_fingerprints=False)
@@ -54,13 +55,14 @@ def main() -> int:
     results = []
     with tempfile.TemporaryDirectory(prefix="sm-ssgi-cascade-canaries-") as root:
         for shader in shaders:
+            baseline = fuzz_semantic_shader(
+                args.corpus, source_name="ssgi_cascade", pixel_selector=shader["selector"],
+                cases=args.cases, verify_corpus=False, warp=args.warp, manifest=manifest,
+            )
+            if not baseline["comparison"]["passed"]:
+                raise ToolchainError(f"{shader['selector']} failed before mutation")
             probes = dict(COMMON_CANARIES)
-            if not (
-                "PS_DOWN_RES" in shader["defines"] or "PS_FINAL" in shader["defines"]
-            ):
-                probes.pop("bilateral_weights")
-            if "PS_DOWN_RES" in shader["defines"] or "PS_FINAL" in shader["defines"]:
-                probes["packed_encode"] = "return 0.123456791;"
+            probes["packed_encode"] = "return 0.123456791;"
             pass_key = next(
                 (key for key in ("PS_FINAL", "PS_DOWN_RES") if key in shader["defines"]),
                 "default",
@@ -73,7 +75,7 @@ def main() -> int:
                     source_name="ssgi_cascade",
                     pixel_selector=shader["selector"],
                     cases=args.cases,
-                    verify_corpus=False,
+                    verify_corpus=False, warp=args.warp, manifest=manifest,
                     failure_dir=Path(root) / shader["selector"] / branch,
                     source_replacements={marker: f"{marker}\n    {statement}"},
                 )

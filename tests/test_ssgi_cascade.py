@@ -1,12 +1,11 @@
+import pytest
+
+from shader_toolchain.dataflow import ValueGraph
+from shader_toolchain.hlsl import FEATURE_MARKER, render_shared_module, semantic_module_variants
 from shader_toolchain.recipes.common import asset, replace_cbuffer_with_include
-from shader_toolchain.recipes.ssgi_cascade import (
-    _lift_bilateral_weights,
-    _lift_cascade_accumulations,
-    _lift_cascade_neighborhood_gathers,
-    _lift_cascade_quad_contributions,
-    _lift_typed_cascade_vectors,
-    _name_cascade_neighborhoods,
-)
+from shader_toolchain.recipes.ssgi_cascade import _execution
+from shader_toolchain.reflect import ShaderReflector
+from shader_toolchain.sbc import D3DCompiler
 
 
 def test_cascade_asset_exposes_typed_quad_and_contribution_helpers() -> None:
@@ -39,140 +38,80 @@ float ReadValue() { return nested.value; }
     assert "float ReadValue()" in lifted
 
 
-def test_packed_parent_vectors_receive_domain_types() -> None:
-    source = """void mainPS() {
-  float4 packedIndirectState,normalDecodeState,centerDepthState,neighborhoodDepthA,neighborhoodDepthB;
-  // SM_COVERAGE_CANARY: parent_upscale
-  packedIndirectState.xyzw = input.xyzw;
-  normalDecodeState.xyzw = packedIndirectState.xyzw;
-  centerDepthState.xyz = Decode();
-  neighborhoodDepthA.xyz = Position();
-  neighborhoodDepthB.xyz = neighborhoodDepthA.xyz;
-  normalDecodeState.xyz = neighborhoodDepthB.xyz + neighborhoodDepthA.xyz;
-  packedIndirectState.yzw = Filter();
-  packedIndirectState.xyz = packedIndirectState.yzw / packedIndirectState.xxx;
+BINDINGS = """
+// SM_ENTRY_POINTS mainPS
+// SM_BINDINGS_BEGIN
+cbuffer CB_PROJECTION : register(b5)
+{
+    float4 cb_vNearFarViewCorner : packoffset(c49);
+    float2 cb_vContainerPixelSize : packoffset(c51.z);
+    float2 cb_vRenderScale : packoffset(c53);
+    float2 cb_vUvLimitMipDown : packoffset(c55);
 }
-"""
-
-    lifted = _lift_typed_cascade_vectors(source)
-
-    assert "float4 parentDepths, filterParameters;" in lifted
-    assert "float3 centerIndirect, centerPosition, viewDirection" in lifted
-    assert "filteredIndirect = cascadeIndirect / packedIndirectState.xxx" in lifted
-    assert ".xyz" not in lifted
-
-
-def test_weighted_gather_cluster_becomes_one_typed_contribution() -> None:
-    source = """  // Decode the gathered 6:5:5 indirect-light words.
-  colorState.xyz = DecodeCascadeIndirect((uint)packedState.x);
-  sampleOne.xyz = DecodeCascadeIndirect((uint)packedState.y);
-  sampleTwo.xyz = DecodeCascadeIndirect((uint)packedState.z);
-  sampleThree.xyz = DecodeCascadeIndirect((uint)packedState.w);
-  weights.xyzw = float4(0.25,0.25,0.25,0.25) * rawWeights.xyzw;
-  weightSum.x = weights.x + weights.y;
-  weightSum.x = rawWeights.z * 0.25 + weightSum.x;
-  weightSum.x = rawWeights.w * 0.25 + weightSum.x;
-  totalWeight.x = weightSum.x + totalWeight.x;
-  scratch.xyz = weights.yyy * sampleOne.xyz;
-  scratch.xyz = colorState.xyz * weights.xxx + scratch.xyz;
-  nextScratch.xyz = sampleTwo.xyz * weights.zzz + scratch.xyz;
-  nextScratch.xyz = sampleThree.xyz * weights.www + nextScratch.xyz;
-  totalColor.xyz = nextScratch.xyz + totalColor.xyz;
-"""
-
-    lifted = _lift_cascade_quad_contributions(source)
-
-    assert "CascadeContribution filteredNeighborhood0" in lifted
-    assert "ResolveCascadeContribution(" in lifted
-    assert "(uint4)packedState, rawWeights.xyzw);" in lifted
-    assert "totalWeight.x = filteredNeighborhood0.weight + totalWeight.x;" in lifted
-    assert "totalColor.xyz = filteredNeighborhood0.indirect + totalColor.xyz;" in lifted
-    assert "DecodeCascadeIndirect" not in lifted
-
-
-def test_bilateral_lift_accepts_a_separate_combined_scratch_register() -> None:
-    source = """  distance.xyzw = deltaY.xyzw * deltaY.xyzw;
-  distance.xyzw = deltaX.xyzw * deltaX.xyzw + distance.xyzw;
-  distance.xyzw = deltaZ.xyzw * deltaZ.xyzw + distance.xyzw;
-  distance.xyzw = sqrt(distance.xyzw);
-  accepted.xyzw = cmp(filterState.yyyy >= distance.xyzw);
-  accepted.xyzw = accepted.xyzw ? float4(1,1,1,1) : 0;
-  inverse.xyzw = max(float4(0.00100000005,0.00100000005,0.00100000005,0.00100000005), distance.xyzw);
-  inverse.xyzw = rcp(inverse.xyzw);
-  deltaX.xyzw = inverse.xyzw * deltaX.xyzw;
-  deltaY.xyzw = inverse.xyzw * deltaY.xyzw;
-  deltaY.xyzw = deltaY.xyzw * -planeState.zzzz;
-  planeWeight.xyzw = deltaX.xyzw * -planeState.yyyy + deltaY.xyzw;
-  deltaZ.xyzw = inverse.xyzw * deltaZ.xyzw;
-  planeWeight.xyzw = saturate(deltaZ.xyzw * -planeState.wwww + planeWeight.xyzw);
-  planeWeight.xyzw = float4(1,1,1,1) + -planeWeight.xyzw;
-  distanceWeight.xyzw = distance.xyzw * filterState.wwww;
-  distanceWeight.xyzw = min(float4(1,1,1,1), distanceWeight.xyzw);
-  distanceWeight.xyzw = float4(1,1,1,1) + -distanceWeight.xyzw;
-  planeWeight.xyzw = -planeWeight.xyzw * planeWeight.xyzw + float4(1,1,1,1);
-  distanceWeight.xyzw = distanceWeight.xyzw * distanceWeight.xyzw;
-  planeWeight.xyzw = distanceWeight.xyzw * planeWeight.xyzw;
-  planeWeight.xyzw = planeWeight.xyzw * accepted.xyzw;
-"""
-
-    lifted = _lift_bilateral_weights(source)
-
-    assert "ComputeCascadeBilateralWeights(" in lifted
-    assert "deltaX.xyzw, deltaY.xyzw, deltaZ.xyzw" in lifted
-    assert "-planeState.y, -planeState.z, -planeState.w" in lifted
-    assert "filterState.y, filterState.w" in lifted
-
-
-def test_repeated_weight_and_indirect_additions_become_one_accumulation() -> None:
-    source = """  totalWeight.x = contribution.weight + totalWeight.x;
-  totalIndirect.xyz = contribution.indirect + totalIndirect.xyz;
-"""
-
-    lifted = _lift_cascade_accumulations(source)
-
-    assert lifted == """  AccumulateCascadeContribution(
-      totalWeight.x, totalIndirect.xyz, contribution);
+cbuffer Level : register(b0) { uint cb_uLevel : packoffset(c0); }
+cbuffer Hdr : register(b9) { struct { float fMaxDepth; } cb_hdr : packoffset(c5); }
+Texture2D<float2> tSsgi : register(t0);
+Texture2D<float2> tNormal : register(t1);
+Texture2D<float> tHzb : register(t2);
+Texture2D<float2> tSsgiUp : register(t3);
+SamplerState PointClampClamp_s : register(s1);
+SamplerState LinearClampClamp_s : register(s6);
+// SM_BINDINGS_END
 """
 
 
-def test_gather_depth_filter_and_decode_become_one_neighborhood_call() -> None:
-    source = """  packed.xyzw = tSsgi.Gather(PointClampClamp_s, sampleUv.xy).xyzw;
-  depth.xyzw = tSsgi.GatherGreen(PointClampClamp_s, sampleUv.xy).xyzw;
-  depth.xyzw = depth.xyzw * depth.xyzw;
-  depth.xyzw = depth.xyzw * depthState.xxxx + float4(0.100000001,0.100000001,0.100000001,0.100000001);
-  deltaX.xyzw = rays.xxxx * depth.xyzw + -center.xxxx;
-  deltaY.xyzw = rays.yyyy * depth.xyzw + -center.yyyy;
-  deltaZ.xyzw = -depth.xyzw + -center.zzzz;
-  // Plane- and distance-aware neighborhood rejection.
-  weights.xyzw = ComputeCascadeBilateralWeights(
-      deltaX.xyzw, deltaY.xyzw, deltaZ.xyzw,
-      plane.x, plane.y, plane.z,
-      limits.x, limits.y);
-  packedWords.xyzw = packed.xyzw * float4(65535,65535,65535,65535) + float4(0.5,0.5,0.5,0.5);
-  packedWords.xyzw = (uint4)packedWords.xyzw;
-  CascadeContribution contribution = ResolveCascadeContribution(
-      (uint4)packedWords, weights.xyzw);
-"""
-
-    lifted = _lift_cascade_neighborhood_gathers(source)
-
-    assert "CascadeFilterContext cascadeFilterContext" in lifted
-    assert "GatherCascadeNeighborhood(" in lifted
-    assert "tSsgi, PointClampClamp_s, sampleUv.xy" in lifted
-    assert "rays.xxxx, rays.yyyy, cascadeFilterContext" in lifted
-    assert "ComputeCascadeBilateralWeights" not in lifted
-    assert "GatherGreen" not in lifted
+def cascade_source(*flags: str) -> str:
+    module = render_shared_module("ssgi_cascade", "\n".join((
+        FEATURE_MARKER, BINDINGS, asset("ssgi_cascade_primitives.hlsl"),
+        asset("ssgi_cascade_pixel.hlsl"),
+    )))
+    return semantic_module_variants(module, {"test": ["PIXEL_SHADER", *flags]})["test"]
 
 
-def test_neighborhoods_receive_spatial_names() -> None:
-    source = """  float2 cascadeNeighborhoodUv0 = sampleUv;
-  CascadeContribution filteredNeighborhood1 = GatherCascadeNeighborhood();
-  CascadeContribution filteredNeighborhood8 = GatherCascadeNeighborhood();
-"""
+@pytest.mark.parametrize(("flags", "textures", "name"), [
+    (["PS_DOWN_RES", "PS_FIRST"], {0, 1}, "downsample"),
+    (["PS_DOWN_RES"], {0}, "downsample"),
+    (["PS_FINAL"], {0, 1, 2}, "final_resolve"),
+    ([], {0, 3}, "parent_upscale"),
+])
+def test_cascade_stages_compile_and_retain_the_correct_filter_inputs(
+    flags: list[str], textures: set[int], name: str
+) -> None:
+    source = cascade_source(*flags)
+    assert source.count("float2 mainPS(") == 1
+    assert "State" not in source.replace("SamplerState", "")
+    assert "// SM_COVERAGE_CANARY: " + name in source
+    assert ("ComputeCascadeRangeScale" in source) == (not flags)
+    assert ("DecodeCascadeNormal" in source) == (1 in textures)
+    assert ("cb_uLevel" in source) == (textures == {0})
 
-    named = _name_cascade_neighborhoods(source)
+    compiler = D3DCompiler()
+    code = compiler.compile(source, "mainPS", "ps_5_0")
+    abi = ShaderReflector().abi(code, include_bindings=True)
+    inputs = {i["semantic"]: (i["register"], i["mask"]) for i in abi["inputs"]}
+    assert inputs["UV"] == (1, 3) and inputs["UNSCALED_UV"] == (1, 12)
+    assert [o["mask"] for o in abi["outputs"]] == [3]
+    profile = _execution(code)
+    assert set(profile["texture_slots"]) == textures
+    assert (3 in profile["texture_mips"]) == ("PS_FINAL" in flags)
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    assert set(trace.outputs) == {"SV_TARGET0.x", "SV_TARGET0.y"}
+    gathers = [node for node in graph.values if node.operation.startswith("gather4:")]
+    # Eight neighbors with separate color and depth gathers, plus the center.
+    assert len(gathers) == (17 if "PS_FINAL" in flags else 18)
 
-    assert "northWestUv" in named
-    assert "northWestContribution" in named
-    assert "southEastContribution" in named
-    assert "filteredNeighborhood" not in named
+
+def test_center_gather_accumulation_order_affects_the_color_trace_only() -> None:
+    source = cascade_source("PS_DOWN_RES", "PS_FIRST")
+    compiler = D3DCompiler()
+    graph = ValueGraph()
+
+    def trace(text):
+        code = compiler.compile(text, "mainPS", "ps_5_0")
+        return graph.trace(compiler.to_assembly(code, hex_literals=True).decode()).outputs
+
+    correct = trace(source)
+    swapped = trace(source.replace("encoded.wzxy", "encoded.wzyx"))
+    assert correct["SV_TARGET0.x"] != swapped["SV_TARGET0.x"]
+    assert correct["SV_TARGET0.y"] == swapped["SV_TARGET0.y"]
