@@ -13,6 +13,8 @@ from shader_toolchain.reconstruct import ToolchainError, verify_output
 # Mutate the specialized HLSL in memory. Selector IDs choose real permutations,
 # and the unmodified shader has to pass first on the same adapter and seed.
 WATER = "SM_SHADER_8ABE50753A1BB4A9"
+GLASS = "SM_SHADER_B54EBA9AC12E4101"
+REFRACTING_GLASS = "SM_SHADER_BBB9C071B5F3E290"
 PROBES = [
     ("third pose", "SM_SHADER_353C0AD07B4CB6C0",
      "(vertex.posePosition2 - vertex.position) * weights.z", "float3(0, 0, 0)"),
@@ -41,6 +43,22 @@ PROBES = [
     ("local probe", "SM_SHADER_F4792FD6AD16BC9F",
      "blend.local += ((weight * score) * probe.rgb) * valid;",
      "blend.local += ((weight * score) * (probe.rgb + 8.0)) * valid;"),
+    *[
+        (f"glass cascade {layer}", GLASS,
+         "float visibility = FilterCascade(coordinate, layer, cameraFade);",
+         f"float visibility = layer == {layer} ? 0.0 : FilterCascade(coordinate, layer, cameraFade);")
+        for layer in range(4)
+    ],
+    ("glass cascade transition", GLASS,
+     "lerp(adjacent, visibility, blend)", "visibility"),
+    ("glass cloud shadow", GLASS,
+     "visibility - CloudShadow(world)", "visibility"),
+    ("glass refraction", REFRACTING_GLASS,
+     "uv += offset * saturate(separation * depth);", "uv += 0.0;"),
+    ("glass depth blur", REFRACTING_GLASS,
+     "saturate(cb_glass.fDepthBlurRcp * separation)", "0.0"),
+    ("glass indirect light", GLASS,
+     "reflection += IndirectLight(input.screen.xy)", "reflection += 0.0 * IndirectLight(input.screen.xy)"),
 ]
 
 

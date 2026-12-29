@@ -97,10 +97,18 @@ void set_material_constants(
         values[14 * 4 + 1] = float(options.height);
         values[14 * 4 + 2] = 1.0f / float(options.width);
         values[14 * 4 + 3] = 1.0f / float(options.height);
+        // Cycle through all four cascades and a complete miss. Earlier
+        // layers miss on X. At the selected layer, sample both the interior
+        // and the fade into the next layer (or out of the last layer).
+        const size_t selected = (index / 4) % 5;
+        const bool border = (index / 20) % 2 != 0;
+        if (index % 7 == 0) values[85 * 4 + 2] = 1.0f;
         for (size_t i = 0; i < 4; ++i) {
             float* matrix = values + (15 + i * 4) * 4;
             std::fill_n(matrix, 16, 0.0f);
             matrix[0] = matrix[5] = matrix[10] = 0.1f / float(i + 1);
+            matrix[12] = i < selected ? 2.5f : (i == selected && border ? 0.96f : 0.5f);
+            matrix[13] = 0.5f;
             matrix[14] = 0.5f;
             matrix[15] = 1.0f;
             values[43 * 4 + i] = float(i + 1);
@@ -129,7 +137,7 @@ void fill_material_texture(
     for (size_t i = 0; i < pixels.size(); i += 4) {
         for (size_t c = 0; c < 4; ++c) {
             float value = pixels[i + c];
-            if (index % 4 == 2) value = random.unit();
+            if (index % 4 == 2 || slot == 12) value = random.unit();
             else value = 0.75f * value + 0.25f * pixels[i + (c + 1) % 4];
             pixels[i + c] = value;
         }
