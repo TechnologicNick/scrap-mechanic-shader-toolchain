@@ -284,7 +284,7 @@ struct VertexStream {
                     }
                 }
             } else if (name == "CB_DECALS_OFFSET") {
-                set_uint(0, (batch * batch_size) % 512);
+                set_uint(0, ((batch + 1) * batch_size) % 512);
             } else if (name == "cb" && layout.empty() && data.size() >= 4) {
                 // SMAA_RT_METRICS packs reciprocal and absolute dimensions.
                 data[2] = float(640 + (batch % 7) * 320);

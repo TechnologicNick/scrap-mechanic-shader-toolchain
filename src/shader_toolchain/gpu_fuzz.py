@@ -1144,7 +1144,7 @@ def fuzz_semantic_shader(
             "hzb", "godrays", "volumetric-cluster", "volumetric-lights",
             "volumetric-frame", "material", "material-laser", "material-color",
             "material-impostor", "material-layers", "particle-techniques",
-            "voxel-chunk", "voxel-materials",
+            "voxel-chunk", "voxel-materials", "decals",
         )
         for binding in constant_buffers
     ):

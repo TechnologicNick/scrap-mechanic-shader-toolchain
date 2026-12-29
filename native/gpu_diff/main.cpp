@@ -31,6 +31,7 @@ enum class ConstantProfile {
     material_color,
     material_impostor,
     material_layers,
+    decals,
     particle_techniques,
     voxel_chunk,
     voxel_materials,
@@ -233,6 +234,7 @@ ConstantProfile parse_constant_profile(const std::string& profile) {
     if (profile == "material-color") return ConstantProfile::material_color;
     if (profile == "material-impostor") return ConstantProfile::material_impostor;
     if (profile == "material-layers") return ConstantProfile::material_layers;
+    if (profile == "decals") return ConstantProfile::decals;
     if (profile == "particle-techniques") return ConstantProfile::particle_techniques;
     if (profile == "voxel-chunk") return ConstantProfile::voxel_chunk;
     if (profile == "voxel-materials") return ConstantProfile::voxel_materials;
@@ -287,6 +289,7 @@ const char* constant_profile_name(ConstantProfile profile) {
     case ConstantProfile::material_color: return "material-color";
     case ConstantProfile::material_impostor: return "material-impostor";
     case ConstantProfile::material_layers: return "material-layers";
+    case ConstantProfile::decals: return "decals";
     case ConstantProfile::particle_techniques: return "particle-techniques";
     case ConstantProfile::voxel_chunk: return "voxel-chunk";
     case ConstantProfile::voxel_materials: return "voxel-materials";

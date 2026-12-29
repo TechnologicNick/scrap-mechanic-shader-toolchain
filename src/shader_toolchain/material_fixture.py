@@ -38,6 +38,7 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
         "CB_TECH_DATA_PS": "particle-techniques",
         "CB_CHUNK": "voxel-chunk",
         "CB_VOXEL_MATERIALS": "voxel-materials",
+        "CB_DECALS": "decals",
     }
     buffers = [
         {"slot": r["bind_point"], "profile": profiles.get(r["name"], "material")}
@@ -70,6 +71,7 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
         ]} if surface else {}),
         "texture_mips": [
             4 if r["name"] in ("taReflection", "tFrame", "tWaterNormal", "taHeight")
+            or (shader.get("source_name") == "main_decals" and r["dimension"] == 5)
             or (surface and r["bind_point"] < 3) else 1
             for r in textures
         ],
@@ -101,6 +103,7 @@ def material_vertex(
 
     layout = source_name if source_name in OVERLAY_MODULES or source_name in (
         "main_particles", "main_voxel_terrain", "main_line", "main_clutter_impostor", "main_impostor",
+        "main_decals",
     ) else "material"
     if source_name in SURFACE_MODULES:
         layout = "terrain_surface"

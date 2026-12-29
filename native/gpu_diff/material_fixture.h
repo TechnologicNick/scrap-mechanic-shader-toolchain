@@ -27,6 +27,29 @@ void set_material_constants(
     const auto set_uint = [&](size_t offset, uint32_t value) {
         std::memcpy(&values[offset], &value, sizeof(value));
     };
+    if (binding.profile == ConstantProfile::decals) {
+        // Each instance spans eight registers. Keep the three layer indices
+        // in range, straddle the box boundary and sweep the atlas footprint.
+        for (size_t id = 0; id < 512; ++id) {
+            const size_t base = id * 32;
+            const float size = 0.125f + random.unit() * 0.3f;
+            values[base + 12] = size;
+            values[base + 13] = -size * 0.3f;
+            values[base + 15] = index % 4 == 2 ? 0.5f : 0.0f;
+            values[base + 16] = size * 0.3f;
+            values[base + 17] = size;
+            values[base + 22] = 0.1f;
+            values[base + 23] = 0.15f;
+            values[base + 24] = random.unit() * 0.72f;
+            values[base + 25] = random.unit() * 0.72f;
+            values[base + 26] = values[base + 27] = 1.0f / float(4 << (index % 7));
+            for (size_t axis = 0; axis < 3; ++axis) {
+                set_uint(base + 28 + axis, static_cast<uint32_t>((id + index + axis) % 6));
+            }
+            set_uint(base + 31, static_cast<uint32_t>(random.next()));
+        }
+        return;
+    }
     if (binding.profile == ConstantProfile::voxel_chunk) {
         set_voxel_chunk(values, index);
         return;

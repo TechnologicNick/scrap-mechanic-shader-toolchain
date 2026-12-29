@@ -297,6 +297,22 @@ DEBUG_DRAWER_PROBES = [
     ("debug visibility", "SM_SHADER_BA95F986B729F96C", "visibility * 0.6", "visibility * 0.2"),
 ]
 
+DECALS_PROBES = [
+    ("projected volume", "SM_SHADER_28E784F5A9C136EB",
+     "mul(cb_xViewToProjection, float4(viewPosition, position.w))", "mul(float4(viewPosition, position.w), cb_xViewToProjection)"),
+    ("decal offset", "SM_SHADER_28E784F5A9C136EB", "instanceId + cb_uDecalOffset", "instanceId"),
+    ("discard-only box", "SM_SHADER_A20E3ED55515AD92",
+     "clip(0.5 - abs(local))", "clip(0.1 - abs(local))"),
+    ("orthographic projection", "SM_SHADER_EBE65677510D9F5E",
+     "corner + cb_vViewTranslate", "corner * distance"),
+    ("atlas gradient", "SM_SHADER_5454FC9CDB594133", "* 2048.0", "* 16.0"),
+    ("atlas layer", "SM_SHADER_5454FC9CDB594133", "float3(atlasUv, layers.x)", "float3(atlasUv, 0)"),
+    ("normal frame", "SM_SHADER_D120B3A627A7FCF0", "cross(dy, normal)", "cross(normal, dy)"),
+    ("sparse material lanes", "SM_SHADER_1527231A78F79531", "ags.zy * ags.x", "ags.yz * ags.x"),
+    ("diffuse occlusion", "SM_SHADER_F7848A360D00246D",
+     "output.diffuse.rgb *= ags.x", "output.diffuse.rgb *= 1.0"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -307,6 +323,7 @@ PROBES = {
     "main_text": TEXT_PROBES,
     "main_billboard": BILLBOARD_PROBES,
     "main_debug_drawer": DEBUG_DRAWER_PROBES,
+    "main_decals": DECALS_PROBES,
 }
 
 
