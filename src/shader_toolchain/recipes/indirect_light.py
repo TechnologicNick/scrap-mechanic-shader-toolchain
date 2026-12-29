@@ -24,7 +24,6 @@ INDIRECT_PASSES = (
     "indirect_gi_resolve",
     "indirect_environment",
     "indirect_horizon",
-    "indirect_lighting",
 )
 
 
@@ -57,5 +56,5 @@ def apply_indirect_light_recipe(
 ) -> dict[str, Any] | None:
     return apply_fullscreen_recipe(
         staging, records, blobs, compiler, name="indirect_light",
-        draw=indirect_draw, includes=INDIRECT_PASSES, independent_entries=True,
+        draw=indirect_draw, includes=INDIRECT_PASSES,
     )

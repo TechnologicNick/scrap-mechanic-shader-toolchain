@@ -15,7 +15,6 @@ UPSCALE_PASSES = (
     "material_shadows",
     "indirect_upscale_spatial",
     "indirect_upscale_temporal",
-    "indirect_upscale_lighting",
 )
 
 
@@ -32,5 +31,4 @@ def apply_indirect_cascade_upscale_recipe(
             size=(16, 12),
         ),
         includes=UPSCALE_PASSES,
-        independent_entries=True,
     )

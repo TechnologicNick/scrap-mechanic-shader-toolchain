@@ -79,8 +79,8 @@ def policies():
 
 
 @pytest.fixture(scope="module")
-def variants(factored_pixels):
-    return factored_pixels(
+def variants(shared_pixels):
+    return shared_pixels(
         "indirect_cascade_upscale", policies(), UPSCALE_PASSES, BINDINGS, 163,
     )
 
@@ -88,7 +88,7 @@ def variants(factored_pixels):
 def test_cross_filter_and_shadow_policies(variants):
     for flags, source in variants.items():
         assert "State." not in source and "SM_SELECT" not in source
-        assert "#if" not in source and "void mainPS(" in source
+        assert "#if" not in source and "UpscaleTargets mainPS(" in source
         filtered = bool(flags & {"PS_AO", "PS_SSS", "PS_INDIRECT"})
         cascade = "PS_CASCADE" in flags
         history = filtered or cascade and "PS_DISABLE_CASCADE_TEMPORAL" not in flags

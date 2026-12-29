@@ -10,7 +10,6 @@ from shader_toolchain.hlsl import (
     render_factored_module,
     render_shared_module,
 )
-from shader_toolchain.recipes.fullscreen import selector_wrappers
 
 
 DEFINITIONS = {
@@ -159,18 +158,19 @@ def test_shared_module_without_marker_keeps_existing_fingerprints(tmp_path: Path
     assert "#ifdef SKINNED" in variants["lit"]
 
 
-def test_selector_edits_and_shared_edits_have_distinct_scopes(tmp_path: Path) -> None:
+def test_legacy_factored_entries_remain_editable_before_migration(tmp_path: Path) -> None:
     first, second = "SM_SHADER_0000000000000011", "SM_SHADER_0000000000000022"
     definitions = {first: ["PIXEL_SHADER", "LAYERS=0"], second: ["PIXEL_SHADER", "LAYERS=4"]}
-    header = [FEATURE_MARKER, "// SM_ENTRY_POINTS mainPS", '#include "include/common.hlsl"']
-    snippets = selector_wrappers(tmp_path, "example", definitions, header, """
-#if LAYERS
-float mainPS() : SV_Target { return SampleLayer(); }
-#else
-float mainPS() : SV_Target { return 0.0; }
-#endif
-""")
     root = tmp_path / "semantic"
+    directory = root / "include/example"
+    directory.mkdir(parents=True)
+    snippets = {}
+    for key, expr in ((first, "0.0"), (second, "SampleLayer()")):
+        (directory / f"{key}.hlsl").write_text(
+            f'{FEATURE_MARKER}\n// SM_ENTRY_POINTS mainPS\n#include "../common.hlsl"\n'
+            f"float mainPS() : SV_Target {{ return {expr}; }}\n"
+        )
+        snippets[key] = f'#include "include/example/{key}.hlsl"\n'
     common = root / "include/common.hlsl"
     common.write_text("""// SM_BINDINGS_BEGIN
 Texture2D<float> atlas : register(t0);

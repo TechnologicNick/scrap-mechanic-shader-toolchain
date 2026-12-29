@@ -124,8 +124,8 @@ def policies():
 
 
 @pytest.fixture(scope="module")
-def variants(factored_pixels):
-    return factored_pixels("indirect_light", policies(), INDIRECT_PASSES, BINDINGS, 375)
+def variants(shared_pixels):
+    return shared_pixels("indirect_light", policies(), INDIRECT_PASSES, BINDINGS, 375)
 
 
 def test_all_policies_specialize_without_register_state_or_abi_sentinels(variants):
@@ -134,7 +134,8 @@ def test_all_policies_specialize_without_register_state_or_abi_sentinels(variant
         ao = any(f.startswith("PS_SSAO_QUALITY_") for f in flags)
         rays = bool(flags & {"PS_ULTRA", "PS_SSGI"})
         cluster = "PS_REFLECTION" in flags or count > int("PS_CASCADE" in flags)
-        assert "#if" not in source and "void mainPS(" in source
+        assert "#if" not in source and "IndirectLight mainPS(" in source
+        assert ("ScreenShadows shadows : SV_Target2" in source) == bool(count)
         assert "State." not in source and "3.402823" not in source
         assert f"#define PS_SSS_COUNT {count}" in source
         assert ("TraceScreenShadow(" in source) == bool(count)
