@@ -51,7 +51,7 @@ float4 VisibleHighlight(MaterialVaryings input)
     return float4(saturate(tint.rgb + intensity), (tint.a + rim) * opacity);
 }
 
-float4 commonPS(MaterialVaryings input) : SV_Target0
+float4 VisualizeMaterial(MaterialVaryings input)
 {
     TestCoverage(input);
     float depth = tDepth.Sample(PointClampClamp_s, input.screen.xy).r;

@@ -52,7 +52,7 @@ float2 LaserRefraction(MaterialVaryings input, float3 view, float2 depths,
 }
 #endif
 
-ForwardOutput commonPS(MaterialVaryings input)
+ForwardOutput ShadeLaser(MaterialVaryings input)
 {
 #if PS_PERM_FORWARD || PS_PERM_TRANSPARANT_BEHIND
     TestSceneDepth(input.screen);

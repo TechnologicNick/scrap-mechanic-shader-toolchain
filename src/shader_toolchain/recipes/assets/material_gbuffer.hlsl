@@ -73,7 +73,7 @@ float4 PackMaterial(MaterialVaryings input, MaterialSurface surface)
 #endif
 }
 
-GBuffer commonPS(MaterialVaryings input)
+GBuffer WriteGBuffer(MaterialVaryings input)
 {
     MaterialSurface surface = ReadSurface(input);
     GBuffer output;
@@ -96,7 +96,7 @@ struct ReflectionSurface
     float2 viewNormal : SV_Target1;
 };
 
-ReflectionSurface commonPS(MaterialVaryings input)
+ReflectionSurface WriteReflectionSurface(MaterialVaryings input)
 {
 #if PS_SET_PARAMS
     float2 response = float2(cb_offset.fSpecular, cb_offset.fGloss);

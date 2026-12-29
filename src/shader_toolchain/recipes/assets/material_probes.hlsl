@@ -108,7 +108,7 @@ float3 SampleMaterialProbes(MaterialCluster cluster, float3 position, float3 ref
 }
 
 #if PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE
-ForwardOutput commonPS(MaterialVaryings input)
+ForwardOutput ShowReflection(MaterialVaryings input)
 {
     float3 color;
     if (-input.viewPosition.z < cb_cluster.fClusterMaxFarReflections)

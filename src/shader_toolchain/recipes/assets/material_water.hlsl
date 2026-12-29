@@ -19,7 +19,7 @@ float2 WaterResponse(MaterialSurface surface, float3 view)
 }
 
 #if PS_PERM_TRANSPARANT_BEHIND
-ForwardOutput commonPS(MaterialVaryings input)
+ForwardOutput ShadeWater(MaterialVaryings input)
 {
     TestSceneDepth(input.screen);
     float3 view = normalize(-input.viewPosition);
@@ -61,7 +61,7 @@ float2 WaterFrameUv(MaterialVaryings input, float3 view, float3 normal)
 #endif
 }
 
-ForwardOutput commonPS(MaterialVaryings input)
+ForwardOutput ShadeWater(MaterialVaryings input)
 {
     float3 view = normalize(-input.viewPosition);
     MaterialSurface surface = ReadSurface(input);

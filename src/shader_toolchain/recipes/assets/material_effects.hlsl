@@ -44,7 +44,7 @@ ForwardOutput LightCone(MaterialVaryings input, float3 albedo)
 }
 #endif
 
-ForwardOutput commonPS(MaterialVaryings input)
+ForwardOutput ShadeEffect(MaterialVaryings input)
 {
 #if PS_PERM_FORWARD_BEHIND && !PS_HOLOGRAM
     TestSceneDepth(input.screen);

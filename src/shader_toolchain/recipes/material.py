@@ -1,9 +1,19 @@
-"""Shared passes for the mesh material family, in HLSL dependency order."""
+"""One typed mesh pipeline shared by recovered vertex formats and render passes."""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from ..hlsl import FEATURE_MARKER
+from ..material_fixture import material_execution
+from .common import asset, emit_validated_module, ensure_asset_include
+from .material_bindings import material_bindings
 
 PIXEL_PASSES = (
     "material_features",
     "material_coverage",
-    "material_utility_passes",
     "material_normals",
     "material_visualization",
     "material_surface",
@@ -19,4 +29,69 @@ PIXEL_PASSES = (
     "material_local_lights",
     "material_water",
     "material_glass",
+    "material_pixel",
 )
+
+
+def material_source(staging: Path, source_name: str, definitions: dict[str, list[str]]) -> str:
+    """Keep both entry points in the module, with reusable helpers in include/."""
+    root = staging / "semantic" / "include"
+    root.mkdir(parents=True, exist_ok=True)
+    raw = (staging / "hlsl" / f"{source_name}.hlsl").read_text(encoding="utf-8")
+    header = f"{source_name}_bindings.hlsl"
+    (root / header).write_text(
+        material_bindings(raw, definitions), encoding="utf-8", newline="\n"
+    )
+
+    def include(name: str) -> str:
+        ensure_asset_include(staging, name + ".hlsl")
+        return f'#include "include/{name}.hlsl"'
+
+    lines = [
+        FEATURE_MARKER,
+        f'#include "include/{header}"',
+        include("material_varyings"),
+        "",
+        "#if VERTEX_SHADER",
+        include("material_vertex"),
+    ]
+    if any("VS_LASER_DISPLACEMENT" in flags for flags in definitions.values()):
+        lines.extend([
+            "#if VS_LASER_DISPLACEMENT",
+            include("material_laser_displacement"),
+            "#endif",
+        ])
+    lines.extend(["", asset(f"{source_name}_vertex.hlsl").rstrip(), "", "#elif PIXEL_SHADER"])
+    lines.extend(include(name) for name in PIXEL_PASSES if name != "material_pixel")
+    lines.extend(["", asset("material_pixel.hlsl").rstrip(), "#endif"])
+    return "\n".join(lines)
+
+
+def apply_material_recipe(
+    staging: Path,
+    records: list[dict[str, Any]],
+    blobs: list[bytes],
+    compiler: Any,
+    *,
+    source_name: str,
+    vertex_count: int,
+    pixel_count: int,
+) -> dict[str, Any] | None:
+    """Recognize the stage pair and validate every specialized entry point."""
+    shaders = [s for s in records if s["source_name"] == source_name]
+    expected = {("vertex", "mainVS"): vertex_count, ("pixel", "commonPS"): pixel_count}
+    if Counter((s["stage"], s["entry_point"]) for s in shaders) != expected:
+        return None
+    definitions = {s["selector"]: s["defines"] for s in shaders}
+    if len(definitions) != len(shaders) or any(
+        f'{s["stage"].upper()}_SHADER' not in s["defines"] for s in shaders
+    ):
+        return None
+    source = material_source(staging, source_name, definitions)
+    executions = {
+        s["selector"]: material_execution(s, blobs[s["bundle_index"]]) for s in shaders
+    }
+    return emit_validated_module(
+        staging, shaders, blobs, compiler,
+        recipe_name=source_name, shared_source=source, executions=executions,
+    )

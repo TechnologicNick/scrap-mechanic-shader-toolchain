@@ -81,7 +81,7 @@ float GlassOpacity(bool front, float highlight, float fresnel)
 #endif
 
 #if PS_PERM_TRANSPARANT_BEHIND
-ForwardOutput commonPS(MaterialVaryings input)
+ForwardOutput ShadeGlass(MaterialVaryings input)
 {
     TestSceneDepth(input.screen);
     float3 view = normalize(-input.viewPosition);
@@ -110,7 +110,7 @@ ForwardOutput commonPS(MaterialVaryings input)
     return AccumulateBehind(color, alpha, input.screen.z, surface.albedo);
 }
 #else
-ForwardOutput commonPS(MaterialVaryings input)
+ForwardOutput ShadeGlass(MaterialVaryings input)
 {
     float3 view = normalize(-input.viewPosition);
     MaterialSurface surface = ReadSurface(input);

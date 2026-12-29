@@ -1,3 +1,4 @@
+// Select the original pixel output layout. Each permutation exposes one commonPS.
 #if PS_PERM_DEPTH
 void commonPS(MaterialVaryings input)
 {
@@ -34,6 +35,41 @@ float4 commonPS(MaterialVaryings input) : SV_Target0
 #else
     float3 tool = tDif.SampleBias(LinearWrapWrap_s, input.uv, cb_fMipBias).rgb;
     return float4(tool, 1.0);
+#endif
+}
+#elif PS_PERM_VISUALIZATION
+float4 commonPS(MaterialVaryings input) : SV_Target0
+{
+    return VisualizeMaterial(input);
+}
+#elif PS_PERM_PREVIEW
+float4 commonPS(MaterialVaryings input) : SV_Target0
+{
+    return PreviewMaterial(input);
+}
+#elif PS_PERM_GBUFFER
+GBuffer commonPS(MaterialVaryings input)
+{
+    return WriteGBuffer(input);
+}
+#elif SM_REFLECTION_PASS
+ReflectionSurface commonPS(MaterialVaryings input)
+{
+    return WriteReflectionSurface(input);
+}
+#elif SM_FORWARD_PASS
+ForwardOutput commonPS(MaterialVaryings input)
+{
+#if SM_LASER_PASS
+    return ShadeLaser(input);
+#elif SM_TRANSPARENT && PS_WATER
+    return ShadeWater(input);
+#elif SM_GLASS_PASS || (PS_PERM_GFORWARD && PS_GLASS_OPAQUE)
+    return ShadeGlass(input);
+#elif PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE && PS_REFLECTION_MULTI
+    return ShowReflection(input);
+#else
+    return ShadeEffect(input);
 #endif
 }
 #endif

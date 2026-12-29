@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .main_character import apply_character_material_recipe
+from .material import apply_material_recipe
 
 
 def apply_main_part_recipe(
@@ -15,7 +15,7 @@ def apply_main_part_recipe(
     compiler: Any,
 ) -> dict[str, Any] | None:
     """Lift every main_part permutation through the shared material pipeline."""
-    return apply_character_material_recipe(
+    return apply_material_recipe(
         staging, records, blobs, compiler,
-        source_name="main_part", shader_count=1812, pixel_count=921,
+        source_name="main_part", vertex_count=891, pixel_count=921,
     )

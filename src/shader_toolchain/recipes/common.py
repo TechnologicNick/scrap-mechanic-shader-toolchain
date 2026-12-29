@@ -161,24 +161,24 @@ def emit_validated_module(
     compiler: Any,
     *,
     recipe_name: str,
-    bodies: dict[str, str],
+    bodies: dict[str, str] | None = None,
     executions: dict[str, dict[str, Any]] | None = None,
     shared_source: str | None = None,
 ) -> dict[str, Any]:
     """Emit, compile, reflect, and fingerprint one complete semantic module."""
     semantic_root = staging / "semantic"
     semantic_root.mkdir(parents=True, exist_ok=True)
-    variants = [
-        {**shader, "hlsl": bodies[shader["selector"]]} for shader in shaders
-    ]
     module_path = semantic_root / f"{recipe_name}.hlsl"
-    module_path.write_text(
-        render_shared_module(recipe_name, shared_source)
-        if shared_source is not None
-        else render_factored_module(recipe_name, variants),
-        encoding="utf-8",
-        newline="\n",
-    )
+    if shared_source is not None:
+        module = render_shared_module(recipe_name, shared_source)
+    elif bodies is not None:
+        variants = [
+            {**shader, "hlsl": bodies[shader["selector"]]} for shader in shaders
+        ]
+        module = render_factored_module(recipe_name, variants)
+    else:
+        raise ValueError(f"{recipe_name} needs a shared source or variant bodies")
+    module_path.write_text(module, encoding="utf-8", newline="\n")
     definitions = {shader["selector"]: shader["defines"] for shader in shaders}
     expanded = load_semantic_variants(module_path, semantic_root, definitions)
     metadata_dir = staging / "metadata" / "semantic-variants"
