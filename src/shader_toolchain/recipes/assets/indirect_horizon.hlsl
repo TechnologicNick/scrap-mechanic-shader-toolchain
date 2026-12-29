@@ -18,7 +18,7 @@ float3 AoViewPosition(float2 uv, uint mip, uint2 dimensions)
 {
     float2 size = float2(dimensions);
     float encoded = tAoDepth.Load(int3(uint2(uv * size), mip));
-    float depth = encoded * encoded * 499.9 + 0.1;
+    float depth = DecodeAoDepth(encoded);
     return DepthGridPosition(uv, size, depth);
 }
 

@@ -1,0 +1,33 @@
+// The ray marcher and denoiser use one channel per screen-space shadow.
+// The upscaler writes four channels so the light pass can index them by light.
+#if PS_SSS_COUNT == 1
+typedef float ScreenShadows;
+#elif PS_SSS_COUNT == 2
+typedef float2 ScreenShadows;
+#elif PS_SSS_COUNT == 3
+typedef float3 ScreenShadows;
+#elif PS_SSS_COUNT == 4
+typedef float4 ScreenShadows;
+#endif
+
+// The same specular response controls the probe blend, GI ray spread
+// and the size of the spatial filter in the full-resolution pass.
+float IndirectShininess(float2 material)
+{
+    float gloss = 1.0 - pow(abs(1.0 - material.y), 0.75);
+    float reflectivity = saturate((material.x * gloss) * 3.6);
+    return min(1.0, max(0.0, reflectivity - 0.15) * (1.0 / 0.7));
+}
+
+// Distant surfaces can tolerate more camera translation before their
+// history becomes unreliable. Both history filters use this falloff.
+float CameraStability(float depth, float cameraMotion)
+{
+    float tolerance = max(0.01, pow(max(0.01, depth), 1.5) * 0.005);
+    return 1.0 - min(1.0, cameraMotion / tolerance);
+}
+
+float NearHistoryWeight(float depth)
+{
+    return saturate((depth - 0.8) * 4.0) * 0.2 + 0.8;
+}

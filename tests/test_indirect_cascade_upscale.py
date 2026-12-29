@@ -94,7 +94,7 @@ def test_cross_filter_and_shadow_policies(variants):
         history = filtered or cascade and "PS_DISABLE_CASCADE_TEMPORAL" not in flags
         assert ("ResolveHistory(" in source) == history
         assert ("FilterCross(" in source) == filtered
-        assert ("PreviousSubsurface(" in source) == ("PS_SSS" in flags)
+        assert ("PreviousScreenShadows(" in source) == ("PS_SSS" in flags)
         assert ("ResolveIndirect(" in source) == ("PS_INDIRECT" in flags)
         assert ("VisibilityWeight(" in source) == (
             "PS_DISABLE_CASCADE_TEMPORAL" not in flags and (cascade or "PS_AO" in flags)
@@ -107,7 +107,7 @@ def test_cross_filter_and_shadow_policies(variants):
             assert "tAoDepth.Gather" in source
             assert "cb_settings.vInvScale" in source
         if cascade and "PS_SSS" in flags:
-            assert "min(light.cascade, light.sss.x)" in source
+            assert "min(light.cascade, light.shadows.x)" in source
             assert ("light.indirectAo.w -=" in source) == ("PS_AO" in flags)
 
 
@@ -141,7 +141,7 @@ def test_all_policies_compile_with_expected_bindings_and_sparse_targets(variants
         }
 
 
-def test_reordering_subsurface_history_preserves_indirect_color_and_ao(variants):
+def test_reordering_screen_shadow_history_preserves_indirect_color_and_ao(variants):
     flags = {"PIXEL_SHADER", "PS_CASCADE", "PS_CASCADE_FROM_DEPTH", "PS_AO", "PS_INDIRECT",
              "PS_SSS", "PS_SHADER_QUALITY_HIGH"}
     compiler, graph = D3DCompiler(), ValueGraph()

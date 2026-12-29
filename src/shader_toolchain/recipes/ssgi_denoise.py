@@ -17,5 +17,5 @@ def apply_ssgi_denoise_recipe(
     return apply_fullscreen_recipe(
         staging, records, blobs, compiler, name="ssgi_denoise",
         draw=FullscreenPass("ssgi-denoise", {0: "ao", 5: "projection"}, size=(12, 8)),
-        pixel_asset="ssgi_denoise",
+        includes=("ao_depth", "indirect_common"), pixel_asset="ssgi_denoise",
     )

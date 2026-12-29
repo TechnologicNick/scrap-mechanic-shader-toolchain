@@ -113,7 +113,7 @@ float SpotCookie(uint layer, float2 uv, float2 gradient, float cone)
 
 #if !PS_SHADOW_QUALITY_OFF
 float SpotShadow(uint id, float2 uv, float4 projected, float facing,
-                 float depth, float4 subsurface)
+                 float depth, float4 screenShadows)
 {
     float scale = cb_arrSpot[id].shadowProps.fScale;
     float2 size = float2(scale * cb_cluster.fShadowAtlasAspect, scale);
@@ -126,7 +126,8 @@ float SpotShadow(uint id, float2 uv, float4 projected, float facing,
     float visibility = FilterSpot(atlasUv, reference, depth);
 #endif
 #if PS_SSS
-    float mask = subsurface[cb_arrSpot[id].uSSSIndex];
+    // Each light indexes its visibility channel from the upscaled shadow mask.
+    float mask = screenShadows[cb_arrSpot[id].uSSSIndex];
     visibility = min(lerp(mask, 1.0, cb_arrSpot[id].fSSSMask), visibility);
 #endif
     return min(1.0, cb_arrSpot[id].shadowProps.fFade + visibility);
@@ -134,7 +135,7 @@ float SpotShadow(uint id, float2 uv, float4 projected, float facing,
 #endif
 
 float SpotVisibility(uint id, DeferredSurface surface, float3 neighbor,
-                     float facing, float cone, float4 subsurface)
+                     float facing, float cone, float4 screenShadows)
 {
     float4 projected = mul(cb_arrSpot[id].xClip, float4(surface.worldPosition, 1));
     projected.xyz /= projected.w;
@@ -149,12 +150,12 @@ float SpotVisibility(uint id, DeferredSurface surface, float3 neighbor,
     }
 #if !PS_SHADOW_QUALITY_OFF
     if (cb_arrSpot[id].shadowProps.fScale != 0.0)
-        cone *= SpotShadow(id, uv, projected, facing, surface.linearDepth, subsurface);
+        cone *= SpotShadow(id, uv, projected, facing, surface.linearDepth, screenShadows);
 #endif
     return cone * surface.materialVisibility;
 }
 
-void ShadeSpot(uint id, DeferredSurface surface, float3 neighbor, float4 subsurface,
+void ShadeSpot(uint id, DeferredSurface surface, float3 neighbor, float4 screenShadows,
                inout LightAccumulation lights)
 {
     float3 offset = cb_arrSpot[id].vPosition - surface.viewPosition;
@@ -169,7 +170,7 @@ void ShadeSpot(uint id, DeferredSurface surface, float3 neighbor, float4 subsurf
     float facing = dot(direction, surface.normal);
     if (surface.profile == 0 && facing < -0.25) return;
 
-    float visibility = SpotVisibility(id, surface, neighbor, facing, cone, subsurface);
+    float visibility = SpotVisibility(id, surface, neighbor, facing, cone, screenShadows);
     if (visibility > 0.0)
     {
         float fade = 1.0 - pow(max(0.01, radius), cb_arrSpot[id].fFalloffFactor);
@@ -182,10 +183,10 @@ void ShadeSpot(uint id, DeferredSurface surface, float3 neighbor, float4 subsurf
 
 void SpotLights(MaterialCluster cluster, DeferredSurface surface, inout LightAccumulation lights)
 {
-    float4 subsurface = 1.0;
+    float4 screenShadows = 1.0;
 #if PS_SSS
     if (cluster.header & cb_cluster.uSSMask)
-        subsurface = tSSS.Load(surface.pixel);
+        screenShadows = tSSS.Load(surface.pixel);
 #endif
     float3 world = surface.worldPosition;
     float3 neighbor = world + ddx_coarse(world) + ddy_coarse(world);
@@ -197,7 +198,7 @@ void SpotLights(MaterialCluster cluster, DeferredSurface surface, inout LightAcc
         while (bits)
         {
             uint id = word * 32 + TakeBit(bits) - 512;
-            ShadeSpot(id, surface, neighbor, subsurface, lights);
+            ShadeSpot(id, surface, neighbor, screenShadows, lights);
         }
     }
 }

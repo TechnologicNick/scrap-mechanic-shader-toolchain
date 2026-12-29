@@ -18,7 +18,7 @@
 struct UpscaledLight
 {
     float4 indirectAo;
-    float4 sss;
+    float4 shadows;
     float cascade;
     float edge;
     float blocked;

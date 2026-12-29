@@ -34,7 +34,7 @@ IndirectLight mainPS(float4 position : SV_Position0, float2 uv : UV0, float2 scr
 #endif
 #if SM_SCREEN_GI
     bool deferred = material.w >= 240.0 / 255.0;
-    GiHistory history = ReprojectGi(surface, ProbeShininess(material.xy));
+    GiHistory history = ReprojectGi(surface, IndirectShininess(material.xy));
 #endif
 #if SM_INDIRECT_AO || PS_SSS_COUNT
 #if SM_SCREEN_GI

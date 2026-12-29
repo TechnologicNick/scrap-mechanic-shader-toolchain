@@ -11,15 +11,8 @@ struct WeightedLight
 {
     float weight;
     float4 indirectAo;
-    float4 sss;
+    float4 shadows;
 };
-
-float MaterialEdge(float2 material)
-{
-    float response = 1.0 - pow(abs(1.0 - material.y), 0.75);
-    float edge = saturate((material.x * response) * 3.6);
-    return min(1.0, max(0.0, edge - 0.15) * (1.0 / 0.7));
-}
 
 uint CrossRadius(float depth, float edge)
 {
@@ -43,7 +36,7 @@ void AccumulateTap(int2 pixel, float bias, Footprint filter,
         float2 halfPixel = (cb_vContainerPixelSize * cb_vRenderScale) * 0.5;
         float2 uv = (float2(pixel) / cb_vTargetSize) * cb_vRenderScale + halfPixel;
         float4 encoded = tAoDepth.Gather(LinearClampClamp_s, uv);
-        float4 delta = (encoded * encoded) * 499.9 + 0.1 - filter.depth;
+        float4 delta = DecodeAoDepthQuad(encoded) - filter.depth;
         float4 error = delta * delta;
         float count = dot(float4(error < filter.variance), 1.0);
         float2 sourceUv = min(uv * cb_settings.vInvScale, cb_settings.vUvLimit);
@@ -51,7 +44,7 @@ void AccumulateTap(int2 pixel, float bias, Footprint filter,
         float4 indirectAo = tIndirect_Ao.SampleLevel(LinearClampClamp_s, sourceUv, 0);
 #endif
 #if PS_SSS
-        float4 sss = tSSS.SampleLevel(LinearClampClamp_s, sourceUv, 0);
+        float4 shadows = tSSS.SampleLevel(LinearClampClamp_s, sourceUv, 0);
 #endif
         if (count <= 3.0)
         {
@@ -61,7 +54,7 @@ void AccumulateTap(int2 pixel, float bias, Footprint filter,
             fallback.indirectAo += indirectAo * weight;
 #endif
 #if PS_SSS
-            fallback.sss += sss * weight;
+            fallback.shadows += shadows * weight;
 #endif
         }
         else
@@ -76,7 +69,7 @@ void AccumulateTap(int2 pixel, float bias, Footprint filter,
             primary.indirectAo += indirectAo * weight;
 #endif
 #if PS_SSS
-            primary.sss += sss * weight;
+            primary.shadows += shadows * weight;
 #endif
         }
     }
@@ -86,7 +79,7 @@ void FilterCross(uint2 pixel, float depth, inout UpscaledLight result)
 {
     Footprint filter;
     filter.depth = depth;
-    filter.edge = MaterialEdge(tMaterial.Load(int3(pixel, 0)).xy);
+    filter.edge = IndirectShininess(tMaterial.Load(int3(pixel, 0)).xy);
     float threshold = clamp((depth * depth) * (cb_f720To4K * -0.02 + 0.03), 0.01, 0.5);
     filter.variance = threshold * threshold;
     filter.exponent = cb_f720To4K * 8.0 + 4.0;
@@ -108,8 +101,8 @@ void FilterCross(uint2 pixel, float depth, inout UpscaledLight result)
     result.indirectAo = primary.weight > 0.0 ? primary.indirectAo / primary.weight : partial;
 #endif
 #if PS_SSS
-    float4 partialSss = fallback.weight > 0.0 ? fallback.sss / fallback.weight : 0.0;
-    result.sss = primary.weight > 0.0 ? primary.sss / primary.weight : partialSss;
+    float4 partialShadows = fallback.weight > 0.0 ? fallback.shadows / fallback.weight : 0.0;
+    result.shadows = primary.weight > 0.0 ? primary.shadows / primary.weight : partialShadows;
 #endif
 }
 #endif

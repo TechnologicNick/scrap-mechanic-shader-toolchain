@@ -57,9 +57,9 @@ UpscaledLight UpscaleLighting(uint2 pixel, float2 screenUv, float2 uv, float dep
 #endif
     // The packed path computes both components in a single vector MAD.
 #if PS_AO && !PS_INDIRECT
-    float2 coverage = float2(1.0 - light.sss.x, light.sss.x);
+    float2 coverage = float2(1.0 - light.shadows.x, light.shadows.x);
 #else
-    float2 coverage = lerp(float2(1.0, 0.0), float2(0.0, 1.0), light.sss.x);
+    float2 coverage = lerp(float2(1.0, 0.0), float2(0.0, 1.0), light.shadows.x);
 #endif
     coverage = useSurface ? coverage : float2(0.0, 1.0);
     float transmission = coverage.y;
@@ -86,7 +86,7 @@ UpscaledLight UpscaleLighting(uint2 pixel, float2 screenUv, float2 uv, float dep
     ResolveHistory(uv, view, world, light);
 #endif
 #if PS_CASCADE && PS_SSS
-    light.cascade = min(light.cascade, light.sss.x);
+    light.cascade = min(light.cascade, light.shadows.x);
 #endif
     return light;
 }
@@ -120,7 +120,7 @@ UpscaleTargets mainPS(float4 position : SV_Position0, float2 uv : UV0, float2 sc
     output.indirect = light.indirectAo.xyz;
 #endif
 #if PS_SSS
-    output.shadows = light.sss;
+    output.shadows = light.shadows;
 #endif
     return output;
 }

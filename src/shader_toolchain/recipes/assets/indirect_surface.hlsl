@@ -42,14 +42,14 @@ float ReadAoDepth(float2 uv, float mip)
 #else
     float value = tAoDepth.SampleLevel(LinearClampClamp_s, uv, mip);
 #endif
-    return value * value * 499.9 + 0.1;
+    return DecodeAoDepth(value);
 }
 
 // A large jump across the depth quad forces sampling at full resolution.
 float RelativeDepthJump(float2 uv, float depth)
 {
     float4 values = tAoDepth.Gather(LinearClampClamp_s, uv, int2(4, 4)).zwyx;
-    float4 z = values * values * 499.9 + 0.1;
+    float4 z = DecodeAoDepthQuad(values);
     float4 edges = z.wzwy - z;
     float2 largest = max(abs(edges.xz), abs(edges.yw));
     float jump = max(largest.x, largest.y) / max(0.00025, depth * 0.001);

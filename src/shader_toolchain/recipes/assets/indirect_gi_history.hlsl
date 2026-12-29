@@ -30,7 +30,7 @@ GiHistory ReprojectGi(IndirectSurface surface, float shiny)
 
     GiHistory history;
     history.volatility = tVolatile.SampleLevel(PointClampClamp_s, sampleUv, 0.0);
-    history.nearFade = saturate((surface.depth - 0.8) * 4.0) * 0.2 + 0.8;
+    history.nearFade = NearHistoryWeight(surface.depth);
     float stability = 1.0 - FourthPower(abs(history.volatility));
     if (history.volatility < 0.0)
     {

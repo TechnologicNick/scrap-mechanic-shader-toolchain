@@ -8,6 +8,8 @@ from typing import Any
 from .fullscreen import FullscreenPass, apply_fullscreen_recipe
 
 UPSCALE_PASSES = (
+    "ao_depth",
+    "indirect_common",
     "indirect_upscale_features",
     "view_position",
     "material_ground_normal",

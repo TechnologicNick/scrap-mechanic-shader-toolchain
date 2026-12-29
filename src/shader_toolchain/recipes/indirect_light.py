@@ -10,6 +10,8 @@ from .fullscreen import FullscreenPass, apply_fullscreen_recipe
 INDIRECT_PASSES = (
     "material_ground_normal",
     "view_position",
+    "ao_depth",
+    "indirect_common",
     "indirect_features",
     "material_cluster",
     "indirect_surface",

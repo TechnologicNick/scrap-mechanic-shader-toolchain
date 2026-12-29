@@ -34,14 +34,6 @@ float3 TintMetalReflection(float3 color, float3 diffuse, uint tag)
 }
 
 #if PS_PROBE_GI
-float ProbeShininess(float2 material)
-{
-    float roughness = 1.0 - material.y;
-    float gloss = 1.0 - pow(abs(roughness), 0.75);
-    float reflectivity = saturate((material.x * gloss) * 3.6);
-    return min(1.0, max(0.0, reflectivity - 0.15) * (1.0 / 0.7));
-}
-
 // Metallic and hair profiles use the original irradiance. Dark materials
 // also keep part of it, even when their albedo is close to black.
 float UntintedWeight(float4 material, float3 diffuse, uint tag, float shiny)
@@ -81,7 +73,7 @@ float4 EvaluateEnvironment(IndirectSurface surface, float4 material, float3 diff
     float matte = 1.0 - material.x;
     float specular = 1.0 - matte * matte;
 #if PS_PROBE_GI
-    float shiny = ProbeShininess(material.xy);
+    float shiny = IndirectShininess(material.xy);
     float untinted = UntintedWeight(material, diffuse, tag, shiny);
 #if SM_SCREEN_GI
     ScreenBounce bounce = ResolveScreenGi(surface, material.w, shiny, ao, history);

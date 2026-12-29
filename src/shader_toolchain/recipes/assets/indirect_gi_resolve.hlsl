@@ -8,8 +8,7 @@ float ResolveHitCache(IndirectSurface surface, GiHistory history, GiSearch searc
     estimated = lerp(near, trace.closest * (1.0 / 12.0), FourthPower(shiny));
 
     float3 cameraDelta = viewToWorld._m03_m13_m23 - cb_xPrevViewToWorld._m03_m13_m23;
-    float tolerance = max(0.01, pow(max(0.01, surface.depth), 1.5) * 0.005);
-    float still = 1.0 - min(1.0, length(cameraDelta) / tolerance);
+    float still = CameraStability(surface.depth, length(cameraDelta));
     float motion = history.volatility >= 0.0 ? still * 0.2 + 0.8 : 1.0;
     float rate = saturate(surface.depth * 0.1) * 0.139999986 + 0.069999993;
     float persistence = motion * (cb_fFrameRateScale * rate + 0.75);

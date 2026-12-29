@@ -46,6 +46,7 @@ RWStructuredBuffer<uint> sbFeedback : register(u7);
 // SM_BINDINGS_END
 
 #include "include/compute_tile.hlsl"
+#include "include/ao_depth.hlsl"
 
 groupshared float sharedDepth[256];
 #if HDR
@@ -63,11 +64,6 @@ float ViewDepth(float hardwareDepth)
     return cb_xViewToProjection._m23
         / (cb_xViewToProjection._m22 + hardwareDepth);
 #endif
-}
-
-float EncodeAoDepth(float depth)
-{
-    return sqrt(saturate((depth - 0.1) * (1.0 / 499.9)));
 }
 
 float4 LoadDepthQuad(uint2 basePixel)

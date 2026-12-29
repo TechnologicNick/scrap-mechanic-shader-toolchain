@@ -52,7 +52,9 @@ float3 ResolveIndirect(float3 current, float3 previous, float edge, float depth,
 #endif
 
 #if PS_SSS
-float4 PreviousSubsurface(float2 uv)
+// The order of lights can change between frames. Each current channel
+// selects its counterpart in the previous frame before blending.
+float4 PreviousScreenShadows(float2 uv)
 {
     float4 history = tTemporalSSS.SampleLevel(LinearClampClamp_s, uv, 0);
     uint4 channels = cb_settings.vuSSSwaps;
@@ -70,14 +72,13 @@ void ResolveHistory(float2 uv, float3 view, float3 world, inout UpscaledLight li
         float depth = -view.z;
         float nearWeight = 1.0 - saturate((length(view) - 2.0) * 0.5);
         float motion = length(viewToWorld._m03_m13_m23 - cb_xPrevViewToWorld._m03_m13_m23);
-        float threshold = max(0.01, pow(max(0.01, depth), 1.5) * 0.005);
-        float cameraStability = 1.0 - min(1.0, motion / threshold);
+        float cameraStability = CameraStability(depth, motion);
         float motionWeight = lerp(0.4, 1.0, cameraStability);
 
         float4 neighbors = tVolatile.Gather(LinearClampClamp_s, uv);
         float center = tVolatile.SampleLevel(LinearClampClamp_s, uv, 0);
 #if SM_UPSCALE_FILTER
-        float depthWeight = saturate((depth - 0.8) * 4.0) * 0.2 + 0.8;
+        float depthWeight = NearHistoryWeight(depth);
         float volatility = any(neighbors < 0.0) ? -1.0 : center;
         float stability = 1.0 - abs(volatility);
         if (volatility < 0.0)
@@ -119,17 +120,17 @@ void ResolveHistory(float2 uv, float3 view, float3 world, inout UpscaledLight li
 #endif
 #endif
 #if PS_SSS
-        float4 previousSss = PreviousSubsurface(previousUv);
+        float4 previousShadows = PreviousScreenShadows(previousUv);
 #if PS_CASCADE
-        float sssWeight = (light.blocked > 0.0001 ? 0.96 : 0.5) * historyMotion;
-        sssWeight *= stabilityWeight;
+        float shadowWeight = (light.blocked > 0.0001 ? 0.96 : 0.5) * historyMotion;
+        shadowWeight *= stabilityWeight;
 #elif PS_AO
-        float sssWeight = (historyMotion * stabilityWeight) * 0.5;
+        float shadowWeight = (historyMotion * stabilityWeight) * 0.5;
 #else
-        float sssWeight = (reproject ? motionWeight * 0.5 : 0.5) * stabilityWeight;
+        float shadowWeight = (reproject ? motionWeight * 0.5 : 0.5) * stabilityWeight;
 #endif
-        sssWeight *= min(nearWeight, depthWeight);
-        light.sss = lerp(light.sss, previousSss, sssWeight);
+        shadowWeight *= min(nearWeight, depthWeight);
+        light.shadows = lerp(light.shadows, previousShadows, shadowWeight);
 #endif
 #if PS_INDIRECT
         float3 previousLight = tTemporalIndirect.SampleLevel(LinearClampClamp_s, previousUv, 0);
