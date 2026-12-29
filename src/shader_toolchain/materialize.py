@@ -12,7 +12,7 @@ from .hlsl import FEATURE_MARKER, load_semantic_variants, render_shared_module
 from .reconstruct import ToolchainError
 from .sbc import PROFILES, skip_variant_optimization
 from .slice_hlsl import BINDINGS_BEGIN, BINDINGS_END, ENTRY_MARKER
-from .specialize_calls import SPECIALIZE_MARKER
+from .specialize_calls import LEGACY_MARKER, SPECIALIZE_MARKER
 
 
 def semantic_records(corpus: Path, source_name: str) -> list[dict[str, Any]]:
@@ -116,6 +116,7 @@ def write_semantic_source(
         body = body.replace(render_shared_module(source_name, FEATURE_MARKER), "\n", 1)
         body = body.replace(FEATURE_MARKER + "\n", "", 1)
         body = body.replace(SPECIALIZE_MARKER + "\n", "", 1)
+        body = body.replace(LEGACY_MARKER + "\n", "", 1)
         body = re.sub(rf"(?m)^{re.escape(ENTRY_MARKER)}[^\n]*\n", "", body, count=1)
     result = {
         "source_name": source_name,

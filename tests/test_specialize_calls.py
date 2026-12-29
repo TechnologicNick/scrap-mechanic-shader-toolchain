@@ -6,7 +6,7 @@ from shader_toolchain.dataflow import compare_traces
 from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
 from shader_toolchain.slice_hlsl import slice_entry_point
-from shader_toolchain.specialize_calls import SPECIALIZE_MARKER
+from shader_toolchain.specialize_calls import LEGACY_MARKER, SPECIALIZE_MARKER
 
 
 def example(body: str) -> str:
@@ -142,3 +142,66 @@ float mainPS() : SV_Target {
 }
 """)
     assert "float a = normalize(y);" in slice_entry_point(source)
+
+
+def test_expose_typed_tint_and_uv_projections_after_dead_parameter_removal():
+    source = example("""
+struct Varyings { float4 color : COLOR0; float2 uv : UV0; };
+float4 Tint(Varyings input) { return input.color; }
+float4 ReadPixel(Varyings input, float2 uv) { return float4(uv, 0, 1); }
+float4 Diffuse(Varyings input, float3 view) { return ReadPixel(input, input.uv.xy); }
+float4 mainPS(Varyings input) : SV_Target {
+    float3 view = 1;
+    return Diffuse(input, view) * Tint(input);
+}
+""")
+    current = slice_entry_point(source)
+    assert "return ReadPixel(input.uv.xy) * input.color;" in current
+    assert "Tint(" not in current and "Diffuse(" not in current
+    legacy = slice_entry_point(source.replace(SPECIALIZE_MARKER, LEGACY_MARKER))
+    assert "return Diffuse(input) * Tint(input);" in legacy
+    compiler = D3DCompiler()
+    blobs = [compiler.compile(code, "mainPS", "ps_5_0") for code in (legacy, current)]
+    assert blobs[0] == blobs[1]
+
+
+@pytest.mark.parametrize("helper,usage", [
+    ("float3 Tint(Varyings v) { return v.color; }", "Tint(v)"),
+    ("float4 Tint(Varyings v) { return v.color; }", "Tint(other)"),
+    ("float4 Tint(Varyings v) { return v.color; }", "obj.Tint(v)"),
+    ("float4 Tint(Varyings v) { return v.color; }", "Tint(// note\n v)"),
+    ("float4 Tint(Varyings v) { return Change(v.color); }", "Tint(v)"),
+    ("float4 Tint(Varyings v) { return float4(v.color); }", "Tint(v)"),
+    ("float4 Tint(Varyings v) { return v.color; }", "Tint(make(v))"),
+    ("// keep\nfloat4 Tint(Varyings v) { return v.color; }", "Tint(v)"),
+])
+def test_projection_preserves_implicit_conversions_copies_and_comments(helper, usage):
+    source = example(f"""
+struct Varyings {{ float4 color : COLOR0; }};
+float4 Change(inout float4 value) {{ value *= 2; return value; }}
+{helper}
+float4 mainPS(Varyings v) : SV_Target {{
+    return {usage};
+}}
+""")
+    simplified = slice_entry_point(source)
+    assert helper in simplified and usage in simplified
+
+
+@pytest.mark.parametrize("uncertainty", [
+    "if (v.color.x > 0) { Other v = (Other)0; return Tint(v); }",
+    "if (v.color.x > 0) { Other v; v.color = 1; return Tint(v); }",
+])
+def test_projection_skips_shadowed_arguments(uncertainty):
+    source = example(f"""
+struct Varyings {{ float4 color : COLOR0; }};
+struct Other {{ float4 color; }};
+float4 Tint(Varyings v) {{ return v.color; }}
+float4 mainPS(Varyings v) : SV_Target {{
+    {uncertainty}
+    return Tint(v);
+}}
+""")
+    simplified = slice_entry_point(source)
+    assert simplified.count("return Tint(v);") == 2
+    assert "float4 Tint(Varyings v)" in simplified

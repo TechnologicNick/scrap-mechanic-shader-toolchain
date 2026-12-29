@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterator
 from functools import lru_cache
 
-from .specialize_calls import SPECIALIZE_MARKER, specialize_helpers
+from .specialize_calls import LEGACY_MARKER, SPECIALIZE_MARKER, specialize_helpers
 
 BINDINGS_BEGIN = "// SM_BINDINGS_BEGIN"
 BINDINGS_END = "// SM_BINDINGS_END"
@@ -95,7 +95,7 @@ def _exports(declaration: str) -> frozenset[str]:
     return frozenset(names)
 
 
-def _reachable(body: str, entries: set[str], *, specialize: bool = False) -> tuple[str, set[str]]:
+def _reachable(body: str, entries: set[str], *, specialize: str = "") -> tuple[str, set[str]]:
     declarations = []
     dependencies: dict[str, set[str]] = {}
     functions = set()
@@ -126,7 +126,7 @@ def _reachable(body: str, entries: set[str], *, specialize: bool = False) -> tup
     kept = [(name, text) for name, text in declarations if name in live]
     source = "\n\n".join(text for _, text in kept)
     if specialize:
-        simplified = specialize_helpers(kept, entries)
+        simplified = specialize_helpers(kept, entries, project=specialize == SPECIALIZE_MARKER)
         if simplified != source:
             # An eliminated argument can be the last reference to a binding.
             return _reachable(simplified, entries)
@@ -149,9 +149,8 @@ def slice_entry_point(source: str) -> str:
         # The preamble can contain only comments and the recipe's feature flag.
         if any(not code.startswith("#define") for _, code in _declarations(before)):
             return source
-        body, live = _reachable(
-            body, set(entries[0].split()), specialize=SPECIALIZE_MARKER in before,
-        )
+        policy = next((m for m in (SPECIALIZE_MARKER, LEGACY_MARKER) if m in before.splitlines()), "")
+        body, live = _reachable(body, set(entries[0].split()), specialize=policy)
         # A structured UAV can reference a record type which itself contains
         # other records. HLSL declares each type before use, so a backwards
         # walk finds the transitive layout even when mainCS names only the UAV.
@@ -164,6 +163,7 @@ def slice_entry_point(source: str) -> str:
     except _Unsupported:
         return source
     # Keep compiler inputs byte-identical where specialization has no effect.
-    before = before.replace(SPECIALIZE_MARKER + "\n", "", 1)
+    if policy:
+        before = before.replace(policy + "\n", "", 1)
     header = "\n\n".join(reversed(bindings))
     return f"{before}{BINDINGS_BEGIN}\n{header}\n{BINDINGS_END}\n\n{body}\n"

@@ -12,7 +12,8 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 
 
-SPECIALIZE_MARKER = "// SM_SPECIALIZE_HELPERS 1"
+LEGACY_MARKER = "// SM_SPECIALIZE_HELPERS 1"
+SPECIALIZE_MARKER = "// SM_SPECIALIZE_HELPERS 2"
 _COMMENT = re.compile(r"//[^\n]*")
 _NAME = re.compile(r"\b[A-Za-z_]\w*")
 _DEFINITION = re.compile(r"\s*\w+\s+(\w+)\s*\(([^{}();]*)\)\s*(?::\s*\w+\s*)?\{")
@@ -28,6 +29,13 @@ _PURE = re.compile(rf"{_NUMERIC}|normalize|mul|mad|dot|lerp|length|saturate|abs|
 _CALL = re.compile(r"\b(\w+)\s*\(")
 _MUTATION = re.compile(r"\+\+|--|(?<![=<>!])=(?!=)|<<=|>>=")
 _VARIABLE = re.compile(r"(?<!\.)\b[A-Za-z_]\w*")
+_ACCESSOR = re.compile(
+    r"(\w+)\s+(\w+)\(\s*(\w+)\s+(\w+)\s*\)\s*\{\s*return\s+([^;{}\n]+);\s*\}"
+)
+_STRUCT = re.compile(r"struct\s+(\w+)\s*\{([^{}]+)\};", re.S)
+_MEMBER = re.compile(
+    r"\s*(?:nointerpolation\s+)?(\w+)\s+(\w+)\s*(?::\s*\w+)?\s*;"
+)
 
 
 @lru_cache(maxsize=4096)
@@ -171,7 +179,81 @@ def _prune_locals(text: str) -> str:
     return text
 
 
-def specialize_helpers(declarations: list[tuple[str, str]], entries: set[str]) -> str:
+def _project_accessors(
+    declarations: list[tuple[str, str]], entries: set[str],
+) -> list[tuple[str, str]]:
+    """Expose the actual fields read by wrappers left after feature selection.
+
+    Only substitute a caller's own identically named, typed record argument.
+    A float3 returning a float4 field, for instance, performs an implicit
+    conversion. It is not a transparent accessor. Never propagate a write
+    through the by-value copy or move an expression into another scope.
+    """
+    counts = Counter(name for name, _ in declarations)
+    unique = {name: _code(text) for name, text in declarations if counts[name] == 1}
+    fields = {}
+    for name, code in unique.items():
+        if record := _STRUCT.fullmatch(code.strip()):
+            fields[name] = {m[2]: m[1] for m in _MEMBER.finditer(record[2])}
+
+    replacements = {}
+    for name, text in declarations:
+        if name in entries or name not in unique:
+            continue
+        # Retain documented helpers even if their implementation is trivial.
+        match = _ACCESSOR.fullmatch(text)
+        if not match or match[3] not in fields:
+            continue
+        return_type, _, record, arg, expr = match.groups()
+        if field := re.fullmatch(rf"{arg}\.(\w+)", expr):
+            if fields[record].get(field[1]) != return_type:
+                continue
+        elif call := re.fullmatch(r"(\w+)\((.+)\)", expr):
+            callee = unique.get(call[1], "").strip()
+            target = _DEFINITION.match(callee)
+            if not target or target[1] == name or callee.split()[0] != return_type:
+                continue
+            params = target[2].split(",")
+            args = call[2].split(",")
+            if len(params) != len(args) or any(
+                not re.fullmatch(r"\s*(?:in\s+)?\w+\s+\w+\s*", param)
+                or not re.fullmatch(rf"\s*{arg}(?:\.\w+)*\s*", value)
+                for param, value in zip(params, args)
+            ):
+                continue
+        else:
+            continue
+        replacements[name] = (record, arg, expr)
+    if not replacements:
+        return declarations
+
+    result = []
+    for name, text in declarations:
+        code = _code(text)
+        definition = _DEFINITION.match(code)
+        if definition and name not in replacements:
+            params = {tuple(p.strip().split()) for p in definition[2].split(",")}
+            for helper, (record, arg, expr) in replacements.items():
+                if (record, arg) not in params or helper not in code:
+                    continue
+                # Do not substitute inside a nested scope that shadows the parameter.
+                if re.search(rf"\b\w+\s+{arg}\b\s*(?:[=;,]|\[)", code[definition.end():]):
+                    continue
+                pattern = rf"\b{helper}\(\s*{arg}\s*\)"
+                for site in reversed(list(re.finditer(pattern, code))):
+                    if code[:site.start()].rstrip().endswith((".", "::")):
+                        continue
+                    if "//" in text[site.start():site.end()]:
+                        continue
+                    text = text[:site.start()] + expr + text[site.end():]
+                code = _code(text)
+        result.append((name, text))
+    return result
+
+
+def specialize_helpers(
+    declarations: list[tuple[str, str]], entries: set[str], *, project: bool = False,
+) -> str:
     """Propagate unused arguments back through chains of small wrappers."""
     can_prune_locals = not any(_PURE.fullmatch(name) for name, _ in declarations)
     while True:
@@ -179,5 +261,7 @@ def specialize_helpers(declarations: list[tuple[str, str]], entries: set[str]) -
         if can_prune_locals:
             updated = [(name, _prune_locals(text)) for name, text in updated]
         if updated == declarations:
+            if project:
+                updated = _project_accessors(updated, entries)
             return "\n\n".join(text for _, text in updated)
         declarations = updated
