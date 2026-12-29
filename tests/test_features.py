@@ -7,8 +7,10 @@ from shader_toolchain.hlsl import (
     FEATURE_MARKER,
     hlsl_token_sha256,
     load_semantic_variants,
+    render_factored_module,
     render_shared_module,
 )
+from shader_toolchain.recipes.fullscreen import selector_wrappers
 
 
 DEFINITIONS = {
@@ -134,3 +136,43 @@ def test_shared_module_without_marker_keeps_existing_fingerprints(tmp_path: Path
     (tmp_path / "common.hlsl").write_text("#ifdef SKINNED\nskin();\n#endif\n")
     variants = load_semantic_variants(module, tmp_path, DEFINITIONS)
     assert "#ifdef SKINNED" in variants["lit"]
+
+
+def test_selector_edits_and_shared_edits_have_distinct_scopes(tmp_path: Path) -> None:
+    first, second = "SM_SHADER_0000000000000011", "SM_SHADER_0000000000000022"
+    definitions = {first: ["PIXEL_SHADER", "LAYERS=0"], second: ["PIXEL_SHADER", "LAYERS=4"]}
+    header = [FEATURE_MARKER, "// SM_ENTRY_POINTS mainPS", '#include "include/common.hlsl"']
+    snippets = selector_wrappers(tmp_path, "example", definitions, header, """
+#if LAYERS
+float mainPS() : SV_Target { return SampleLayer(); }
+#else
+float mainPS() : SV_Target { return 0.0; }
+#endif
+""")
+    root = tmp_path / "semantic"
+    common = root / "include/common.hlsl"
+    common.write_text("""// SM_BINDINGS_BEGIN
+Texture2D<float> atlas : register(t0);
+// SM_BINDINGS_END
+#if LAYERS >= 2
+float SampleLayer() { return atlas.Load(int3(0, 0, 0)); }
+#endif
+float Unused() { return 0.0; }
+""")
+    module = root / "example.hlsl"
+    module.write_text(render_factored_module("example", [
+        {"selector": key, "stage": "pixel", "entry_point": "mainPS", "defines": flags,
+         "hlsl": snippets[key]} for key, flags in definitions.items()
+    ]))
+    before = load_semantic_variants(module, root, definitions)
+    assert "atlas" not in before[first] and "atlas" in before[second]
+    assert "#define LAYERS 4" in before[second]
+    assert all("Unused" not in source and "#if" not in source for source in before.values())
+    common.write_text(common.read_text().replace("int3(0", "int3(1"))
+    changed = load_semantic_variants(module, root, definitions)
+    assert changed[first] == before[first] and changed[second] != before[second]
+    wrapper = root / "include/example" / f"{first}.hlsl"
+    wrapper.write_text(wrapper.read_text().replace("return 0.0;", "return 1.0;"))
+    after = load_semantic_variants(module, root, definitions)
+    assert after[first] != changed[first] and after[second] == changed[second]
+    assert load_semantic_variants(module, root, definitions, selector=second) == {second: after[second]}

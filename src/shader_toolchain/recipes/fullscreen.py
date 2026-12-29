@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..features import specialize_features
 from ..reflect import ShaderReflector
 from .common import asset, emit_validated_module, ensure_asset_include
 from .material_bindings import feature_header
@@ -63,6 +64,28 @@ class FullscreenPass:
         }
 
 
+def selector_wrappers(
+    staging: Path,
+    name: str,
+    definitions: dict[str, list[str]],
+    header: list[str],
+    entry: str,
+) -> dict[str, str]:
+    """Keep independently editable output signatures and share the algorithm."""
+    directory = staging / "semantic" / "include" / name
+    directory.mkdir(parents=True, exist_ok=True)
+    includes = "\n".join(header).replace('#include "include/', '#include "../')
+    bodies = {}
+    for selector, source in specialize_features(entry, definitions).items():
+        path = directory / f"{selector}.hlsl"
+        flags = " ".join(definitions[selector])
+        path.write_text(
+            f"// {flags}\n{includes}\n\n{source}", encoding="utf-8", newline="\n"
+        )
+        bodies[selector] = f'#include "include/{name}/{path.name}"\n'
+    return bodies
+
+
 def apply_fullscreen_recipe(
     staging: Path,
     records: list[dict[str, Any]],
@@ -75,6 +98,7 @@ def apply_fullscreen_recipe(
     triangle: bool = False,
     pixel_asset: str = "",
     flag: str = "",
+    independent_entries: bool = False,
 ) -> dict[str, Any] | None:
     shaders = [s for s in records if s["source_name"] == name]
     expected = {("pixel", "mainPS")}
@@ -99,14 +123,22 @@ def apply_fullscreen_recipe(
     for helper in includes:
         ensure_asset_include(staging, f"{helper}.hlsl")
         lines.append(f'#include "include/{helper}.hlsl"')
-    lines.extend(["", asset((pixel_asset or f"{name}_pixel") + ".hlsl").rstrip()])
-    if triangle:
-        lines.append("#endif")
+    pixel = asset((pixel_asset or f"{name}_pixel") + ".hlsl").rstrip()
+    bodies = None
+    if independent_entries:
+        if triangle:
+            raise ValueError("independent entries require a pixel-only module")
+        bodies = selector_wrappers(staging, name, definitions, lines, pixel)
+    else:
+        lines.extend(["", pixel])
+        if triangle:
+            lines.append("#endif")
     executions = {
         s["selector"]: draw.execution(blobs[s["bundle_index"]], triangle=triangle)
         for s in shaders if s["stage"] == "pixel"
     }
     return emit_validated_module(
         staging, shaders, blobs, compiler,
-        recipe_name=name, shared_source="\n".join(lines), executions=executions, check_traces=True,
+        recipe_name=name, bodies=bodies, shared_source=None if bodies else "\n".join(lines),
+        executions=executions, check_traces=True,
     )

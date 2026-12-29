@@ -103,6 +103,7 @@ def materialize_semantic_variant(
     if FEATURE_MARKER in body:
         # Drop the template metadata. Keep all recovered compile definitions.
         body = body.replace(render_shared_module(source_name, FEATURE_MARKER), "\n", 1)
+        body = body.replace(FEATURE_MARKER + "\n", "", 1)
         body = re.sub(rf"(?m)^{re.escape(ENTRY_MARKER)}[^\n]*\n", "", body, count=1)
     result = {
         "source_name": source_name,

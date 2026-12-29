@@ -101,10 +101,16 @@ def load_semantic_variants(
     variants = module_variants(source, definitions)
     if selector is not None:
         variants = {selector: variants[selector]}
-    return {
-        key: resolve_local_includes(body, path, root)
-        for key, body in variants.items()
-    }
+    expanded = {}
+    for key, body in variants.items():
+        body = resolve_local_includes(body, path, root)
+        # A factored module may route to a small editable entry point for
+        # each selector. Its helpers still use the original feature flags.
+        if FEATURE_MARKER in body:
+            specialized = specialize_features(body, {key: definitions[key]})[key]
+            body = _definition_preamble(definitions[key]) + slice_entry_point(specialized)
+        expanded[key] = body
+    return expanded
 
 
 def _definition_preamble(tokens: list[str]) -> str:
