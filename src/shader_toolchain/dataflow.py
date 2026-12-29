@@ -40,6 +40,7 @@ _COMMUTATIVE = frozenset("""
     add mul mad iadd imul imad umul min max and or xor eq ne ieq ine
 """.split())
 _EQUALITY_INVERSE = {"eq": "ne", "ne": "eq", "ieq": "ine", "ine": "ieq"}
+_COMPARISON_MASKS = frozenset("lt ge eq ne ilt ige ieq ine ult uge".split())
 # Integer loads use the post-swizzle W lane for the mip even for 1D/2D.
 # https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/ld--sm4---asm-
 _LOAD_LANES = {
@@ -196,6 +197,15 @@ class ValueGraph:
                 return self.intern(_EQUALITY_INVERSE[condition.operation], *condition.operands)
         if op in _COMMUTATIVE and args[0] > args[1]:
             args = (args[1], args[0], *args[2:])
+        if op == "and":
+            # Comparisons write all bits set or clear, so masking a word
+            # is equivalent to choosing between that word and positive zero.
+            # Ordinary nonzero words are only truthy for movc, not bit masks.
+            # https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/lt--sm4---asm-
+            masks = [self.values[arg].operation in _COMPARISON_MASKS for arg in args]
+            if masks[0] != masks[1]:
+                predicate, word = args if masks[0] else reversed(args)
+                return self.intern("movc", predicate, word, self.intern("0x00000000"))
         if op == "movc":
             if args[1] == args[2]:
                 return args[1]

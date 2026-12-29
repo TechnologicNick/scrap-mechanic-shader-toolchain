@@ -79,6 +79,16 @@ def test_source_modifiers_only_cancel_adjacent_negations() -> None:
     assert expected != g.trace("mov r0.x, -v0.z\nmov o0.x, -|r0.x|")
 
 
+@pytest.mark.parametrize("op", ["lt", "ieq", "uge", "ne"])
+def test_comparison_mask_clears_a_word_but_never_creates_negative_zero(op: str) -> None:
+    g = ValueGraph()
+    prefix = f"{op} r0.x, v0.x, v0.y\n"
+    masked = g.trace(prefix + "and o0.x, v1.x, r0.x")
+    assert masked == g.trace(prefix + "movc o0.x, r0.x, v1.x, l(0x00000000)")
+    assert masked != g.trace(prefix + "movc o0.x, r0.x, v1.x, l(0x80000000)")
+    assert g.trace("and o0.x, v1.x, v0.y") != g.trace("movc o0.x, v0.y, v1.x, l(0x00000000)")
+
+
 def test_repacked_signature_and_non_contiguous_mask() -> None:
     g = ValueGraph()
     a = g.trace("""\
