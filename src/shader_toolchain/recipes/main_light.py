@@ -110,5 +110,4 @@ def apply_main_light_recipe(
             )
             for shader in shaders
         },
-        check_traces=True,
     )

@@ -44,6 +44,5 @@ def apply_gui_silhouette_recipe(
         compiler,
         recipe_name="gui_silhouette",
         bodies=bodies,
-        check_traces=True,
         executions={pixel["selector"]: execution},
     )

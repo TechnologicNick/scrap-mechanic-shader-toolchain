@@ -149,5 +149,5 @@ def apply_fullscreen_recipe(
     return emit_validated_module(
         staging, shaders, blobs, compiler,
         recipe_name=name, bodies=bodies, shared_source=None if bodies else "\n".join(lines),
-        executions=executions, check_traces=True,
+        executions=executions,
     )

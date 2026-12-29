@@ -54,6 +54,5 @@ def apply_gui_recipe(
         compiler,
         recipe_name="gui",
         bodies=bodies,
-        check_traces=True,
         executions=executions,
     )

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import json
-import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -23,25 +22,6 @@ from ..hlsl import (
 from ..material_fixture import material_execution, pixel_output_layout
 from ..reflect import ShaderReflector
 from ..sbc import D3DCompiler
-
-
-def rename_register_state(
-    source: str, names: dict[int, str], *, note: str
-) -> str:
-    """Replace anonymous decompiler registers with stable domain state names."""
-    for index in sorted(names, reverse=True):
-        source = re.sub(rf"\br{index}\b", names[index], source)
-    source = re.sub(r"\bbitmask\b", "packedBitmask", source)
-    source = re.sub(r"\buiDest\b", "integerDestination", source)
-    source = re.sub(r"\bfDest\b", "floatDestination", source)
-    source = source.replace(
-        "  uint4 packedBitmask, integerDestination;\n"
-        "  float4 floatDestination;\n",
-        f"  // {note}\n"
-        "  uint4 packedBitmask, integerDestination;\n"
-        "  float4 floatDestination;\n",
-    )
-    return source
 
 
 def semantic_worker_count(task_count: int) -> int:
@@ -166,7 +146,6 @@ def emit_validated_module(
     bodies: dict[str, str] | None = None,
     executions: dict[str, dict[str, Any]] | None = None,
     shared_source: str | None = None,
-    check_traces: bool = False,
 ) -> dict[str, Any]:
     """Emit, compile, reflect, and fingerprint one complete semantic module."""
     semantic_root = staging / "semantic"
@@ -235,7 +214,7 @@ def emit_validated_module(
                 f"{recipe_name} {shader['selector']} semantic recipe changes "
                 f"runtime ABI: {changed}"
             )
-        if check_traces:
+        if shader["stage"] in ("pixel", "vertex"):
             try:
                 traces = compare_traces(blobs[shader["bundle_index"]], candidate, worker_compiler)
             except ValueError as error:
@@ -286,7 +265,7 @@ def emit_validated_module(
                 "semantic_abi_compatible": True,
             }
         )
-        if check_traces:
+        if "traced_outputs" in comparison:
             shader["semantic_traced_outputs"] = comparison["traced_outputs"]
             shader["semantic_traced_loops"] = comparison["traced_loops"]
         execution = (executions or {}).get(shader["selector"])

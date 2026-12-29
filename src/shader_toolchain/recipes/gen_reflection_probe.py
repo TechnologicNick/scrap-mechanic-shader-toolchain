@@ -55,7 +55,6 @@ def apply_gen_reflection_probe_recipe(
         blobs,
         compiler,
         recipe_name="gen_reflection_probe",
-        check_traces=True,
         shared_source=body,
         executions={
             shader["selector"]: _execution(blobs[shader["bundle_index"]])

@@ -130,5 +130,5 @@ def apply_material_recipe(
     }
     return emit_validated_module(
         staging, shaders, blobs, compiler,
-        recipe_name=source_name, shared_source=source, executions=executions, check_traces=True,
+        recipe_name=source_name, shared_source=source, executions=executions,
     )

@@ -47,7 +47,6 @@ def apply_gen_gi_ao_probe_recipe(
         blobs,
         compiler,
         recipe_name="gen_gi_ao_probe",
-        check_traces=True,
         bodies={shader["selector"]: asset("gen_gi_ao_probe_pixel.hlsl")},
         executions={shader["selector"]: execution},
     )

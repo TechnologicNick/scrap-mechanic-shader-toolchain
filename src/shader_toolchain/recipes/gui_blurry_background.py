@@ -47,6 +47,5 @@ def apply_gui_blurry_background_recipe(
         compiler,
         recipe_name="gui_blurry_background",
         bodies=bodies,
-        check_traces=True,
         executions={pixel["selector"]: execution},
     )
