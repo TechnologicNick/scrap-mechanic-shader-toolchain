@@ -37,6 +37,16 @@ struct ReflectionProps
 StructuredBuffer<Bounds> sbBounds : register(t0);
 RWStructuredBuffer<ReflectionProps> sbProps : register(u0);
 
+float LargestExtent(float3 extent)
+{
+    return max(max(extent.x, extent.y), extent.z);
+}
+
+float SmallestExtent(float3 extent)
+{
+    return min(min(extent.x, extent.y), extent.z);
+}
+
 [numthreads(128, 1, 1)]
 void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
@@ -49,12 +59,8 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         Bounds bounds = sbBounds[(uint)source.fSlotIndex];
         float3 boundsCenter = (bounds.vMin + bounds.vMax) * 0.5;
         float3 boundsExtents = abs(bounds.vMax - bounds.vMin) * 0.5;
-        float largestBoundsExtent = max(
-            boundsExtents.x, max(boundsExtents.y, boundsExtents.z)
-        );
-        float smallestBoundsExtent = min(
-            boundsExtents.x, min(boundsExtents.y, boundsExtents.z)
-        );
+        float largestBoundsExtent = LargestExtent(boundsExtents);
+        float smallestBoundsExtent = SmallestExtent(boundsExtents);
 
         float3 probeExtent = abs(source.vExtents);
         float3 probeMin = source.vPosition - probeExtent;
@@ -68,10 +74,8 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         output.vPosition = (clippedMin + clippedMax) * 0.5;
         output.vExtents = clippedExtents;
         output.fParallax = largestBoundsExtent < 32.0
-            && min(clippedExtents.x, min(clippedExtents.y, clippedExtents.z)) < 32.0;
-        output.fGiInfinit = max(
-            source.vExtents.x, max(source.vExtents.y, source.vExtents.z)
-        ) >= 64.0;
+            && SmallestExtent(clippedExtents) < 32.0;
+        output.fGiInfinit = LargestExtent(source.vExtents) >= 64.0;
         output.fGiEnable = smallestBoundsExtent >= 2.0;
         output.vMin = probeMin;
         output.vMax = probeMax;

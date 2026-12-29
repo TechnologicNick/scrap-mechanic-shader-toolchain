@@ -18,6 +18,8 @@ cbuffer CB_WATER_PARAMS : register(b1)
 Texture2D<float> heightField : register(t0);
 RWTexture2D<float2> encodedNormals : register(u0);
 
+static const uint wrapMask = 256 - 1;
+
 float Height(uint2 coordinate)
 {
     return heightField.Load(uint3(coordinate, 0));
@@ -27,10 +29,10 @@ float Height(uint2 coordinate)
 void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     uint2 center = dispatchThreadId.xy;
-    uint xMinus = (center.x + 255) & 255;
-    uint xPlus = (center.x + 1) & 255;
-    uint yMinus = (center.y + 255) & 255;
-    uint yPlus = (center.y + 1) & 255;
+    uint xMinus = (center.x + wrapMask) & wrapMask;
+    uint xPlus = (center.x + 1) & wrapMask;
+    uint yMinus = (center.y + wrapMask) & wrapMask;
+    uint yPlus = (center.y + 1) & wrapMask;
 
     float northWest = Height(uint2(xMinus, yMinus));
     float north = Height(uint2(center.x, yMinus));
@@ -55,8 +57,8 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     float3 normal = float3(0.0, 0.0, 4.0)
         - float3(scaledDerivative + scaledDerivative, 0.0);
     normal *= rsqrt(dot(normal, normal));
-    precise float planarMagnitude = abs(normal.x) + abs(normal.y);
-    precise float encodingDenominator = normal.z + planarMagnitude;
+    float planarMagnitude = abs(normal.x) + abs(normal.y);
+    float encodingDenominator = normal.z + planarMagnitude;
     float2 encoded = normal.xy / encodingDenominator;
     encodedNormals[center] = encoded * 0.5 + 0.5;
 }
