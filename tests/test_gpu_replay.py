@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from shader_toolchain.sbc import D3DCompiler
+from shader_toolchain.recipes.common import asset
 
 HARNESS = Path("build/gpu_diff/sm-gpu-diff.exe")
 pytestmark = pytest.mark.skipif(not HARNESS.is_file(), reason="build the D3D11 harness first")
@@ -73,3 +74,21 @@ void main(float3 p : POSITION, out float4 clip : SV_Position, out uint data : DA
     assert result["failed_case"] == 0
     assert result["replay"]["pair_differing_values"] == 7
     assert result["exact_values"] == 28
+
+
+def test_fullscreen_vertex_ids_repeat_per_triangle_and_capture_the_tail(tmp_path: Path) -> None:
+    shader = asset("fullscreen_triangle.hlsl") + """
+void main(uint id : SV_VertexID, out float4 clip : SV_Position, out float2 uv : UV0) {
+    clip = FullscreenPosition(id);
+    uv = FullscreenUv(id);
+}
+"""
+    # Only the last corner differs. Seven vertices cover two whole triangles
+    # and the first corner of a third, all without an input buffer.
+    result = run_failure(
+        tmp_path, "vertex", shader, shader.replace("float2(0.0, -1.0)", "float2(0.0, 2.0)"),
+    )
+    assert result["failed_semantic"].upper() == "UV0.Y"
+    assert result["failed_case"] == 2
+    assert result["replay"]["pair_differing_values"] == 2
+    assert result["exact_values"] == 40

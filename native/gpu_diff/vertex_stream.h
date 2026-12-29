@@ -31,6 +31,7 @@ struct VertexStream {
     UINT input_stride = 0;
     UINT output_stride = 0;
     UINT vertices_per_instance = 0;
+    bool billboard = false;
     bool spherical_impostor = false;
     bool tiled_surface = false;
     UINT first_vertex = 0;
@@ -64,6 +65,7 @@ struct VertexStream {
             const std::string name = resource.Name;
             if (name == "CB_CHUNK") terrain = true;
             if (name == "CB_LINE") vertices_per_instance = 6;
+            if (name == "CB_DECALS_OFFSET") vertices_per_instance = 1;
             if (name == "CB_IMPOSTORS") spherical_impostor = true;
             if (name == "CB_TILE_INFO") tiled_surface = true;
             if (name == "CB_CLUTTER_IMPOSTOR" || name == "CB_IMPOSTORS") vertices_per_instance = 4;
@@ -93,18 +95,32 @@ struct VertexStream {
             maps.push_back(std::move(map));
         }
         if (particles.enabled) vertices_per_instance = 4;
+        bool vertex_id = false;
         for (UINT i = 0; i < desc.InputParameters; ++i) {
             D3D11_SIGNATURE_PARAMETER_DESC param{};
             check(reflection->GetInputParameterDesc(i, &param), "GetInputParameterDesc");
+            if (param.SystemValueType == D3D_NAME_VERTEX_ID) vertex_id = true;
             if (param.SystemValueType != D3D_NAME_UNDEFINED) continue;
+            const std::string name = param.SemanticName;
+            if (name == "CD") billboard = true;
+            if (name == "RECT") vertices_per_instance = 4;
             const auto format = param.ComponentType == D3D_REGISTER_COMPONENT_UINT32
                 ? DXGI_FORMAT_R32G32B32A32_UINT
                 : param.ComponentType == D3D_REGISTER_COMPONENT_SINT32
                 ? DXGI_FORMAT_R32G32B32A32_SINT : DXGI_FORMAT_R32G32B32A32_FLOAT;
             layout.push_back({param.SemanticName, param.SemanticIndex, format, 0, input_stride,
-                vertices_per_instance ? D3D11_INPUT_PER_INSTANCE_DATA : D3D11_INPUT_PER_VERTEX_DATA,
-                vertices_per_instance ? 1u : 0u});
+                D3D11_INPUT_PER_VERTEX_DATA, 0});
             input_stride += 16;
+        }
+        // Keep generated vertex IDs within the actual corner tables. Detect
+        // the layout before assigning step rates, regardless of input order.
+        if (billboard) vertices_per_instance = 6;
+        if (vertex_id && layout.empty()) vertices_per_instance = 3;
+        if (vertices_per_instance) {
+            for (auto& field : layout) {
+                field.InputSlotClass = D3D11_INPUT_PER_INSTANCE_DATA;
+                field.InstanceDataStepRate = 1;
+            }
         }
         for (UINT i = 0; i < desc.OutputParameters; ++i) {
             D3D11_SIGNATURE_PARAMETER_DESC param{};
@@ -124,10 +140,10 @@ struct VertexStream {
             }
             output_stride += count * 4;
         }
-        if (!input_stride || !output_stride) {
-            throw std::runtime_error("expected a mesh vertex shader");
+        if ((!input_stride && !vertex_id) || !output_stride) {
+            throw std::runtime_error("expected vertex attributes or SV_VertexID and at least one output");
         }
-        inputs = buffer(input_stride * input_rows(), D3D11_BIND_VERTEX_BUFFER);
+        if (input_stride) inputs = buffer(input_stride * input_rows(), D3D11_BIND_VERTEX_BUFFER);
         if (tiled_surface) {
             // A non-indexed draw still numbers SV_VertexID from zero even
             // with a nonzero start. Use absolute grid indices for this input.
@@ -148,8 +164,10 @@ struct VertexStream {
 
     Program program(const std::vector<uint8_t>& code) const {
         Program p;
-        check(device->CreateInputLayout(layout.data(), static_cast<UINT>(layout.size()),
-              code.data(), code.size(), &p.layout), "CreateInputLayout(vertex)");
+        if (input_stride) {
+            check(device->CreateInputLayout(layout.data(), static_cast<UINT>(layout.size()),
+                  code.data(), code.size(), &p.layout), "CreateInputLayout(vertex)");
+        }
         check(device->CreateVertexShader(code.data(), code.size(), nullptr,
               &p.vertex), "CreateVertexShader(vertex)");
         // The VS blob itself supplies the stream signature. No generated GS or PS.
@@ -164,7 +182,7 @@ struct VertexStream {
         const UINT offset = 0;
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
         context->IASetInputLayout(program.layout.Get());
-        context->IASetVertexBuffers(0, 1, inputs.GetAddressOf(), &input_stride, &offset);
+        if (input_stride) context->IASetVertexBuffers(0, 1, inputs.GetAddressOf(), &input_stride, &offset);
         context->VSSetShader(program.vertex.Get(), nullptr, 0);
         context->GSSetShader(program.capture.Get(), nullptr, 0);
         context->SOSetTargets(1, stream.GetAddressOf(), &offset);
@@ -235,7 +253,7 @@ struct VertexStream {
             if (particles.enabled) {
                 particles.constants(data, name, resource.BindPoint, batch, random);
             } else if (name == "CB_TRANSFORMS" || name == "CB_BONES" || name == "CB_PROJECTION") {
-                if (name == "CB_PROJECTION" && data.size() < 12 * 16)
+                if (name == "CB_PROJECTION" && data.size() < 54 * 4)
                     throw std::runtime_error("short mesh projection buffer");
                 const size_t matrices = name == "CB_PROJECTION" ? 12 : data.size() / 16;
                 for (size_t j = 0; j < matrices; ++j) {
@@ -249,7 +267,7 @@ struct VertexStream {
                 }
                 if (name == "CB_PROJECTION") {
                     data[11] = -1.0f;
-                    if (vertices_per_instance == 6 && batch % 3 == 0) {
+                    if (vertices_per_instance == 6 && !billboard && batch % 3 == 0) {
                         // Keep the first ribbon on the view axis. Its side
                         // vector must use the camera-up fallback.
                         for (size_t j = 0; j < 16; ++j) data[32 + j] = j % 5 == 0 ? 1.0f : 0.0f;
@@ -257,7 +275,22 @@ struct VertexStream {
                     data[11 * 4 + 2] = -12.0f;
                     set_uint(51 * 4, 1920);
                     set_uint(51 * 4 + 1, 1080);
+                    data[51 * 4 + 2] = 1.0f / 1920;
+                    data[51 * 4 + 3] = 1.0f / 1080;
+                    for (int axis = 0; axis < 2; ++axis) {
+                        auto& scale = data[53 * 4 + axis];
+                        if (batch % 3 == 0) scale = 1.0f;
+                        data[53 * 4 + 2 + axis] = 1.0f / scale;
+                    }
                 }
+            } else if (name == "CB_DECALS_OFFSET") {
+                set_uint(0, (batch * batch_size) % 512);
+            } else if (name == "cb" && layout.empty() && data.size() >= 4) {
+                // SMAA_RT_METRICS packs reciprocal and absolute dimensions.
+                data[2] = float(640 + (batch % 7) * 320);
+                data[3] = data[2] * 0.5625f;
+                data[0] = 1.0f / data[2];
+                data[1] = 1.0f / data[3];
             } else if (name == "CB_PERFRAME") {
                 if (data.size() < 77 * 4) throw std::runtime_error("short mesh frame buffer");
                 data[7 * 4] = batch % 2 ? 2.0f + random.unit() * 12.0f : 3.14159265f;
@@ -317,6 +350,7 @@ struct VertexStream {
     }
 
     std::vector<uint32_t> vertices(SplitMix64& random, UINT batch) const {
+        if (!input_stride) return {};
         std::vector<uint32_t> words(input_rows() * input_stride / 4);
         const bool slant = std::any_of(layout.begin(), layout.end(), [](const auto& input) {
             return std::string(input.SemanticName) == "ORIENT";
@@ -372,7 +406,7 @@ struct VertexStream {
                     dest[0] = (sizeY << 4) | sizeZ;
                 } else if (name == "TRANSFORMINDEX_SHAKE") {
                     dest[0] = (bits() & 1023u) | (i << 10);
-                } else if ((slant && name == "COLOR") || name == "COLOR_INDEX") {
+                } else if (((slant || billboard) && name == "COLOR") || name == "COLOR_INDEX") {
                     dest[0] = bits();
                 } else if (name == "POSX" || name == "POSY" || name == "POSZ") {
                     dest[0] = bits() % 65u - 32u;
@@ -402,6 +436,17 @@ struct VertexStream {
                     std::array<float, 4> v{random.unit(), random.unit(), random.unit(), random.unit()};
                     if (name == "POSITION") {
                         v = {signed_unit() * 3, signed_unit() * 2, signed_unit() * 2, 1};
+                    } else if (name == "CD" && input.SemanticIndex == 0) {
+                        v = {signed_unit() * 3, signed_unit() * 3, signed_unit() * 3, float(i % 6)};
+                    } else if (name == "CD" && input.SemanticIndex == 1) {
+                        const float size = batch % 2 ? 2.0f : 48.0f;
+                        v = {v[0] * size, v[1] * size, float(bits() % 1024u), 0};
+                    } else if (name == "CD" && input.SemanticIndex == 3) {
+                        v = {signed_unit(), signed_unit(), 0, 0};
+                    } else if (name == "OFFSET") {
+                        v = {signed_unit(), signed_unit(), signed_unit(), 0};
+                    } else if (name == "SCALE") {
+                        v[0] = 1.0f + 32.0f * v[0];
                     } else if (name == "POSITION_A" || name == "POSITION_B") {
                         v = {signed_unit() * 4, signed_unit() * 4, signed_unit() * 3, 1};
                         if (i == 0) v = {0, 0, name == "POSITION_A" ? 0.0f : 2.0f, 1};

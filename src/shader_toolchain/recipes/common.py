@@ -20,6 +20,7 @@ from ..hlsl import (
     render_factored_module,
     render_shared_module,
 )
+from ..material_fixture import material_execution
 from ..reflect import ShaderReflector
 from ..sbc import D3DCompiler
 
@@ -289,6 +290,8 @@ def emit_validated_module(
             shader["semantic_traced_outputs"] = comparison["traced_outputs"]
             shader["semantic_traced_loops"] = comparison["traced_loops"]
         execution = (executions or {}).get(shader["selector"])
+        if execution is None and shader["stage"] == "vertex":
+            execution = material_execution(shader, blobs[shader["bundle_index"]])
         if execution:
             shader["semantic_execution"] = execution
     return {
