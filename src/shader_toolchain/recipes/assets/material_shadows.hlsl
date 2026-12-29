@@ -40,7 +40,7 @@ float CloudShadow(float3 world)
 }
 #endif
 
-#if SM_CASCADES || SM_SPOT_FILTER
+#if SM_CASCADES || SM_SPOT_FILTER || VS_SHADOWS
 #if !PS_SHADER_QUALITY_LOW
 // GatherCmp returns the bottom pair in xy and the top pair in wz. A 3x3
 // grid of these quads covers all four subpixel offsets of the shadow filter.
@@ -156,6 +156,9 @@ uint SelectCascade(float3 world, out float3 coordinate, out float2 edge)
     return p.layer;
 }
 
+#endif
+
+#if SM_CASCADES || VS_SHADOWS
 float FilterCascade(float3 coordinate, uint layer, float cameraFade)
 {
     float bias = (2.0 * float(layer) + 1.0) * cameraFade;
@@ -195,6 +198,9 @@ float FilterCascade(float3 coordinate, uint layer, float cameraFade)
 #endif
 }
 
+#endif
+
+#if SM_CASCADES
 float CascadeVisibility(float3 world, float viewZ)
 {
     float3 coordinate;

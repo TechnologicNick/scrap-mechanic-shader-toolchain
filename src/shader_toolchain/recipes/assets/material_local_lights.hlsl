@@ -10,32 +10,6 @@ struct LocalLighting
 #endif
 };
 
-#if PS_WATER
-void AmbientLights(MaterialCluster cluster, float3 viewPosition, float3 normal,
-                   float depth, inout LocalLighting lights)
-{
-    float range = cb_vInverseCameraRange.x * depth;
-    float fade = 1.0 - saturate((1.0 / 0.15) * range);
-    uint words = cluster.header & 0xffu;
-    while (words)
-    {
-        uint word = TakeBit(words);
-        uint bits = sbVoxelLightIds[cluster.firstWord + word];
-        while (bits)
-        {
-            uint id = word * 32 + TakeBit(bits);
-            float3 offset = cb_arrAmbient[id].vPosition - viewPosition;
-            float radius = saturate(length(offset) * cb_arrAmbient[id].fRcpRadius);
-            float facing = abs(dot(normalize(offset), normal)) * 0.5 + 0.5;
-            float r2 = radius * radius;
-            float intensity = (1.0 - r2 * r2) * cb_arrAmbient[id].fIntensity * fade;
-            float3 color = (facing * intensity) * cb_arrAmbient[id].vColor;
-            lights.strongest = max(lights.strongest, color);
-        }
-    }
-}
-#endif
-
 void AccumulateLight(MaterialSurface surface, float3 view, float3 direction,
                      float intensity, uint packed, inout LocalLighting lights)
 {
@@ -75,12 +49,8 @@ void PointLights(MaterialCluster cluster, MaterialSurface surface,
         while (bits)
         {
             uint id = word * 32 + TakeBit(bits) - 256;
-            float3 offset = cb_arrPoint[id].vPosition - viewPosition;
-            float distance = length(offset);
-            float3 direction = offset / max(0.001, distance);
-            float radius = saturate(distance * cb_arrPoint[id].fRcpRadius);
-            float fade = 1.0 - pow(max(0.01, radius), cb_arrPoint[id].fFalloffFactor);
-            float intensity = min(cb_arrPoint[id].fMaxIntensity, cb_arrPoint[id].fIntensity * fade);
+            float3 direction;
+            float intensity = PointIntensity(id, viewPosition, direction);
             AccumulateLight(surface, view, direction, intensity, cb_arrPoint[id].uColor, lights);
         }
     }
@@ -143,7 +113,7 @@ LocalLighting ClusterLights(MaterialVaryings input, MaterialSurface surface,
     {
         MaterialCluster cluster = FindMaterialCluster(input, depth);
 #if PS_WATER
-        AmbientLights(cluster, input.viewPosition, surface.normal, depth, lights);
+        AmbientLights(cluster, input.viewPosition, surface.normal, depth, lights.strongest);
 #endif
         PointLights(cluster, surface, input.viewPosition, view, lights);
         SpotLights(cluster, surface, input.viewPosition, view, lights);

@@ -1,3 +1,4 @@
+#if VS_LASER_DISPLACEMENT
 struct LaserMotion
 {
     float wave;
@@ -67,4 +68,5 @@ float3 LaserEmission(float3 displaced)
     float4 color = cb_laser_displacement.vDisplacementColor;
     return amount * color.rgb * color.a / max(cb_laser_displacement.fDisplacementStrength, 0.01);
 }
+#endif
 #endif

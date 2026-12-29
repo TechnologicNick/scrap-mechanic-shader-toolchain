@@ -1,4 +1,4 @@
-#if SM_DEFERRED_LIGHT || SM_CLUSTERED || (PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE && PS_REFLECTION_MULTI)
+#if SM_DEFERRED_LIGHT || SM_CLUSTERED || VS_CLUSTER_LIGHT || (PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE && PS_REFLECTION_MULTI)
 // Each voxel holds a header followed by 32 bitsets. The four bytes of the
 // header describe ambient, point, spot and reflection words respectively.
 struct MaterialCluster
@@ -21,7 +21,7 @@ MaterialCluster FindClusterByUv(float2 uv, float depth)
     return cluster;
 }
 
-#if !SM_DEFERRED_LIGHT
+#if !SM_DEFERRED_LIGHT && !SM_PARTICLES
 MaterialCluster FindMaterialCluster(MaterialVaryings input, float depth)
 {
     float2 uv = input.screen.xy;
@@ -38,4 +38,46 @@ uint TakeBit(inout uint mask)
     mask ^= 1u << bit;
     return bit;
 }
+
+#if (SM_CLUSTERED && PS_WATER) || VS_CLUSTER_LIGHT
+void AmbientLights(MaterialCluster cluster, float3 viewPosition, float3 normal,
+                   float depth, inout float3 strongest)
+{
+    float range = cb_vInverseCameraRange.x * depth;
+    float fade = 1.0 - saturate((1.0 / 0.15) * range);
+    uint words = cluster.header & 0xffu;
+    while (words)
+    {
+        uint word = TakeBit(words);
+        uint bits = sbVoxelLightIds[cluster.firstWord + word];
+        while (bits)
+        {
+            uint id = word * 32 + TakeBit(bits);
+            float3 offset = cb_arrAmbient[id].vPosition - viewPosition;
+            float radius = saturate(length(offset) * cb_arrAmbient[id].fRcpRadius);
+            float facing = dot(normalize(offset), normal);
+#if PS_WATER
+            facing = abs(facing);
+#endif
+            facing = facing * 0.5 + 0.5;
+            float r2 = radius * radius;
+            float intensity = (1.0 - r2 * r2) * cb_arrAmbient[id].fIntensity * fade;
+            float3 color = (facing * intensity) * cb_arrAmbient[id].vColor;
+            strongest = max(strongest, color);
+        }
+    }
+}
+#endif
+
+#if SM_CLUSTERED || VS_CLUSTER_LIGHT
+float PointIntensity(uint id, float3 viewPosition, out float3 direction)
+{
+    float3 offset = cb_arrPoint[id].vPosition - viewPosition;
+    float distance = length(offset);
+    direction = offset / max(0.001, distance);
+    float radius = saturate(distance * cb_arrPoint[id].fRcpRadius);
+    float fade = 1.0 - pow(max(0.01, radius), cb_arrPoint[id].fFalloffFactor);
+    return min(cb_arrPoint[id].fMaxIntensity, cb_arrPoint[id].fIntensity * fade);
+}
+#endif
 #endif

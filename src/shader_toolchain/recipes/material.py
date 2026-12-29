@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,40 +42,56 @@ CLUTTER_PASSES = (
 )
 
 
-def material_source(staging: Path, source_name: str, definitions: dict[str, list[str]]) -> str:
+@dataclass(frozen=True)
+class MeshPipeline:
+    """The last pass in each stage contains its entry point."""
+
+    varyings: str
+    vertex: tuple[str, ...]
+    pixel: tuple[str, ...]
+    pixel_entry: str = "mainPS"
+
+
+def _material_pipeline(source_name: str, features: set[str]) -> MeshPipeline:
+    vertex = ["material_fog", "material_vertex"]
+    if features & {"VS_WIND_BASE", "VS_WIND", "VS_LASER_DISPLACEMENT"}:
+        vertex.append("material_noise")
+    if "VS_WIND_BASE" in features:
+        vertex.append("material_wind")
+    if "VS_LASER_DISPLACEMENT" in features:
+        vertex.append("material_laser_displacement")
+    vertex.append(f"{source_name}_vertex")
+    return MeshPipeline(
+        "material_varyings", tuple(vertex),
+        CLUTTER_PASSES if source_name == "main_clutter" else PIXEL_PASSES,
+        "commonPS",
+    )
+
+
+def material_source(
+    staging: Path,
+    source_name: str,
+    definitions: dict[str, list[str]],
+    pipeline: MeshPipeline | None = None,
+) -> str:
     """Keep both entry points in the module, with reusable helpers in include/."""
     def include(name: str) -> str:
         ensure_asset_include(staging, name + ".hlsl")
         return f'#include "include/{name}.hlsl"'
 
     flag = "" if source_name == "main_part" else f"SM_{source_name.removeprefix('main_').upper()}"
+    if pipeline is None:
+        features = {name for flags in definitions.values() for name in flags}
+        pipeline = _material_pipeline(source_name, features)
     lines = feature_header(staging, source_name, definitions, flag=flag)
-    lines.extend([
-        include("material_varyings"),
-        "",
-        "#if VERTEX_SHADER",
-        include("material_fog"),
-        include("material_vertex"),
-    ])
-    features = {flag for flags in definitions.values() for flag in flags}
-    if features & {"VS_WIND_BASE", "VS_WIND", "VS_LASER_DISPLACEMENT"}:
-        lines.extend([
-            "#if VS_WIND_BASE || VS_WIND || VS_LASER_DISPLACEMENT || (SM_CLUTTER && TRANSFER_COLOR)",
-            include("material_noise"),
-            "#endif",
-        ])
-    if "VS_WIND_BASE" in features:
-        lines.append(include("material_wind"))
-    if "VS_LASER_DISPLACEMENT" in features:
-        lines.extend([
-            "#if VS_LASER_DISPLACEMENT",
-            include("material_laser_displacement"),
-            "#endif",
-        ])
-    lines.extend(["", asset(f"{source_name}_vertex.hlsl").rstrip(), "", "#elif PIXEL_SHADER"])
-    passes = CLUTTER_PASSES if source_name == "main_clutter" else PIXEL_PASSES
-    lines.extend(include(name) for name in passes[:-1])
-    lines.extend(["", asset(f"{passes[-1]}.hlsl").rstrip(), "#endif"])
+    lines.append(include(pipeline.varyings))
+    for condition, passes in (
+        ("#if VERTEX_SHADER", pipeline.vertex), ("#elif PIXEL_SHADER", pipeline.pixel)
+    ):
+        lines.extend(["", condition])
+        lines.extend(include(name) for name in passes[:-1])
+        lines.extend(["", asset(f"{passes[-1]}.hlsl").rstrip()])
+    lines.append("#endif")
     return "\n".join(lines)
 
 
@@ -85,6 +102,7 @@ def apply_material_recipe(
     compiler: Any,
     *,
     source_name: str,
+    pipeline: MeshPipeline | None = None,
 ) -> dict[str, Any] | None:
     """Recognize the stage pair, then check every permutation against its DXBC.
 
@@ -92,7 +110,7 @@ def apply_material_recipe(
     Selector counts alone cannot establish that the generated math is valid.
     """
     shaders = [s for s in records if s["source_name"] == source_name]
-    expected = {("vertex", "mainVS"), ("pixel", "commonPS")}
+    expected = {("vertex", "mainVS"), ("pixel", pipeline.pixel_entry if pipeline else "commonPS")}
     if {(s["stage"], s["entry_point"]) for s in shaders} != expected:
         return None
     definitions = {s["selector"]: s["defines"] for s in shaders}
@@ -100,7 +118,7 @@ def apply_material_recipe(
         f'{s["stage"].upper()}_SHADER' not in s["defines"] for s in shaders
     ):
         return None
-    source = material_source(staging, source_name, definitions)
+    source = material_source(staging, source_name, definitions, pipeline)
     executions = {
         s["selector"]: material_execution(s, blobs[s["bundle_index"]]) for s in shaders
     }

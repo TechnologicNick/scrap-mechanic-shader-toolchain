@@ -1,4 +1,4 @@
-#if (VERTEX_SHADER && TRANSFER_FOG_COLOR) || PS_LIGHT_MAP
+#if (VERTEX_SHADER && TRANSFER_FOG_COLOR) || PS_LIGHT_MAP || VS_SHADOWS
 float FogRamp(float coordinate, float start, float inverseRange, float falloff)
 {
     float t = saturate((coordinate - start) * inverseRange);
@@ -17,8 +17,11 @@ float4 MaterialFog(float height, float viewDistance)
     float vertical = FogRamp(height, cb_fogs[layer].cb_fVerticalFogStart,
         cb_fogs[layer].cb_fVerticalFogInvRange,
         max(0.01, cb_fogs[layer].cb_fVerticalFogFalloff));
+#if !SM_PARTICLES
+    vertical = saturate(vertical);
+#endif
     float4 heightFog = lerp(cb_fogs[layer].cb_vVerticalFogStartColor,
-        cb_fogs[layer].cb_vVerticalFogEndColor, saturate(vertical));
+        cb_fogs[layer].cb_vVerticalFogEndColor, vertical);
     float fade = 1.0 - saturate(viewDistance * cb_fogs[layer].cb_fVerticalFogInvFade);
     float heightWeight = (1.0 - fade * fade) * heightFog.a;
 
