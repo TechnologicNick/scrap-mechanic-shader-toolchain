@@ -92,18 +92,17 @@ def load_semantic_variants(
     dispatch tree, even when only one permutation will be compiled.
     """
     source = path.read_text(encoding="utf-8")
+    includes = _LocalIncludes(path, root)
     if SHARED_MARKER in source:
         if selector is not None:
             definitions = {selector: definitions[selector]}
-        return semantic_module_variants(
-            resolve_local_includes(source, path, root), definitions
-        )
+        return semantic_module_variants(includes.expand(source), definitions)
     variants = module_variants(source, definitions)
     if selector is not None:
         variants = {selector: variants[selector]}
     expanded = {}
     for key, body in variants.items():
-        body = resolve_local_includes(body, path, root)
+        body = includes.expand(body)
         # A factored module may route to a small editable entry point for
         # each selector. Its helpers still use the original feature flags.
         if FEATURE_MARKER in body:
@@ -420,28 +419,44 @@ def hlsl_token_sha256(source: str) -> str:
     return digest.hexdigest()
 
 
-def resolve_local_includes(
-    source: str,
-    source_path: Path,
-    root: Path,
-    _stack: frozenset[Path] | None = None,
-) -> str:
+class _LocalIncludes:
+    """Resolve shared headers once per module load, before selecting features.
+
+    Individual entry points may include the same helpers hundreds of times.
+    Cache raw expansions only for this load so a later edit is always visible.
+    """
+
+    def __init__(self, path: Path, root: Path):
+        self.module = path.resolve()
+        self.root = root.resolve()
+        self.paths: dict[Path, Path] = {}
+        self.contents: dict[Path, str] = {}
+
+    def expand(self, source: str) -> str:
+        return self._expand(source, self.module, {self.module})
+
+    def _expand(self, source: str, path: Path, stack: set[Path]) -> str:
+        def replace(match: re.Match[str]) -> str:
+            local = path.parent / match[1]
+            if local not in self.paths:
+                target = local.resolve()
+                if not target.is_relative_to(self.root):
+                    raise HlslFormatError(f"include escapes semantic root: {match[1]}")
+                if not target.is_file():
+                    raise HlslFormatError(f"semantic include does not exist: {match[1]}")
+                self.paths[local] = target
+            target = self.paths[local]
+            if target in stack:
+                raise HlslFormatError(f"cyclic semantic include: {match[1]}")
+            if target not in self.contents:
+                included = target.read_text(encoding="utf-8")
+                body = self._expand(included, target, stack | {target})
+                self.contents[target] = body.rstrip()
+            return self.contents[target]
+
+        return LOCAL_INCLUDE.sub(replace, source)
+
+
+def resolve_local_includes(source: str, source_path: Path, root: Path) -> str:
     """Inline quoted includes while preventing paths from escaping the corpus."""
-    root = root.resolve()
-    source_path = source_path.resolve()
-    stack = (_stack or frozenset()) | {source_path}
-
-    def replace(match: re.Match[str]) -> str:
-        include = (source_path.parent / match.group(1)).resolve()
-        try:
-            include.relative_to(root)
-        except ValueError as error:
-            raise HlslFormatError(f"include escapes semantic root: {match.group(1)}") from error
-        if not include.is_file():
-            raise HlslFormatError(f"semantic include does not exist: {match.group(1)}")
-        if include in stack:
-            raise HlslFormatError(f"cyclic semantic include: {match.group(1)}")
-        included = include.read_text(encoding="utf-8")
-        return resolve_local_includes(included, include, root, stack).rstrip()
-
-    return LOCAL_INCLUDE.sub(replace, source)
+    return _LocalIncludes(source_path, root).expand(source)

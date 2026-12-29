@@ -1,9 +1,12 @@
+from pathlib import Path
+
 import pytest
 
 from shader_toolchain.hlsl import (
     HlslFormatError,
     hlsl_token_sha256,
     hlsl_tokens,
+    load_semantic_variants,
     render_shared_module,
     resolve_local_includes,
     semantic_module_variants,
@@ -88,3 +91,36 @@ def test_local_include_resolver_rejects_cycles(tmp_path) -> None:
 
     with pytest.raises(HlslFormatError, match="cyclic semantic include"):
         resolve_local_includes(module.read_text(), module, root)
+
+
+def test_includes_are_read_once_per_load_and_specialized_per_selector(tmp_path, monkeypatch):
+    module = tmp_path / "module.hlsl"
+    first, second = "SM_SHADER_0000000000000001", "SM_SHADER_0000000000000002"
+    definitions = {first: ["FEATURE"], second: []}
+    module.write_text(
+        f'#if defined({first})\n#include "a.hlsl"\n'
+        f'#elif defined({second})\n#include "b.hlsl"\n#endif\n'
+    )
+    for name in ("a", "b"):
+        (tmp_path / f"{name}.hlsl").write_text(
+            '// SM_FEATURE_MODULE 1\n#include "common.hlsl"\n' + f"{name}();\n"
+        )
+    shared = tmp_path / "common.hlsl"
+    shared.write_text("#if FEATURE\nextra();\n#endif\ncommon();\n")
+    read_text = Path.read_text
+    reads = []
+
+    def tracked(path, *args, **kwargs):
+        reads.append(path)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", tracked)
+    before = load_semantic_variants(module, tmp_path, definitions)
+    assert reads.count(shared) == 1
+    assert before[first].endswith("extra();\ncommon();\na();\n")
+    assert before[second].endswith("common();\nb();\n")
+    assert "extra();" not in before[second]
+    shared.write_text("updated();\n")
+    after = load_semantic_variants(module, tmp_path, definitions)
+    assert reads.count(shared) == 2
+    assert all("updated();" in body for body in after.values())
