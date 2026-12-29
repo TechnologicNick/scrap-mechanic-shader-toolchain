@@ -1,3 +1,5 @@
+#include "include/compute_tile.hlsl"
+
 Texture2D<float2> tNormalIn : register(t0);
 RWTexture2D<float2> tOut0 : register(u0);
 RWTexture2D<float2> tOut1 : register(u1);
@@ -26,20 +28,12 @@ float3 AverageFour(float3 a, float3 b, float3 c, float3 d)
     return normalize(sum * 0.25);
 }
 
-uint SharedIndex(uint2 coordinate)
-{
-    return coordinate.y * 32 + coordinate.x;
-}
-
 float3 ReduceShared(uint2 localCoordinate, uint stride)
 {
-    float3 topLeft = groupNormals[SharedIndex(localCoordinate)];
-    float3 topRight = groupNormals[SharedIndex(localCoordinate + uint2(stride, 0))];
-    float3 bottomLeft = groupNormals[SharedIndex(localCoordinate + uint2(0, stride))];
-    float3 bottomRight = groupNormals[
-        SharedIndex(localCoordinate + uint2(stride, stride))
-    ];
-    return AverageFour(topLeft, topRight, bottomLeft, bottomRight);
+    uint4 children = TileQuad(localCoordinate, 32, stride);
+    return AverageFour(
+        groupNormals[children.x], groupNormals[children.y],
+        groupNormals[children.z], groupNormals[children.w]);
 }
 
 [numthreads(32, 32, 1)]
@@ -48,7 +42,7 @@ void mainCS(
     uint3 groupThreadId : SV_GroupThreadID
 )
 {
-    uint2 source = dispatchThreadId.xy * 2;
+    uint2 source = uint2(float2(dispatchThreadId.xy) * 2.0);
     float3 normal = AverageFour(
         DecodeNormal(tNormalIn.Load(uint3(source, 0))),
         DecodeNormal(tNormalIn.Load(uint3(source + uint2(1, 0), 0))),
@@ -57,7 +51,7 @@ void mainCS(
     );
     tOut0[dispatchThreadId.xy] = EncodeNormal(normal);
 
-    uint sharedIndex = SharedIndex(groupThreadId.xy);
+    uint sharedIndex = groupThreadId.y * 32 + groupThreadId.x;
     groupNormals[sharedIndex] = normal;
     GroupMemoryBarrierWithGroupSync();
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module, ensure_projection_include
+from .common import asset, emit_validated_module, ensure_asset_include, ensure_projection_include
 
 
 def apply_cmp_depth_bounds_recipe(
@@ -21,6 +21,7 @@ def apply_cmp_depth_bounds_recipe(
     if len(shaders) != 6 or any(shader["stage"] != "compute" for shader in shaders):
         return None
     ensure_projection_include(staging)
+    ensure_asset_include(staging, "compute_tile.hlsl")
     bodies = {}
     executions = {}
     for shader in shaders:

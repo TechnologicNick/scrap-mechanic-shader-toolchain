@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module
+from .common import asset, emit_validated_module, ensure_asset_include
 
 
 def apply_cmp_normal_mips_recipe(
@@ -20,6 +20,7 @@ def apply_cmp_normal_mips_recipe(
     if len(shaders) != 1 or shaders[0]["entry_point"] != "mainCS":
         return None
     shader = shaders[0]
+    ensure_asset_include(staging, "compute_tile.hlsl")
     execution = {
         "kind": "compute_normal_mips",
         "width": 64,

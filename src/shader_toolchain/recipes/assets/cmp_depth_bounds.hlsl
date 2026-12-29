@@ -1,3 +1,4 @@
+#include "include/compute_tile.hlsl"
 #include "include/post_fxaa_abi.hlsl"
 
 struct BoundsFeedbackBuffer
@@ -30,33 +31,34 @@ float ReconstructAxisExtent(uint2 pixel)
     float encodedDepth = depthTexture.Load(uint3(pixel, 0));
     float viewDepth = cb_xViewToProjection._m23
         / (cb_xViewToProjection._m22 + encodedDepth);
-    float2 screen = float2(
-        mad((float)pixel.x, 0.015625, -1.0),
-        mad((float)pixel.y, -0.015625, 1.0));
+    float2 uv = float2(pixel) / 128.0;
+    uv.y = 1.0 - uv.y;
+    float2 screen = uv * 2.0 - 1.0;
     float2 viewPosition = cb_vNearFarViewCorner.zw * screen * viewDepth;
 #if defined(CS_X_0) || defined(CS_X_NEG_1)
-    float worldAxis = mad(viewToWorld._m00, viewPosition.x,
-        viewToWorld._m01 * viewPosition.y);
-    worldAxis = mad(viewToWorld._m02, -viewDepth, worldAxis);
+    float3 axis = viewToWorld._m00_m01_m02;
 #elif defined(CS_Y_4) || defined(CS_Y_NEG_5)
-    float worldAxis = mad(viewToWorld._m10, viewPosition.x,
-        viewToWorld._m11 * viewPosition.y);
-    worldAxis = mad(viewToWorld._m12, -viewDepth, worldAxis);
+    float3 axis = viewToWorld._m10_m11_m12;
 #else
-    float worldAxis = mad(viewToWorld._m20, viewPosition.x,
-        viewToWorld._m21 * viewPosition.y);
-    worldAxis = mad(viewToWorld._m22, -viewDepth, worldAxis);
+    float3 axis = viewToWorld._m20_m21_m22;
 #endif
+    float worldAxis = axis.x * viewPosition.x + axis.y * viewPosition.y;
+    worldAxis = mad(axis.z, -viewDepth, worldAxis);
     float extent = min(64.0, abs(worldAxis));
     return encodedDepth == 0.0 ? 0.0 : extent;
 }
 
-float AverageFour(float first, float second, float third, float fourth)
+float4 GatherExtents(uint2 cell, uint stride)
 {
-    float sum = first + second;
-    sum += third;
-    sum += fourth;
-    return 0.25 * sum;
+    uint4 children = TileQuad(cell, 32, stride);
+    return float4(
+        tileExtrema[children.x], tileExtrema[children.y],
+        tileExtrema[children.z], tileExtrema[children.w]);
+}
+
+float AverageFour(float4 v)
+{
+    return (v.x + v.y + v.z + v.w) * 0.25;
 }
 
 [numthreads(32, 32, 1)]
@@ -64,16 +66,17 @@ void mainCS(
     uint3 dispatchThread : SV_DispatchThreadID,
     uint3 groupThread : SV_GroupThreadID)
 {
-    uint2 tileOrigin = dispatchThread.xy * 4;
+    // One 32x32 group covers a complete 128x128 face.
+    uint2 tileOrigin = uint2(float2(dispatchThread.xy) * 4.0);
     float localMaximum = 0.5;
-    [unroll]
-    for (uint y = 0; y < 4; ++y)
+    [loop]
+    for (uint x = 0; x < 4; ++x)
     {
-        [unroll]
-        for (uint x = 0; x < 4; ++x)
+        [loop]
+        for (uint y = 0; y < 4; ++y)
         {
-            localMaximum = max(
-                localMaximum, ReconstructAxisExtent(tileOrigin + uint2(x, y)));
+            float extent = ReconstructAxisExtent(tileOrigin + uint2(x, y));
+            localMaximum = max(localMaximum, extent);
         }
     }
 
@@ -81,12 +84,11 @@ void mainCS(
     tileExtrema[sharedIndex] = localMaximum;
     GroupMemoryBarrierWithGroupSync();
 
+    // Average maxima over 8x8 patches, limiting the influence of a single outlier.
     if (all((groupThread.xy & 1) == 0))
     {
-        float reduced = max(tileExtrema[sharedIndex], tileExtrema[sharedIndex + 1]);
-        reduced = max(reduced, tileExtrema[sharedIndex + 32]);
-        reduced = max(reduced, tileExtrema[sharedIndex + 33]);
-        tileExtrema[sharedIndex] = reduced;
+        float4 v = GatherExtents(groupThread.xy, 1);
+        tileExtrema[sharedIndex] = max(max(max(v.x, v.y), v.z), v.w);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -94,21 +96,13 @@ void mainCS(
     for (uint stride = 2; stride <= 8; stride *= 2)
     {
         if (all((groupThread.xy & (stride * 2 - 1)) == 0))
-        {
-            tileExtrema[sharedIndex] = AverageFour(
-                tileExtrema[sharedIndex],
-                tileExtrema[sharedIndex + stride],
-                tileExtrema[sharedIndex + stride * 32],
-                tileExtrema[sharedIndex + stride * 33]);
-        }
+            tileExtrema[sharedIndex] = AverageFour(GatherExtents(groupThread.xy, stride));
         GroupMemoryBarrierWithGroupSync();
     }
 
     if (all(groupThread.xy == 0))
     {
-        float extent = AverageFour(
-            tileExtrema[0], tileExtrema[16],
-            tileExtrema[512], tileExtrema[528]);
+        float extent = AverageFour(GatherExtents(groupThread.xy, 16));
 #if defined(CS_X_0)
         bounds[cb_index.uIndex].maximum.x = extent;
 #elif defined(CS_X_NEG_1)
