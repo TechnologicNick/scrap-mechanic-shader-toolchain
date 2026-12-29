@@ -1,97 +1,63 @@
-#include "include/post_fxaa_abi.hlsl"
-
-SamplerState LinearWrap : register(s3);
-SamplerState LinearClamp : register(s6);
-Texture2DArray<float4> diffuseLayers : register(t0);
-Texture2DArray<float4> asgLayers : register(t1);
-Texture2DArray<float4> normalLayers : register(t2);
-Texture2DArray<float4> materialWeightsA : register(t3);
-Texture2DArray<float4> materialWeightsB : register(t4);
-
-#include "include/terrain_surface_common.hlsl"
-
-LayerSample SampleLayer(float2 worldUv, uint layer)
+struct SurfaceLayer
 {
-    LayerSample sample;
-    sample.diffuse = diffuseLayers.SampleBias(
-        LinearWrap, float3(worldUv, float(layer)), cb_fMipBias).rgb;
-    sample.asg = asgLayers.SampleBias(
-        LinearWrap, float3(worldUv, float(layer)), cb_fMipBias).yzw;
-    sample.normal = normalLayers.SampleBias(
-        LinearWrap, float3(worldUv, float(layer)), cb_fMipBias).rg;
-    return sample;
-}
-
-
-struct TerrainGBuffer
-{
-    float4 albedo : SV_Target0;
-    float2 encodedNormal : SV_Target1;
-    float4 material : SV_Target2;
+    float4 diffuse;
+    float3 asg;
+    float2 normal;
 };
 
-TerrainGBuffer mainPS(
-    float4 position : SV_Position0,
-    float2 materialUv : UV0,
-    float2 worldUv : WORLD_UV0,
-    float3 vertexColor : COLOR0,
-    nointerpolation uint tileIndex : TILE_INDEX0,
-    float4 tangentInput : TEXCOORD5,
-    float4 bitangentInput : TEXCOORD6,
-    float3 normalInput : TEXCOORD7)
+SurfaceLayer ReadLayer(float2 worldUv, uint index)
 {
-    float4 packedA = materialWeightsA.Sample(
-        LinearClamp, float3(materialUv, float(tileIndex))).zxwy;
-    float4 packedB = materialWeightsB.Sample(
-        LinearClamp, float3(materialUv, float(tileIndex))).zxwy;
-    float weightsByLayer[8] = {
-        packedA.y, packedA.w, packedA.x, packedA.z,
-        packedB.y, packedB.w, packedB.x, packedB.z,
-    };
+    float3 uv = float3(worldUv, index);
+    SurfaceLayer layer;
+#if SM_EDITOR_TERRAIN_SURFACE
+    layer.diffuse = taDif.Sample(LinearWrapWrap_s, uv);
+    layer.asg = taAsg.Sample(LinearWrapWrap_s, uv).yzw;
+    layer.normal = taNor.Sample(LinearWrapWrap_s, uv).xy;
+#else
+    layer.diffuse = taDif.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias);
+    layer.asg = taAsg.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias).yzw;
+    layer.normal = taNor.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias).xy;
+#endif
+    return layer;
+}
 
-    float3 strongestWeights;
-    uint3 strongestLayers;
-    TakeStrongest(weightsByLayer, strongestWeights.x, strongestLayers.x);
-    TakeStrongest(weightsByLayer, strongestWeights.y, strongestLayers.y);
-    TakeStrongest(weightsByLayer, strongestWeights.z, strongestLayers.z);
-    SortByLayer(strongestWeights, strongestLayers);
+float3 SurfaceNormal(TerrainSurface input, float2 encoded)
+{
+    float2 xy = encoded * (508.0 / 255.0) - 1.0;
+    float z = sqrt(max(1.0 - dot(xy, xy), 0.0));
+    float3 mapped = normalize(input.tangent) * xy.x + normalize(input.bitangent) * xy.y;
+    return normalize(normalize(input.normal) * z + mapped);
+}
 
-    float4 baseDiffuseTexture = diffuseLayers.SampleBias(
-        LinearWrap, float3(worldUv, 8.0), cb_fMipBias);
-    LayerSample baseLayer = SampleLayer(worldUv, 8u);
-    float coverage = min(1.0, 2.0 * baseDiffuseTexture.a);
-    float3 diffuse = coverage * baseLayer.diffuse;
-    float3 asg = coverage * baseLayer.asg;
-    float2 normalMap = coverage * baseLayer.normal;
+GBuffer mainPS(TerrainSurface input)
+{
+    PaintedLayer layers[3];
+    SelectPaintedLayers(input, layers);
 
-    [unroll] for (uint index = 0; index < 3; ++index)
+    // Slice 8 is the unpainted ground. Diffuse alpha controls the coverage
+    // of all three maps, including the base layer.
+    SurfaceLayer base = ReadLayer(input.worldUv, 8);
+    float coverage = min(base.diffuse.a * 2.0, 1.0);
+    float3 diffuse = coverage * base.diffuse.rgb;
+    float3 asg = coverage * base.asg;
+    float2 normal = coverage * base.normal;
+    [unroll]
+    for (uint i = 0; i < 3; ++i)
     {
-        if (strongestWeights[index] > 0.0)
+        float weight = layers[i].weight;
+        if (weight > 0.0)
         {
-            uint layer = strongestLayers[index];
-            float4 layerDiffuse = diffuseLayers.SampleBias(
-                LinearWrap, float3(worldUv, float(layer)), cb_fMipBias);
-            LayerSample sample = SampleLayer(worldUv, layer);
-            float blend = min(
-                1.0, 2.0 * strongestWeights[index] * layerDiffuse.a);
-            diffuse = lerp(diffuse, sample.diffuse, blend);
-            asg = lerp(asg, sample.asg, blend);
-            normalMap = lerp(normalMap, sample.normal, blend);
+            SurfaceLayer paint = ReadLayer(input.worldUv, layers[i].index);
+            float alpha = min(1.0, (weight * paint.diffuse.a) * 2.0);
+            diffuse = lerp(diffuse, paint.diffuse.rgb, alpha);
+            asg = lerp(asg, paint.asg, alpha);
+            normal = lerp(normal, paint.normal, alpha);
         }
     }
 
-    float2 tangentNormal = normalMap * 1.99215686 - 1.0;
-    float tangentZ = sqrt(max(0.0, 1.0 - dot(tangentNormal, tangentNormal)));
-    float3 tangent = normalize(tangentInput.xyz).zxy;
-    float3 bitangent = normalize(bitangentInput.xyz).zxy;
-    float3 normal = normalize(normalInput).zxy;
-    float3 mappedNormal = normal * tangentNormal.y;
-    mappedNormal = mad(bitangent, tangentNormal.x, mappedNormal);
-    float3 viewNormal = normalize(mad(tangent, tangentZ, mappedNormal));
-
-    TerrainGBuffer output;
-    output.albedo = float4(1.29999995 * vertexColor * diffuse, asg.y);
-    output.encodedNormal = EncodeViewNormal(viewNormal);
-    output.material = float4(asg.z, asg.x, 0.0, 0.0);
+    GBuffer output;
+    output.albedoGlow = float4((diffuse * input.color.rgb) * 1.3, asg.y);
+    output.viewNormal = EncodeViewNormal(SurfaceNormal(input, normal));
+    output.material = float4(asg.zx, 0, 0);
     return output;
 }

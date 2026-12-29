@@ -1347,7 +1347,7 @@ public:
             constants[60 * 4] = 1.0f;
             constants[60 * 4 + 1] = 1.0f;
         }
-        if (options_.fixture == "mesh-material") {
+        if (is_mesh_material(options_)) {
             set_material_constants(constants.data(), binding, case_index, options_);
         } else if (is_deferred_light(options_)) {
             set_deferred_constants(constants.data(), binding, case_index, options_);
@@ -1751,7 +1751,7 @@ private:
             sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
             sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
             sampler_description.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-            if (options_.fixture == "mesh-material" || is_deferred_light(options_)) {
+            if (is_mesh_material(options_) || is_deferred_light(options_)) {
                 if (binding.slot == 0 || binding.slot == 3 || binding.slot == 4) {
                     sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
                     if (binding.slot != 4) {
@@ -2115,7 +2115,7 @@ int main(int argc, char** argv) {
                     != options.smooth_texture_slots.end();
                 const std::string resource_pattern = smooth
                     ? fill_smooth_case(
-                        inputs[resource], options.fixture == "mesh-material"
+                        inputs[resource], is_mesh_material(options)
                             ? index + options.textures[resource].slot * 3 : index,
                         options.width, options.height,
                         texture_slices(options.textures[resource]))
@@ -2128,10 +2128,10 @@ int main(int argc, char** argv) {
                 if (resource == 0) {
                     pattern = resource_pattern;
                 }
-                if (options.fixture == "mesh-material") {
+                if (is_mesh_material(options)) {
                     pattern = "material";
                     fill_material_texture(
-                        inputs[resource], index, options.textures[resource].slot, random);
+                        inputs[resource], index, options.textures[resource].slot, random, options);
                 } else if (is_deferred_light(options)) {
                     pattern = options.fixture;
                     fill_deferred_texture(
@@ -2229,7 +2229,7 @@ int main(int argc, char** argv) {
                         break;
                     default: break;
                     }
-                    if (options.fixture == "mesh-material") {
+                    if (is_mesh_material(options)) {
                         add_material_lights(values, index);
                     } else if (is_deferred_light(options)) {
                         fill_deferred_clusters(values, index);
@@ -2274,7 +2274,7 @@ int main(int argc, char** argv) {
                 runner.update_structured_input(resource, values);
             }
             runner.update_constants(index);
-            if (index == 0 && (options.fixture == "mesh-material" || is_deferred_light(options)) && !options.warp
+            if (index == 0 && (is_mesh_material(options) || is_deferred_light(options)) && !options.warp
                 && options.stage == ShaderStage::pixel) {
                 // Prime both pipelines before collecting measurements. Some
                 // drivers switch code paths during the first few draws, even

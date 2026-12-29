@@ -8,6 +8,8 @@ from .hlsl import FEATURE_MARKER, render_shared_module, semantic_module_variants
 from .reflect import ShaderReflector
 from .sbc import D3DCompiler
 
+SURFACE_MODULES = {"main_terrain_surface", "main_editor_terrain_surface"}
+
 
 def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any]:
     abi = ShaderReflector().abi(bytecode, include_bindings=True)
@@ -46,17 +48,23 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
     buffers.append({"slot": 3, "profile": "material"})
 
     outputs = sorted(abi["outputs"], key=lambda row: row["index"])
+    surface = shader.get("source_name") in SURFACE_MODULES
     depth = bool({"PS_PERM_DEPTH", "DEPTH"}.intersection(shader["defines"]))
     components = [1] if depth else [row["mask"].bit_count() for row in outputs]
     return {
         "kind": "mesh_pixel",
-        "fixture": "mesh-material",
+        "fixture": "terrain-surface" if surface else "mesh-material",
         "vertex_harness": "mesh_material",
         "width": 8, "height": 8,
         "texture_slots": [r["bind_point"] for r in textures],
         "texture_kinds": [kinds[r["dimension"]] for r in textures],
+        **({"texture_slices": [
+            9 if r["bind_point"] < 3 else 6 if r["dimension"] == 5 else 1
+            for r in textures
+        ]} if surface else {}),
         "texture_mips": [
-            4 if r["name"] in ("taReflection", "tFrame", "tWaterNormal", "taHeight") else 1
+            4 if r["name"] in ("taReflection", "tFrame", "tWaterNormal", "taHeight")
+            or (surface and r["bind_point"] < 3) else 1
             for r in textures
         ],
         "smooth_texture_slots": [r["bind_point"] for r in textures],
@@ -88,6 +96,8 @@ def material_vertex(
     layout = source_name if source_name in (
         "main_particles", "main_voxel_terrain", "main_line", "main_clutter_impostor", "main_impostor",
     ) else "material"
+    if source_name in SURFACE_MODULES:
+        layout = "terrain_surface"
     source = asset(layout + "_varyings.hlsl") + "\n" + asset(layout + "_fixture.hlsl")
     flags = [name for name in defines if name != "PIXEL_SHADER"]
     if source_name != "main_part":

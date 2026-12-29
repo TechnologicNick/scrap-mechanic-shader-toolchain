@@ -5,6 +5,7 @@ from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.main_clutter_impostor import CLUTTER_IMPOSTOR
 from shader_toolchain.recipes.main_impostor import IMPOSTOR
 from shader_toolchain.recipes.main_line import LINE
+from shader_toolchain.recipes.main_terrain_surface import SURFACE
 from shader_toolchain.recipes.material import MeshPipeline
 from shader_toolchain.reflect import ShaderReflector, check_stage_linkage
 from shader_toolchain.sbc import D3DCompiler
@@ -109,3 +110,41 @@ SamplerState LinearClampClamp_s : register(s6);
         else:
             assert "tDitherNoise.Sample" not in ps
         assert vs.count("float2x3(") == 36
+
+
+def test_terrain_surfaces_share_the_brush_stack_but_have_distinct_weight_maps() -> None:
+    declarations = """
+cbuffer CB_PROJECTION : register(b5) {
+    float4x4 worldToView, worldToViewProjection;
+    float cb_fMipBias;
+}
+#if SM_EDITOR_TERRAIN_SURFACE
+cbuffer CB_SURFACE_INFO : register(b0) { struct { uint uWidth; float fUvScale; } cb_info; }
+Texture2D<float4> tMatA : register(t3), tMatB : register(t4);
+#else
+cbuffer CB_TILE_INFO : register(b0) {
+    struct { float2 vWorldPos; float fScale; uint uEdgeFlags; } arrTileInfo[512];
+}
+Texture2DArray<float4> taMatA : register(t3), taMatB : register(t4);
+#endif
+Texture2DArray<float4> taDif : register(t0), taAsg : register(t1), taNor : register(t2);
+SamplerState LinearWrapWrap_s : register(s3);
+SamplerState LinearClampClamp_s : register(s6);
+"""
+    compiler = D3DCompiler()
+    for module, maps in [("main_editor_terrain_surface", 1), ("main_terrain_surface", 6)]:
+        flags = ["GBUFFER", "SM_" + module.removeprefix("main_").upper()]
+        vs = stage_source(SURFACE, ["VERTEX_SHADER", *flags], declarations)
+        ps = stage_source(SURFACE, ["PIXEL_SHADER", *flags], declarations)
+        vertex = compiler.compile(vs, "mainVS", "vs_5_0")
+        pixel = compiler.compile(ps, "mainPS", "ps_5_0")
+        check_stage_linkage(vertex, pixel)
+        check_stage_linkage(material_vertex(compiler, ["PIXEL_SHADER", "GBUFFER"], module), pixel)
+        execution = material_execution(
+            {"source_name": module, "stage": "pixel", "defines": flags}, pixel
+        )
+        assert execution["texture_slices"] == [9, 9, 9, maps, maps]
+        assert execution["texture_mips"] == [4, 4, 4, 1, 1]
+        edited = ps.replace("OrderByLayer(layers[1], layers[2]);", "")
+        changed = compiler.compile(edited, "mainPS", "ps_5_0")
+        assert "SV_TARGET0.x" in compare_traces(pixel, changed, compiler).changed

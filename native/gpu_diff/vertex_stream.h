@@ -22,7 +22,7 @@ struct VertexStream {
     ID3D11DeviceContext* context;
     ParticleFixture particles;
     ComPtr<ID3D11ShaderReflection> reflection;
-    ComPtr<ID3D11Buffer> inputs, stream, staging;
+    ComPtr<ID3D11Buffer> inputs, indices, stream, staging;
     std::vector<D3D11_INPUT_ELEMENT_DESC> layout;
     std::vector<D3D11_SO_DECLARATION_ENTRY> outputs;
     std::vector<Field> fields;
@@ -32,10 +32,14 @@ struct VertexStream {
     UINT output_stride = 0;
     UINT vertices_per_instance = 0;
     bool spherical_impostor = false;
+    bool tiled_surface = false;
+    UINT first_vertex = 0;
     bool terrain = false;
     UINT terrain_layers = 0;
     static constexpr UINT batch_size = 64;
     static constexpr UINT map_size = 16;
+    static constexpr UINT tile_size = 24 * 24;
+    UINT input_rows() const { return tiled_surface ? 2 * tile_size : batch_size; }
 
     ComPtr<ID3D11Buffer> buffer(UINT bytes, UINT bind) const {
         D3D11_BUFFER_DESC desc{};
@@ -61,6 +65,7 @@ struct VertexStream {
             if (name == "CB_CHUNK") terrain = true;
             if (name == "CB_LINE") vertices_per_instance = 6;
             if (name == "CB_IMPOSTORS") spherical_impostor = true;
+            if (name == "CB_TILE_INFO") tiled_surface = true;
             if (name == "CB_CLUTTER_IMPOSTOR" || name == "CB_IMPOSTORS") vertices_per_instance = 4;
             if (particles.bind(resource)) continue;
             const bool cascades = name == "taCascades";
@@ -122,7 +127,15 @@ struct VertexStream {
         if (!input_stride || !output_stride) {
             throw std::runtime_error("expected a mesh vertex shader");
         }
-        inputs = buffer(input_stride * batch_size, D3D11_BIND_VERTEX_BUFFER);
+        inputs = buffer(input_stride * input_rows(), D3D11_BIND_VERTEX_BUFFER);
+        if (tiled_surface) {
+            // A non-indexed draw still numbers SV_VertexID from zero even
+            // with a nonzero start. Use absolute grid indices for this input.
+            std::vector<uint32_t> grid(input_rows());
+            for (UINT i = 0; i < input_rows(); ++i) grid[i] = i;
+            indices = buffer(input_rows() * 4, D3D11_BIND_INDEX_BUFFER);
+            context->UpdateSubresource(indices.Get(), 0, nullptr, grid.data(), 0, 0);
+        }
         stream = buffer(output_stride * batch_size, D3D11_BIND_STREAM_OUTPUT);
         staging = buffer(output_stride * batch_size, 0);
     }
@@ -164,6 +177,9 @@ struct VertexStream {
             const UINT tail = count % vertices_per_instance;
             if (instances) context->DrawInstanced(vertices_per_instance, instances, 0, 0);
             if (tail) context->DrawInstanced(tail, 1, 0, instances);
+        } else if (tiled_surface) {
+            context->IASetIndexBuffer(indices.Get(), DXGI_FORMAT_R32_UINT, 0);
+            context->DrawIndexed(count, first_vertex, 0);
         } else {
             context->Draw(count, 0);
         }
@@ -269,6 +285,17 @@ struct VertexStream {
                 set_voxel_chunk(data.data(), batch);
             } else if (name == "CB_VOXEL_TERRAIN") {
                 set_uint(0, ((batch % 4) << 6) | (batch % 2 ? 0x2au : 0x15u));
+            } else if (name == "CB_SURFACE_INFO") {
+                const UINT width = 8 + batch % 41;
+                set_uint(0, width);
+                data.at(1) = 1.0f / float(width - 1);
+            } else if (name == "CB_TILE_INFO") {
+                // Straddle the tile boundary on the first batch. Then visit
+                // every row of both grids with distinct edge stitching flags.
+                first_vertex = batch == 0 ? tile_size - batch_size / 2
+                    : ((batch - 1) * batch_size) % (2 * tile_size);
+                set_uint(3, 5);
+                set_uint(7, 10);
             } else if (name == "CB_SLANT") {
                 data.at(0) = (batch % 3 == 2 ? -1.0f : 1.0f) * random.unit() * 0.1f;
             } else if (name == "CB_PICKING" || name == "CB_PAINT_PALETTE") {
@@ -290,11 +317,11 @@ struct VertexStream {
     }
 
     std::vector<uint32_t> vertices(SplitMix64& random, UINT batch) const {
-        std::vector<uint32_t> words(batch_size * input_stride / 4);
+        std::vector<uint32_t> words(input_rows() * input_stride / 4);
         const bool slant = std::any_of(layout.begin(), layout.end(), [](const auto& input) {
             return std::string(input.SemanticName) == "ORIENT";
         });
-        for (UINT i = 0; i < batch_size; ++i) {
+        for (UINT i = 0; i < input_rows(); ++i) {
             for (const auto& input : layout) {
                 const std::string name = input.SemanticName;
                 auto dest = words.data() + (input_stride * i + input.AlignedByteOffset) / 4;
@@ -306,6 +333,9 @@ struct VertexStream {
                 } else if (spherical_impostor && name == "DATA") {
                     dest[0] = bits() % 256u;
                     dest[1] = bits();
+                } else if (tiled_surface && name == "COLOR") {
+                    for (int j = 0; j < 3; ++j) dest[j] = bits() & 255u;
+                    dest[3] = 1u << (i % 4);
                 } else if (terrain && name == "POSITION") {
                     for (int j = 0; j < 2; ++j) dest[j] = bits() % (126u * 8);
                 } else if (name == "LODDATA") {
@@ -375,6 +405,8 @@ struct VertexStream {
                     } else if (name == "POSITION_A" || name == "POSITION_B") {
                         v = {signed_unit() * 4, signed_unit() * 4, signed_unit() * 3, 1};
                         if (i == 0) v = {0, 0, name == "POSITION_A" ? 0.0f : 2.0f, 1};
+                    } else if (tiled_surface && name == "NORMAL") {
+                        for (auto& value : v) value = signed_unit() * 0.7f;
                     } else if (spherical_impostor && name == "VIEW_DIR") {
                         // Sweep through all seven latitude rings, including
                         // the terminal neighbor lookup above the final pole.

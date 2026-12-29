@@ -1,50 +1,51 @@
-struct LayerSample
+struct PaintedLayer
 {
-    float3 diffuse;
-    float3 asg;
-    float2 normal;
+    float weight;
+    uint index;
 };
 
-void TakeStrongest(inout float weightsByLayer[8], out float weight, out uint layer)
+void OrderByLayer(inout PaintedLayer a, inout PaintedLayer b)
 {
-    weight = weightsByLayer[0] > 0.0 ? weightsByLayer[0] : 0.0;
-    layer = 0u;
-    [unroll] for (uint candidate = 1u; candidate < 8u; ++candidate)
+    if (b.index < a.index)
     {
-        if (weight < weightsByLayer[candidate])
+        PaintedLayer temp = a;
+        a = b;
+        b = temp;
+    }
+}
+
+// Select the strongest three of eight paint weights. Composite in layer
+// order so changing the relative weights never swaps which material is on top.
+void SelectPaintedLayers(TerrainSurface input, out PaintedLayer layers[3])
+{
+#if SM_EDITOR_TERRAIN_SURFACE
+    float4 a = tMatA.Sample(LinearClampClamp_s, input.weightUv);
+    float4 b = tMatB.Sample(LinearClampClamp_s, input.weightUv);
+#else
+    float3 uv = float3(input.weightUv, input.tile);
+    float4 a = taMatA.Sample(LinearClampClamp_s, uv);
+    float4 b = taMatB.Sample(LinearClampClamp_s, uv);
+#endif
+    float weights[8] = {a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w};
+    uint selected = 0;
+    [unroll]
+    for (uint rank = 0; rank < 3; ++rank)
+    {
+        PaintedLayer winner = {0, 0};
+        [unroll]
+        for (uint i = 0; i < 8; ++i)
         {
-            weight = weightsByLayer[candidate];
-            layer = candidate;
+            if (winner.weight < weights[i])
+            {
+                winner.weight = weights[i];
+                winner.index = i;
+                selected = i;
+            }
         }
+        layers[rank] = winner;
+        weights[selected] = 0;
     }
-    weightsByLayer[layer] = 0.0;
-}
-
-void SortByLayer(inout float3 weights, inout uint3 layers)
-{
-    if (layers.x > layers.y)
-    {
-        uint layer = layers.x; layers.x = layers.y; layers.y = layer;
-        float weight = weights.x; weights.x = weights.y; weights.y = weight;
-    }
-    if (layers.y > layers.z)
-    {
-        uint layer = layers.y; layers.y = layers.z; layers.z = layer;
-        float weight = weights.y; weights.y = weights.z; weights.z = weight;
-    }
-    if (layers.x > layers.y)
-    {
-        uint layer = layers.x; layers.x = layers.y; layers.y = layer;
-        float weight = weights.x; weights.x = weights.y; weights.y = weight;
-    }
-}
-
-float2 EncodeViewNormal(float3 viewNormal)
-{
-    float3 octahedron = normalize(viewNormal);
-    octahedron /= dot(abs(octahedron), 1.0);
-    float2 wrapped = (1.0 - abs(octahedron.zy))
-        * float2(octahedron.y >= 0.0 ? 1.0 : -1.0,
-                 octahedron.z >= 0.0 ? 1.0 : -1.0);
-    return 0.5 * (octahedron.x >= 0.0 ? octahedron.yz : wrapped) + 0.5;
+    OrderByLayer(layers[0], layers[1]);
+    OrderByLayer(layers[0], layers[2]);
+    OrderByLayer(layers[1], layers[2]);
 }

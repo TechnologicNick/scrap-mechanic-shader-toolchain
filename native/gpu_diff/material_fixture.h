@@ -1,3 +1,7 @@
+bool is_mesh_material(const Options& options) {
+    return options.fixture == "mesh-material" || options.fixture == "terrain-surface";
+}
+
 uint32_t voxel_surface(uint32_t slot, uint32_t index) {
     return (index + slot * 7) % 60;
 }
@@ -223,7 +227,8 @@ void add_material_lights(std::vector<uint32_t>& words, uint32_t index) {
 }
 
 void fill_material_texture(
-    std::vector<float>& pixels, uint32_t index, uint32_t slot, SplitMix64& random) {
+    std::vector<float>& pixels, uint32_t index, uint32_t slot, SplitMix64& random,
+    const Options& options) {
     // All channels vary spatially, including alpha and array layers. Also
     // exercise the exact 8-bit neutral scroll value and the cutout boundary.
     for (size_t i = 0; i < pixels.size(); i += 4) {
@@ -231,6 +236,12 @@ void fill_material_texture(
             float value = pixels[i + c];
             if (index % 4 == 2 || slot == 12) value = random.unit();
             else value = 0.75f * value + 0.25f * pixels[i + (c + 1) % 4];
+            if (options.fixture == "terrain-surface" && slot >= 3) {
+                // Unpainted base, one layer, ties, then arbitrary rankings.
+                if (index % 8 == 0) value = 0;
+                if (index % 8 == 1) value = slot == 4 && c == 3 ? 0.8f : 0;
+                if (index % 8 == 3) value = 0.45f;
+            }
             pixels[i + c] = value;
         }
         if (index % 8 == 3 && slot == 5) pixels[i] = 128.0f / 255.0f;

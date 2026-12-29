@@ -1,54 +1,45 @@
-#include "include/post_fxaa_abi.hlsl"
-#include "include/terrain_tile_info_abi.hlsl"
-
-struct TerrainVertexOutput
-{
-    float4 position : SV_Position0;
-#if !defined(DEPTH)
-    float2 materialUv : UV0;
-    float2 worldUv : WORLD_UV0;
-    float3 color : COLOR0;
-    uint tileIndex : TILE_INDEX0;
-    float3 tangent : TEXCOORD5;
-    float3 bitangent : TEXCOORD6;
-    float3 normal : TEXCOORD7;
+#if SM_EDITOR_TERRAIN_SURFACE
+TerrainSurface mainVS(float3 normal : NORMAL, float height : HEIGHT,
+                      float4 color : COLOR, uint id : SV_VertexID)
+#else
+TerrainSurface mainVS(float2 heights : HEIGHT, float4 slopes : NORMAL,
+                      uint4 color : COLOR, uint id : SV_VertexID)
 #endif
-};
-
-TerrainVertexOutput mainVS(
-    float2 heights : HEIGHT0,
-    float4 packedNormal : NORMAL0,
-    uint4 colorAndEdges : COLOR0,
-    uint vertexId : SV_VertexID0)
 {
-    uint tile = vertexId / 576u;
-    uint vertexInTile = vertexId - tile * 576u;
-    uint row = vertexInTile / 24u;
-    uint column = vertexInTile - row * 24u;
-    uint2 grid = uint2(column, row);
-    float2 world = float2(grid) * arrTileInfo[tile].fScale
-        + arrTileInfo[tile].vWorldPos;
-    bool edge = (colorAndEdges.w & arrTileInfo[tile].uEdgeFlags) != 0u;
-    float height = (edge ? heights.y : heights.x) + 0.0199999996;
-
-    TerrainVertexOutput output;
-    output.position = mul(worldToViewProjection, float4(world, height, 1.0));
-#if !defined(DEPTH)
-    float2 packedSlope = edge ? packedNormal.zw : packedNormal.xy;
-    float slopeZ = sqrt(1.0 - dot(packedSlope, packedSlope));
-    float3 viewNormal = mul((float3x3)worldToView, float3(packedSlope, slopeZ));
-    float3 viewTangent = float3(
-        worldToView._m21 * viewNormal.y - worldToView._m11 * viewNormal.z,
-        worldToView._m01 * viewNormal.z - worldToView._m21 * viewNormal.x,
-        worldToView._m11 * viewNormal.x - worldToView._m01 * viewNormal.y);
-    float3 viewBitangent = cross(viewNormal, viewTangent);
-    output.materialUv = float2(grid) * 0.0434782617;
-    output.worldUv = 0.25 * world;
-    output.color = float3(colorAndEdges.xyz) * 0.00390625;
-    output.tileIndex = tile;
-    output.tangent = viewNormal;
-    output.bitangent = viewTangent;
-    output.normal = viewBitangent;
+    TerrainSurface output;
+#if SM_EDITOR_TERRAIN_SURFACE
+    uint row = id / cb_info.uWidth;
+    float2 grid = float2(id - row * cb_info.uWidth, row);
+    float2 world = grid * 2.0;
+#if GBUFFER
+    output.weightUv = grid * cb_info.fUvScale;
+    output.worldUv = grid * 0.5;
+    output.color = color.wzyx;
+#endif
+#else
+    // Each tile carries a 24 x 24 grid. Edge vertices can switch both
+    // height and slope to meet a neighbor at a different resolution.
+    uint tile = id / 576;
+    uint local = id - tile * 576;
+    uint row = local / 24;
+    float2 grid = float2(local - row * 24, row);
+    float2 world = grid * arrTileInfo[tile].fScale + arrTileInfo[tile].vWorldPos;
+    bool edge = (color.w & arrTileInfo[tile].uEdgeFlags) != 0;
+    float height = edge ? heights.y : heights.x;
+#if GBUFFER
+    float2 slope = edge ? slopes.zw : slopes.xy;
+    float3 normal = float3(slope, sqrt(1.0 - dot(slope, slope)));
+    output.weightUv = grid / 23.0;
+    output.worldUv = world * 0.25;
+    output.color = float3(color.xyz) / 256.0;
+    output.tile = tile;
+#endif
+#endif
+    output.position = mul(worldToViewProjection, float4(world, height + 0.02, 1));
+#if GBUFFER
+    output.normal = mul((float3x3)worldToView, normal);
+    output.tangent = cross(worldToView._m01_m11_m21, output.normal);
+    output.bitangent = cross(output.normal, output.tangent);
 #endif
     return output;
 }

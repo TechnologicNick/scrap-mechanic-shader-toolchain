@@ -249,12 +249,31 @@ IMPOSTOR_PROBES = [
      "coverage.x + coverage.y < 0.5", "coverage.x + coverage.y < 1.0"),
 ]
 
+SURFACE_VS = "SM_SHADER_93E9EB7CF868DF6A"
+SURFACE_PS = "SM_SHADER_271DE56511187988"
+SURFACE_PROBES = [
+    ("second ground tile", SURFACE_VS, "output.tile = tile;", "output.tile = 0;"),
+    ("edge slope", SURFACE_VS, "edge ? slopes.zw : slopes.xy", "slopes.xy"),
+    ("stitched height", "SM_SHADER_CB51223160E99D5F", "edge ? heights.y : heights.x", "heights.x"),
+    ("unpainted ground", SURFACE_PS, "ReadLayer(input.worldUv, 8)", "ReadLayer(input.worldUv, 0)"),
+    ("eighth paint", SURFACE_PS, "b.x, b.y, b.z, b.w", "b.x, b.y, b.z, 0"),
+    ("paint order", SURFACE_PS, "OrderByLayer(layers[1], layers[2]);", ""),
+    ("paint coverage", SURFACE_PS, "(weight * paint.diffuse.a) * 2.0", "weight"),
+]
+
+EDITOR_SURFACE_PROBES = [
+    ("editor UV scale", "SM_SHADER_59DCC1700088A71F", "grid * cb_info.fUvScale", "grid"),
+    ("editor grid width", "SM_SHADER_A47C5852AF9A6586", "id / cb_info.uWidth", "id / 4"),
+    ("editor paint map", "SM_SHADER_A34C804085865210", "tMatB.Sample(", "tMatA.Sample("),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
     "main_light": LIGHT_PROBES, "main_particles": PARTICLE_PROBES,
     "main_voxel_terrain": TERRAIN_PROBES, "main_line": LINE_PROBES,
     "main_clutter_impostor": CLUTTER_BILLBOARD_PROBES, "main_impostor": IMPOSTOR_PROBES,
+    "main_terrain_surface": SURFACE_PROBES, "main_editor_terrain_surface": EDITOR_SURFACE_PROBES,
 }
 
 
