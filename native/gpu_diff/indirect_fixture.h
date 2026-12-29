@@ -79,3 +79,77 @@ void fill_temporal_texture(std::vector<float>& pixels, uint32_t index, uint32_t 
         }
     }
 }
+
+// The cross filter reads linear view depth and compares it to four squared
+// depth samples. Use plateaus with shallow slopes, edges, and a background.
+float upscale_depth(uint32_t x, uint32_t y, uint32_t index, const Options& options) {
+    constexpr float depths[] = {0.6f, 0.9f, 1.2f, 1.7f, 2.4f, 3.2f, 5.0f, 10.0f};
+    const float base = depths[(index / 2) % 8];
+    if (y == 0 && index % 4 == 3) return 500.0f;
+    if (x >= options.width / 2 && index % 3 == 2) return base + 3.0f;
+    return base + float(x + 2 * y) * (index % 2 ? 0.002f : 0.0001f);
+}
+
+void set_upscale_constants(float* values, ConstantBinding binding, uint32_t index,
+                           const Options& options) {
+    const float width = float(options.width), height = float(options.height);
+    if (binding.slot == 0) {
+        values[0] = values[1] = index % 4 == 1 ? 0.75f : 1.0f;
+        values[2] = 1.0f - 0.5f / width;
+        values[3] = 1.0f - 0.5f / height;
+        for (uint32_t i = 0; i < 4; ++i) {
+            uint32_t channel = (i + index) % 4;
+            std::memcpy(values + 4 + i, &channel, sizeof(channel));
+        }
+    } else if (binding.slot == 5) {
+        set_temporal_constants(values, binding, index);
+        values[10] = 0.5f / 499.5f;
+        values[14] = 500.0f * values[10];
+        values[50 * 4] = index % 3 == 0 ? 0.15f : -0.2f;
+        values[50 * 4 + 1] = 0.1f;
+        values[50 * 4 + 2] = 1.0f / 499.5f;
+        values[55 * 4 + 2] = values[54 * 4];
+        values[55 * 4 + 3] = values[54 * 4 + 1];
+        values[57 * 4] = width;
+        values[57 * 4 + 1] = height;
+        values[61 * 4] = index % 8 == 3 ? 0.0f : 0.95f;
+    } else if (binding.slot == 12) {
+        set_material_constants(values, binding, index, options);
+        std::memcpy(values + 2 * 4 + 3, &index, sizeof(index));
+        values[8 * 4 + 2] = index % 3 == 2 ? 1.0f : 0.6f;
+    }
+}
+
+void fill_upscale_texture(std::vector<float>& pixels, uint32_t index, uint32_t slot,
+                          const Options& options, SplitMix64& random) {
+    for (size_t i = 0; i < pixels.size() / 4; ++i) {
+        float* pixel = pixels.data() + i * 4;
+        const uint32_t x = uint32_t(i % options.width);
+        const uint32_t y = uint32_t(i / options.width) % options.height;
+        if (slot == 2 || slot == 7 || slot == 12) {
+            float depth = upscale_depth(x, y, index, options);
+            if (slot == 7) {
+                if (index % 5 == 4) depth += 0.25f;
+                depth = std::sqrt((depth - 0.1f) / 499.9f);
+            } else if (slot == 12) {
+                // Both sides of the comparison between HZB and device depth.
+                depth *= x < options.width / 2 ? 0.9f : 1.25f;
+                depth = (500.0f / depth - 1.0f) * (0.5f / 499.5f);
+            }
+            pixel[0] = depth;
+        } else if (slot == 4 || slot == 8) {
+            pixel[0] = random.unit();
+            pixel[1] = random.unit();
+        } else if (slot == 9) {
+            // A valid center can still border a disocclusion in the gathered quad.
+            const bool moving = x < options.width / 4 || (x + 3 * y + index) % 11 == 0;
+            pixel[0] = moving ? -1.0f : 0.7f * random.unit();
+        } else if (slot != 5) {
+            // Decorrelate payloads from their histories and from one another.
+            for (size_t c = 0; c < 4; ++c) {
+                pixel[c] = 0.55f * pixel[c] + 0.45f * random.unit();
+            }
+            if (slot == 10 && index % 5 == 1) pixel[0] = 0.0f;
+        }
+    }
+}

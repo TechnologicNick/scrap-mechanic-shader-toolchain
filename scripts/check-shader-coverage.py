@@ -427,6 +427,33 @@ POST_VOLUMETRIC_PROBES = [
     ("HDR response", "SM_SHADER_9D5318B536BEEB75", "cb_hdr.fPow", "1.0"),
 ]
 
+INDIRECT_CASCADE_UPSCALE_PROBES = [
+    ("cross radius", "SM_SHADER_921E3F4DAF84D21E", "CrossRadius(depth, filter.edge)", "1"),
+    ("center footprint", "SM_SHADER_E6D6654979A716B3",
+     "AccumulateTap(center, ", "AccumulateTap(center + int2(1, 0), "),
+    ("depth threshold", "SM_SHADER_18B798E9FCFD592D", "threshold * threshold", "0.05"),
+    ("Gaussian confidence", "SM_SHADER_1AF98530DEF6F16A",
+     "lerp(gaussian, bias, filter.edge)", "bias"),
+    ("fallback coverage", "SM_SHADER_86FD526CC8FA3685", "count * 0.25 + 0.01", "0.01"),
+    ("previous indirect", "SM_SHADER_DF549B4574180EC4",
+     "light.edge, depth, motion, reproject, stability, depthWeight", "light.edge, depth, motion, reproject, 0.0, depthWeight"),
+    ("history swizzle", "SM_SHADER_AEDE88DF42CB8FB5", "history[channels.y]", "history[channels.x]"),
+    ("history rejection", "SM_SHADER_331EB24E19DFC722", "any(neighbors < 0.0)", "false"),
+    ("filtered visibility", "SM_SHADER_C3A1DD1760F619CD",
+     "FilterShadowSeven(taCascades", "0.0 * FilterShadowSeven(taCascades"),
+    ("cascade transition", "SM_SHADER_FBD2A89973378F91",
+     "blend = saturate(boundary / width)", "blend = 1.0"),
+    ("device depth", "SM_SHADER_A32AC9C3165D5A0D",
+     "(cb_xViewToProjection._m22 + deviceDepth)", "(cb_xViewToProjection._m22 + 1.0)"),
+    ("orthographic camera", "SM_SHADER_82A38AB752D78705",
+     "corner + cb_vViewTranslate", "corner * depth"),
+    ("sun transmission", "SM_SHADER_97AC5238AC557F4B", "transmission > 0.01", "false"),
+    ("ambient darkening", "SM_SHADER_8DB800FDAF044353", "1.0 - min(visibility, transmission)", "0.0"),
+    ("high history weight", "SM_SHADER_D9CED0CFB06036DC", "response = 0.65", "response = 0.25"),
+    ("material response", "SM_SHADER_4FE7963822CE960E", "1.0 - material.y", "material.y"),
+    ("far plane", "SM_SHADER_6A5AFFB8351560F5", "cb_vNearFarViewCorner.y - 1.0", "999.0"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -446,6 +473,7 @@ PROBES = {
     "post_godrays": POST_GODRAYS_PROBES,
     "post_composition": POST_COMPOSITION_PROBES,
     "post_volumetric": POST_VOLUMETRIC_PROBES,
+    "indirect_cascade_upscale": INDIRECT_CASCADE_UPSCALE_PROBES,
 }
 
 

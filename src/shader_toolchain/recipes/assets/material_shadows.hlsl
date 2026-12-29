@@ -163,7 +163,7 @@ float CascadeVisibility(float3 world, float viewZ)
     return visibility;
 }
 
-#if !SM_DEFERRED_LIGHT
+#if !SM_DEFERRED_LIGHT && !SM_UPSCALE
 float TransparentVisibility(float3 world, float viewZ, float nDotL)
 {
     float visibility = 1.0;

@@ -1269,6 +1269,8 @@ public:
             set_composition_constants(constants.data(), binding, case_index);
         } else if (options_.fixture == "indirect-temporal") {
             set_temporal_constants(constants.data(), binding, case_index);
+        } else if (options_.fixture == "indirect-upscale") {
+            set_upscale_constants(constants.data(), binding, case_index, options_);
         }
         return constants;
     }
@@ -2092,6 +2094,10 @@ int main(int argc, char** argv) {
                 } else if (options.fixture == "indirect-temporal") {
                     pattern = options.fixture;
                     fill_temporal_texture(inputs[resource], index, options.textures[resource].slot, options);
+                } else if (options.fixture == "indirect-upscale") {
+                    pattern = options.fixture;
+                    fill_upscale_texture(
+                        inputs[resource], index, options.textures[resource].slot, options, random);
                 }
                 if (volumetric_fixture) {
                     pattern = "volumetric";

@@ -1,862 +1,180 @@
-from pathlib import Path
+"""Exercise every observed upscale policy using small synthetic shader bindings."""
 
+import pytest
+
+from shader_toolchain.dataflow import ValueGraph
+from shader_toolchain.hlsl import FEATURE_MARKER, load_semantic_variants, render_factored_module
 from shader_toolchain.recipes.common import asset
-from shader_toolchain.recipes.indirect_cascade_upscale import (
-    _emit_variant_snippets,
-    _lift_coverage_weights,
-    _lift_depth_gathers,
-    _lift_gaussian_weights,
-    _lift_linear_depth,
-    _lift_material_responses,
-    _lift_normal_decodes,
-    _lift_bound_cascade_only_main,
-    _lift_bound_cascade_no_history_main,
-    _lift_bound_indirect_only_main,
-    _lift_bound_sss_depth_cascade_main,
-    _lift_bound_sss_only_main,
-    _lift_bound_indirect_sss_main,
-    _lift_bound_ao_only_main,
-    _lift_bound_ao_sss_main,
-    _lift_bound_cascade_indirect_main,
-    _lift_bound_full_output_main,
-    _lift_bound_ao_depth_cascade_main,
-    _lift_bound_cascade_depth_only_main,
-    _lift_bound_cascade_depth_no_history_main,
-    _lift_bound_cascade_payload_no_history_main,
-    _lift_bound_ao_cascade_no_history_main,
-    _lift_bound_cascade_payload_main,
-    _lift_bound_ao_cascade_main,
-    _lift_bound_full_temporal_main,
-    _lift_bound_full_depth_no_history_main,
-    _lift_bound_ao_indirect_main,
-    _lift_bound_ao_indirect_sss_main,
-    _lift_bound_upscale_main,
-)
-
-
-def test_upscale_asset_exposes_recovered_filter_primitives() -> None:
-    source = asset("indirect_cascade_upscale_primitives.hlsl")
-    assert "struct UpscaleMaterialResponse" in source
-    assert "UpscaleMaterialResponse EvaluateUpscaleMaterial" in source
-    assert "float LinearizeUpscaleDepth" in source
-    assert "float3 DecodeUpscaleNormal" in source
-    assert "float4 GatherUpscaleDepthError" in source
-    assert "float ComputeUpscaleGaussianWeight" in source
-    assert "float ComputeUpscaleCoverageWeight" in source
-    assert "UpscaledAoSss FilterAoSssCross" in source
-    assert "UpscaleCascadeSelection SelectUpscaleCascade" in source
-    assert "float3 TransformUpscalePosition" in source
-    assert "float3 ProjectUpscalePosition" in source
-    assert "float4 SwizzleUpscaleSss" in source
-    assert "float ReadUpscaleVolatility" in source
-    assert "UpscaleCascadeShadow SampleUpscaleMediumCascade" in source
-    assert "UpscaleCascadeShadow SampleUpscaleLowCascade" in source
-    assert "float EvaluateUpscaleMediumCascadeShadow" in source
-    assert "float EvaluateUpscaleLowCascadeShadow" in source
-    assert "float ApplyUpscaleDirectionalFacing" in source
-    assert "float ComposeUpscaleAo" in source
-    assert "UpscaleTemporalResult ResolveUpscaleTemporal" in source
-    assert "ResolveUpscaleTemporalWithoutCascadeHistory" in source
-
-
-def test_bound_asset_exposes_typed_upscale_pipeline() -> None:
-    source = asset("indirect_cascade_upscale_bound.hlsl")
-    assert "struct UpscaleSurface" in source
-    assert "struct UpscaleCascadeLighting" in source
-    assert "UpscalePosition ReconstructOrthoUpscalePosition" in source
-    assert "UpscaleSurface GatherBoundUpscaleSurface" in source
-    assert "GatherBoundPerspectiveUpscaleSurface" in source
-    assert "EvaluateBoundUpscaleCascadeLighting" in source
-    assert "EvaluateBoundLowUpscaleCascadeLighting" in source
-    assert "ResolveBoundUpscaleTemporal" in source
-    assert "ResolveBoundUpscaleTemporalWithoutCascadeHistory" in source
-
-
-def test_cascade_bound_asset_exposes_quality_and_temporal_policies() -> None:
-    source = asset("indirect_cascade_upscale_cascade_bound.hlsl")
-    assert "struct UpscaleCascadeSurface" in source
-    assert "GatherBoundPerspectiveCascadeSurface" in source
-    assert "HasNegativeUpscaleVolatility" in source
-    assert "EvaluateBoundLowCascadeOnlyLighting" in source
-    assert "EvaluateBoundMediumCascadeOnlyLighting" in source
-    assert "ResolveBoundLowMediumCascadeOnlyTemporal" in source
-    assert "ResolveBoundHighCascadeOnlyTemporal" in source
-
-
-def test_cascade_depth_bound_asset_separates_hzb_and_scene_surfaces() -> None:
-    source = asset("indirect_cascade_upscale_cascade_depth_bound.hlsl")
-    assert '#include "indirect_cascade_upscale_cascade_bound.hlsl"' in source
-    assert "GatherBoundOrthoCascadeSurface" in source
-    assert "ReconstructBoundPerspectiveCascadePosition" in source
-    assert "ReconstructBoundOrthoCascadePosition" in source
-    assert "EvaluateBoundLowDepthCascadeOnlyLighting" in source
-    assert "EvaluateBoundMediumDepthCascadeOnlyLighting" in source
-
-
-def test_full_depth_bound_asset_exposes_current_cascade_pipeline() -> None:
-    source = asset("indirect_cascade_upscale_full_depth_bound.hlsl")
-    assert '#include "indirect_cascade_upscale_full_bound.hlsl"' in source
-    assert "EvaluateBoundLowFullDepthCascade" in source
-    assert "EvaluateBoundMediumFullDepthCascade" in source
-    assert "ResolveBoundFullDepthAoSssTemporal" in source
-    assert "ResolveBoundFullDepthTemporalWithoutCascadeHistory" in source
-
-
-def test_ao_indirect_bound_asset_exposes_packed_pipeline() -> None:
-    source = asset("indirect_cascade_upscale_ao_indirect_bound.hlsl")
-    assert "struct UpscaleAoIndirectSurface" in source
-    assert "AccumulateAoIndirectFootprint" in source
-    assert "FilterBoundAoIndirectCross" in source
-    assert "GatherBoundPerspectiveAoIndirectSurface" in source
-    assert "GatherBoundOrthoAoIndirectSurface" in source
-    assert "ResolveBoundAoIndirectTemporal" in source
-
-
-def test_cascade_only_main_selects_quality_specific_policies() -> None:
-    common = """// 0.330000013
-// tTemporalAo.SampleLevel(
-// tVolatile.Gather(
-// o0.xy = cascadeAddressState.yx;
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    low = _lift_bound_cascade_only_main(
-        "// 0.142857149 int2(-1,-1) int2(1,1)\n" + common,
-        quality="low",
-    )
-    medium = _lift_bound_cascade_only_main(
-        "// 0.0588235296 int2(-2,-2) int2(2,2)\n" + common,
-        quality="medium",
-    )
-    high = _lift_bound_cascade_only_main(
-        "// 0.0588235296 int2(-2,-2) int2(2,2)\n" + common,
-        quality="high",
-    )
-    low_ortho = _lift_bound_cascade_only_main(
-        "// 0.142857149 int2(-1,-1) int2(1,1)\n" + common,
-        quality="low",
-        perspective=False,
-    )
-
-    assert "EvaluateBoundLowCascadeOnlyLighting" in low
-    assert "EvaluateBoundMediumCascadeOnlyLighting" in medium
-    assert "ResolveBoundLowMediumCascadeOnlyTemporal" in medium
-    assert "EvaluateBoundMediumCascadeOnlyLighting" in high
-    assert "ResolveBoundHighCascadeOnlyTemporal" in high
-    assert "GatherBoundOrthoCascadeSurface" in low_ortho
-    assert "indirect_cascade_upscale_cascade_depth_bound.hlsl" in low_ortho
-    assert "registerState" not in low + medium + high + low_ortho
-
-
-def test_cascade_depth_only_main_selects_projection_and_quality_policies() -> None:
-    common = """// LinearizeUpscaleDepth(tDepth.Load(
-// tTemporalAo.SampleLevel(
-// tVolatile.Gather(
-// 0.330000013
-// o0.xy = cascadeAddressState.yx;
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    low = _lift_bound_cascade_depth_only_main(
-        "// 0.142857149 int2(-1,-1) int2(1,1)\n" + common,
-        perspective=True,
-        quality="low",
-    )
-    high_ortho = _lift_bound_cascade_depth_only_main(
-        "// 0.0588235296 int2(-2,-2) int2(2,2)\n" + common,
-        perspective=False,
-        quality="high",
-    )
-
-    assert "GatherBoundPerspectiveCascadeSurface" in low
-    assert "ReconstructBoundPerspectiveCascadePosition" in low
-    assert "EvaluateBoundLowDepthCascadeOnlyLighting" in low
-    assert "ResolveBoundLowMediumCascadeOnlyTemporal" in low
-    assert "GatherBoundOrthoCascadeSurface" in high_ortho
-    assert "ReconstructBoundOrthoCascadePosition" in high_ortho
-    assert "EvaluateBoundMediumDepthCascadeOnlyLighting" in high_ortho
-    assert "ResolveBoundHighCascadeOnlyTemporal" in high_ortho
-    assert "registerState" not in low + high_ortho
-
-
-def test_full_depth_main_selects_projection_and_quality_policies() -> None:
-    common = """// tIndirect_Ao.SampleLevel(
-// tSSS.SampleLevel(
-// tTemporalIndirect.SampleLevel(
-// tTemporalAo.SampleLevel(
-// tTemporalSSS.SampleLevel(
-// LinearizeUpscaleDepth(tDepth.Load(
-// GatherUpscaleDepthError(
-// SwizzleUpscaleSss(
-// o1.xyz = cascadeAddressState.zzz * viewDepthState.xyz
-// o0.y = min(normalDecodeState.x, cascadeAddressState.y);
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    low = _lift_bound_full_depth_no_history_main(
-        "// 0.142857149 int2(-1,-1) int2(1,1)\n" + common,
-        perspective=True,
-        quality="low",
-    )
-    medium_ortho = _lift_bound_full_depth_no_history_main(
-        "// 0.0588235296 int2(-2,-2) int2(2,2)\n" + common,
-        perspective=False,
-        quality="medium",
-    )
-    assert "GatherBoundPerspectiveFullSurface" in low
-    assert "ReconstructBoundPerspectiveCascadePosition" in low
-    assert "EvaluateBoundLowFullDepthCascade" in low
-    assert "GatherBoundOrthoFullSurface" in medium_ortho
-    assert "ReconstructBoundOrthoCascadePosition" in medium_ortho
-    assert "EvaluateBoundMediumFullDepthCascade" in medium_ortho
-    assert "ResolveBoundFullDepthTemporalWithoutCascadeHistory" in low
-    assert "registerState" not in low + medium_ortho
-
-
-def test_ao_indirect_main_selects_projection_policy() -> None:
-    common = """// tIndirect_Ao.SampleLevel(
-// tTemporalIndirect.SampleLevel(
-// tTemporalAo.SampleLevel(
-// GatherUpscaleDepthError(
-// ComputeUpscaleGaussianWeight(
-// ComputeUpscaleCoverageWeight(
-// out float2 o0 : SV_Target0
-// out float3 o1 : SV_Target1
-// o0.y = 1;
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    perspective = _lift_bound_ao_indirect_main(
-        common, perspective=True, quality="low"
-    )
-    ortho = _lift_bound_ao_indirect_main(
-        common, perspective=False, quality="high"
-    )
-    assert "GatherBoundPerspectiveAoIndirectSurface" in perspective
-    assert "GatherBoundOrthoAoIndirectSurface" in ortho
-    assert "ResolveBoundAoIndirectTemporal" in perspective
-    assert "ResolveBoundIndirectTemporal" in perspective
-    assert "0.819999993" in perspective
-    assert "0.649999976" in ortho
-    assert "registerState" not in perspective + ortho
-
-
-def test_indirect_bound_asset_exposes_spatial_and_temporal_pipeline() -> None:
-    source = asset("indirect_cascade_upscale_indirect_bound.hlsl")
-    assert "struct UpscaledIndirect" in source
-    assert "struct IndirectAccumulator" in source
-    assert "AccumulateIndirectFootprint" in source
-    assert "FilterBoundIndirectCross" in source
-    assert "ReconstructBoundPerspectiveIndirectPosition" in source
-    assert "ReconstructBoundOrthoIndirectPosition" in source
-    assert "ResolveBoundIndirectTemporal" in source
-
-
-def test_indirect_only_main_selects_projection_reconstruction() -> None:
-    source = """// tMaterial.Load( 3.5999999 1.42857146
-// GatherUpscaleDepthError(
-// ComputeUpscaleGaussianWeight(
-// ComputeUpscaleCoverageWeight(
-// tTemporalIndirect.SampleLevel(
-// tVolatile.Gather(
-// o1.xyz = cascadeAddressState.zzz * viewDepthState.xyz
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    perspective = _lift_bound_indirect_only_main(source, perspective=True)
-    ortho = _lift_bound_indirect_only_main(source, perspective=False)
-
-    assert "ReconstructBoundPerspectiveIndirectPosition" in perspective
-    assert "ReconstructBoundOrthoIndirectPosition" in ortho
-    assert "FilterBoundIndirectCross" in perspective
-    assert "ResolveBoundIndirectTemporal" in perspective
-    assert "registerState" not in perspective + ortho
-
-
-def test_sss_depth_bound_asset_exposes_composed_pipeline() -> None:
-    source = asset("indirect_cascade_upscale_sss_depth_bound.hlsl")
-    assert "struct UpscaledSss" in source
-    assert "struct SssAccumulator" in source
-    assert "AccumulateSssFootprint" in source
-    assert "FilterBoundSssCross" in source
-    assert "ReconstructBoundPerspectiveSssPosition" in source
-    assert "ReconstructBoundOrthoSssPosition" in source
-    assert "EvaluateBoundDepthCascadeImpl" in source
-    assert "ResolveBoundSssTemporal" in source
-    assert "ResolveBoundSssOnlyTemporal" in source
-
-
-def test_sss_depth_main_selects_projection_and_shadow_quality() -> None:
-    common = """// tSSS.SampleLevel(
-// tTemporalSSS.SampleLevel(
-// LinearizeUpscaleDepth(tDepth.Load(
-// GatherUpscaleDepthError(
-// ComputeUpscaleCoverageWeight(
-// SwizzleUpscaleSss(
-// o0.y = min(normalDecodeState.x, cascadeAddressState.x);
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    low = _lift_bound_sss_depth_cascade_main(
-        "// 0.142857149 int2(-1,-1) int2(1,1)\n" + common,
-        perspective=True,
-        quality="low",
-    )
-    medium_ortho = _lift_bound_sss_depth_cascade_main(
-        "// 0.0588235296 int2(-2,-2) int2(2,2)\n" + common,
-        perspective=False,
-        quality="medium",
-    )
-
-    assert "ReconstructBoundPerspectiveSssPosition" in low
-    assert "sceneSurface, false" in low
-    assert "ReconstructBoundOrthoSssPosition" in medium_ortho
-    assert "sceneSurface, true" in medium_ortho
-    assert "ResolveBoundSssTemporal" in low + medium_ortho
-    assert "registerState" not in low + medium_ortho
-
-
-def test_sss_only_main_reuses_spatial_and_temporal_pipeline() -> None:
-    source = """// tSSS.SampleLevel(
-// tTemporalSSS.SampleLevel(
-// GatherUpscaleDepthError(
-// ComputeUpscaleGaussianWeight(
-// ComputeUpscaleCoverageWeight(
-// SwizzleUpscaleSss(
-// out float4 o2 : SV_Target2
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    perspective = _lift_bound_sss_only_main(source, perspective=True)
-    ortho = _lift_bound_sss_only_main(source, perspective=False)
-    assert "FilterBoundSssCross" in perspective
-    assert "ReconstructBoundPerspectiveSssPosition" in perspective
-    assert "ReconstructBoundOrthoSssPosition" in ortho
-    assert "ResolveBoundSssOnlyTemporal" in perspective + ortho
-    assert "registerState" not in perspective + ortho
-
-
-def test_indirect_sss_main_composes_shared_output_pipelines() -> None:
-    source = """// tSSS.SampleLevel(
-// tTemporalSSS.SampleLevel(
-// tTemporalIndirect.SampleLevel(
-// GatherUpscaleDepthError(
-// ComputeUpscaleGaussianWeight(
-// ComputeUpscaleCoverageWeight(
-// out float3 o1 : SV_Target1
-// out float4 o2 : SV_Target2
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    perspective = _lift_bound_indirect_sss_main(
-        source, perspective=True
-    )
-    ortho = _lift_bound_indirect_sss_main(source, perspective=False)
-    assert "FilterBoundIndirectCross" in perspective
-    assert "FilterBoundSssCross" in perspective
-    assert "ReconstructBoundPerspectiveSssPosition" in perspective
-    assert "ReconstructBoundOrthoSssPosition" in ortho
-    assert "ResolveBoundIndirectTemporal" in perspective + ortho
-    assert "ResolveBoundSssOnlyTemporal" in perspective + ortho
-    assert "registerState" not in perspective + ortho
-
-
-def test_ao_only_main_selects_projection_and_quality_response() -> None:
-    source = """// tIndirect_Ao.SampleLevel(
-// tTemporalAo.SampleLevel(
-// GatherUpscaleDepthError(
-// ComputeUpscaleGaussianWeight(
-// ComputeUpscaleCoverageWeight(
-// out float2 o0 : SV_Target0
-// o0.y = 1;
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    low = _lift_bound_ao_only_main(
-        source, perspective=True, quality="low"
-    )
-    high_ortho = _lift_bound_ao_only_main(
-        source, perspective=False, quality="high"
-    )
-    assert "FilterBoundAoCross" in low
-    assert "ReconstructBoundPerspectiveAoPosition" in low
-    assert "ReconstructBoundOrthoAoPosition" in high_ortho
-    assert "0.819999993" in low
-    assert "0.649999976" in high_ortho
-    assert "registerState" not in low + high_ortho
-
-
-def test_ao_sss_main_composes_both_temporal_outputs() -> None:
-    source = """// tIndirect_Ao.SampleLevel(
-// tTemporalAo.SampleLevel(
-// tSSS.SampleLevel(
-// tTemporalSSS.SampleLevel(
-// GatherUpscaleDepthError(
-// ComputeUpscaleCoverageWeight(
-// out float2 o0 : SV_Target0
-// out float4 o2 : SV_Target2
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    low = _lift_bound_ao_sss_main(
-        source, perspective=True, quality="low"
-    )
-    high_ortho = _lift_bound_ao_sss_main(
-        source, perspective=False, quality="high"
-    )
-    assert "FilterBoundAoCross" in low
-    assert "FilterBoundSssCross" in low
-    assert "ReconstructBoundPerspectiveAoPosition" in low
-    assert "ReconstructBoundOrthoSssPosition" in high_ortho
-    assert "ResolveBoundAoCascadeTemporal" in low + high_ortho
-    assert "ResolveBoundSssOnlyTemporal" in low + high_ortho
-    assert "0.819999993" in low
-    assert "0.649999976" in high_ortho
-    assert "registerState" not in low + high_ortho
-
-
-def test_ao_indirect_sss_main_composes_three_temporal_outputs() -> None:
-    source = """// tIndirect_Ao.SampleLevel(
-// tTemporalIndirect.SampleLevel(
-// tTemporalAo.SampleLevel(
-// tSSS.SampleLevel(
-// tTemporalSSS.SampleLevel(
-// GatherUpscaleDepthError(
-// ComputeUpscaleGaussianWeight(
-// ComputeUpscaleCoverageWeight(
-// SwizzleUpscaleSss(
-// out float2 o0 : SV_Target0
-// out float3 o1 : SV_Target1
-// out float4 o2 : SV_Target2
-// o0.y = 1;
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    low = _lift_bound_ao_indirect_sss_main(
-        source, perspective=True, quality="low"
-    )
-    high_ortho = _lift_bound_ao_indirect_sss_main(
-        source, perspective=False, quality="high"
-    )
-    assert "GatherBoundPerspectiveAoIndirectSurface" in low
-    assert "GatherBoundOrthoAoIndirectSurface" in high_ortho
-    assert "ReconstructBoundPerspectiveSssPosition" in low
-    assert "ReconstructBoundOrthoSssPosition" in high_ortho
-    assert "ResolveBoundAoIndirectTemporal" in low + high_ortho
-    assert "ResolveBoundIndirectTemporal" in low + high_ortho
-    assert "ResolveBoundSssOnlyTemporal" in low + high_ortho
-    assert "0.819999993" in low
-    assert "0.649999976" in high_ortho
-    assert "registerState" not in low + high_ortho
-
-
-def test_cascade_indirect_main_selects_all_family_policies() -> None:
-    source = """// tTemporalAo.SampleLevel(
-// tTemporalIndirect.SampleLevel(
-// tIndirect_Ao.SampleLevel(
-// GatherUpscaleDepthError(
-// out float2 o0 : SV_Target0
-// out float3 o1 : SV_Target1
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
-}
-"""
-    low = _lift_bound_cascade_indirect_main(
-        "// 0.142857149 int2(-1,-1) int2(1,1)\n" + source,
-        perspective=True,
-        quality="low",
-    )
-    high_ortho = _lift_bound_cascade_indirect_main(
-        "// 0.0588235296 int2(-2,-2) int2(2,2)\n" + source,
-        perspective=False,
-        quality="high",
-    )
-    assert "GatherBoundPerspectiveCascadeSurface" in low
-    assert "EvaluateBoundLowCascadeOnlyLighting" in low
-    assert "ResolveBoundLowMediumCascadeOnlyTemporal" in low
-    assert "GatherBoundOrthoCascadeSurface" in high_ortho
-    assert "EvaluateBoundMediumCascadeOnlyLighting" in high_ortho
-    assert "ResolveBoundHighCascadeOnlyTemporal" in high_ortho
-    assert "FilterBoundIndirectCross" in low + high_ortho
-    assert "ResolveBoundIndirectTemporal" in low + high_ortho
-    assert "registerState" not in low + high_ortho
-
-
-def test_cascade_no_history_mains_omit_temporal_resolution() -> None:
-    cascade_source = """// 0.330000013
-// 0.142857149
-// int2(-1,-1)
-// int2(1,1)
-// out float2 o0 : SV_Target0
-// o0.xy = cascadeAddressState.yx;
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS()
+from shader_toolchain.recipes.fullscreen import selector_wrappers
+from shader_toolchain.recipes.indirect_cascade_upscale import UPSCALE_PASSES
+from shader_toolchain.reflect import ShaderReflector
+from shader_toolchain.sbc import D3DCompiler
+
+BINDINGS = """// SM_BINDINGS_BEGIN
+cbuffer CB_SETTINGS : register(b0)
 {
-  float4 registerState;
+    struct { float2 vInvScale; float2 vUvLimit; uint4 vuSSSwaps; } cb_settings : packoffset(c0);
 }
-"""
-    depth_source = cascade_source.replace(
-        "// 0.330000013",
-        "// 0.330000013\n// LinearizeUpscaleDepth(tDepth.Load(",
-    )
-    cascade = _lift_bound_cascade_no_history_main(
-        cascade_source, perspective=True, quality="low"
-    )
-    depth = _lift_bound_cascade_depth_no_history_main(
-        depth_source, perspective=False, quality="low"
-    )
-    assert "GatherBoundPerspectiveCascadeSurface" in cascade
-    assert "EvaluateBoundLowCascadeOnlyLighting" in cascade
-    assert "ReconstructBoundOrthoCascadePosition" in depth
-    assert "EvaluateBoundLowDepthCascadeOnlyLighting" in depth
-    assert "ResolveBound" not in cascade + depth
-    assert "registerState" not in cascade + depth
-
-
-def test_cascade_payload_no_history_composes_optional_outputs() -> None:
-    source = """// 0.330000013 0.0588235296
-// int2(-2,-2) int2(2,2)
-// LinearizeUpscaleDepth(tDepth.Load(
-// tIndirect_Ao.SampleLevel(
-// tTemporalAo.SampleLevel(
-// tTemporalIndirect.SampleLevel(
-// tSSS.SampleLevel(
-// tTemporalSSS.SampleLevel(
-// SwizzleUpscaleSss(
-// out float2 o0 : SV_Target0
-// out float3 o1 : SV_Target1
-// out float4 o2 : SV_Target2
-// 0.959999979
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS()
+cbuffer CB_PROJECTION : register(b5)
 {
-  float4 registerState;
+    float4x4 cb_xViewToProjection : packoffset(c0);
+    float4x4 viewToWorld : packoffset(c12);
+    float4x4 cb_xPrevViewToWorld : packoffset(c40);
+    float4x4 cb_xPrevWorldToViewProjection : packoffset(c44);
+    float4 cb_vNearFarViewCorner : packoffset(c49);
+    float2 cb_vViewTranslate : packoffset(c50);
+    float2 cb_vInverseCameraRange : packoffset(c50.z);
+    uint2 cb_vuViewportSize : packoffset(c51);
+    float2 cb_vContainerPixelSize : packoffset(c51.z);
+    float2 cb_vRenderScale : packoffset(c53);
+    float2 cb_vPrevUvLimit : packoffset(c55.z);
+    float2 cb_vPrevRenderScale : packoffset(c56);
+    float2 cb_vTargetSize : packoffset(c57);
+    float cb_f720To4K : packoffset(c59.w);
+    float cb_fRenderScaleStability : packoffset(c61);
 }
-"""
-    lifted = _lift_bound_cascade_payload_no_history_main(
-        source,
-        perspective=False,
-        quality="medium",
-        from_depth=True,
-        indirect=True,
-        sss=True,
-    )
-    assert "EvaluateBoundMediumDepthCascadeOnlyLighting" in lifted
-    assert "GatherBoundOrthoAoIndirectSurface" in lifted
-    assert "ResolveBoundAoIndirectTemporal" in lifted
-    assert "ResolveBoundIndirectTemporal" in lifted
-    assert "ResolveBoundSssTemporal" in lifted
-    assert "float2(resolvedAo.x, min(resolvedSss.x, visibility))" in lifted
-    assert "registerState" not in lifted
-
-
-def test_full_bound_asset_composes_all_output_pipelines() -> None:
-    source = asset("indirect_cascade_upscale_full_bound.hlsl")
-    assert "struct UpscaleFullSurface" in source
-    assert "struct UpscaleFullTemporalResult" in source
-    assert "GatherBoundPerspectiveFullSurface" in source
-    assert "GatherBoundOrthoFullSurface" in source
-    assert "EvaluateBoundFullCascade" in source
-    assert "ResolveBoundFullTemporalWithoutCascadeHistory" in source
-    assert "ResolveBoundIndirectTemporal" in source
-
-
-def test_full_output_main_selects_projection_and_shadow_quality() -> None:
-    common = """// tIndirect_Ao.SampleLevel(
-// tSSS.SampleLevel(
-// tTemporalIndirect.SampleLevel(
-// tTemporalAo.SampleLevel(
-// tTemporalSSS.SampleLevel(
-// GatherUpscaleDepthError(
-// SwizzleUpscaleSss(
-// o1.xyz = cascadeAddressState.zzz * viewDepthState.xyz
-// o0.y = min(normalDecodeState.x, cascadeAddressState.y);
-// 3Dmigoto declarations
-#define cmp -
-
-
-void mainPS() {
-  float4 registerState;
+cbuffer CB_PERFRAME : register(b12)
+{
+    float3 cb_vDirectionalLightDirectionView : packoffset(c1);
+    uint cb_uFrameCount : packoffset(c2.w);
+    float cb_fFrameRateScale : packoffset(c8.z);
+    float2 cb_vCascadeSize : packoffset(c14);
+    float2 cb_vCascadePixelSize : packoffset(c14.z);
+    float4x4 cb_arrCascades[4] : packoffset(c15);
+    float4 cb_vCascadeSplits : packoffset(c43);
 }
+SamplerState LinearClampClamp_s : register(s6);
+SamplerComparisonState sShadowSamplerLinear_s : register(s12);
+Texture2D<float4> tIndirect_Ao : register(t0);
+Texture2D<float2> tTemporalAo : register(t1);
+Texture2D<float> tHzb : register(t2);
+Texture2DArray<float4> taCascades : register(t4);
+Texture2D<float2> tNormal : register(t5);
+Texture2D<float3> tTemporalIndirect : register(t6);
+Texture2D<float> tAoDepth : register(t7);
+Texture2D<float4> tMaterial : register(t8);
+Texture2D<float> tVolatile : register(t9);
+Texture2D<float4> tSSS : register(t10);
+Texture2D<float4> tTemporalSSS : register(t11);
+Texture2D<float> tDepth : register(t12);
+// SM_BINDINGS_END
 """
-    low = _lift_bound_full_output_main(
-        "// 0.142857149 int2(-1,-1) int2(1,1)\n" + common,
-        perspective=True,
-        quality="low",
+
+
+def policies():
+    yield ["PIXEL_SHADER", "PS_SHADER_QUALITY_LOW"]
+    for camera in ([], ["ORTHO"]):
+        for payload in ("AO", "AO INDIRECT", "AO SSS", "AO INDIRECT SSS", "INDIRECT",
+                        "INDIRECT SSS", "SSS", ""):
+            flags = [*camera, "PIXEL_SHADER", *("PS_" + p for p in payload.split())]
+            if payload:
+                yield [*flags, "PS_SHADER_QUALITY_LOW"]
+                if "AO" in payload:
+                    yield [*flags, "PS_SHADER_QUALITY_HIGH"]
+            if payload == "AO INDIRECT":
+                continue
+            for depth in ([], ["PS_CASCADE_FROM_DEPTH"]):
+                for quality in ("LOW", "MEDIUM", "HIGH"):
+                    cascade = [*flags, "PS_CASCADE", *depth, "PS_SHADER_QUALITY_" + quality]
+                    yield cascade
+                    if quality != "HIGH":
+                        yield [*cascade, "PS_DISABLE_CASCADE_TEMPORAL"]
+
+
+@pytest.fixture(scope="module")
+def variants(tmp_path_factory: pytest.TempPathFactory):
+    staging = tmp_path_factory.mktemp("upscale")
+    root = staging / "semantic"
+    module = root / "example.hlsl"
+    definitions = {f"SM_SHADER_{i:016X}": flags for i, flags in enumerate(policies())}
+    assert len(definitions) == 163
+    assert len({tuple(flags) for flags in definitions.values()}) == 163
+    header = [FEATURE_MARKER, "// SM_ENTRY_POINTS mainPS", '#include "include/inputs.hlsl"']
+    header.extend(f'#include "include/{name}.hlsl"' for name in UPSCALE_PASSES)
+    wrappers = selector_wrappers(
+        staging, "example", definitions, header, asset("indirect_cascade_upscale_pixel.hlsl")
     )
-    medium_ortho = _lift_bound_full_output_main(
-        "// 0.0588235296 int2(-2,-2) int2(2,2)\n" + common,
-        perspective=False,
-        quality="medium",
-    )
-
-    assert "GatherBoundPerspectiveFullSurface" in low
-    assert "EvaluateBoundLowUpscaleCascadeLighting" in low
-    assert "GatherBoundOrthoFullSurface" in medium_ortho
-    assert "EvaluateBoundUpscaleCascadeLighting" in medium_ortho
-    assert "ResolveBoundFullTemporalWithoutCascadeHistory" in low
-    assert "registerState" not in low + medium_ortho
-
-
-def test_ao_depth_bound_asset_exposes_two_surface_pipeline() -> None:
-    source = asset("indirect_cascade_upscale_ao_depth_bound.hlsl")
-    assert "struct UpscaledAo" in source
-    assert "struct AoAccumulator" in source
-    assert "AccumulateAoFootprint" in source
-    assert "FilterBoundAoCross" in source
-    assert "ReconstructBoundPerspectiveAoPosition" in source
-    assert "ReconstructBoundOrthoAoPosition" in source
-    assert "EvaluateBoundAoDepthCascade" in source
-    assert "ResolveBoundAoCascadeTemporal" in source
+    (root / "include/inputs.hlsl").write_text(BINDINGS)
+    for name in UPSCALE_PASSES:
+        (root / f"include/{name}.hlsl").write_text(asset(name + ".hlsl"))
+    module.write_text(render_factored_module("example", [
+        {"selector": key, "stage": "pixel", "entry_point": "mainPS", "defines": flags,
+         "hlsl": wrappers[key]} for key, flags in definitions.items()
+    ]))
+    for key in definitions:
+        path = root / f"include/example/{key}.hlsl"
+        assert path.stat().st_size < 5000
+        assert "#if" not in path.read_text()
+    sources = load_semantic_variants(module, root, definitions)
+    return {frozenset(flags): sources[key] for key, flags in definitions.items()}
 
 
-def test_ao_depth_main_selects_projection_quality_and_history_policy() -> None:
-    common = """// tIndirect_Ao.SampleLevel(
-// tTemporalAo.SampleLevel(
-// LinearizeUpscaleDepth(tDepth.Load(
-// GatherUpscaleDepthError(
-// 0.330000013
-// o0.xy = cascadeSelectionState.xy * cascadeAddressState.xy
-// 3Dmigoto declarations
-#define cmp -
+def test_cross_filter_and_shadow_policies(variants):
+    for flags, source in variants.items():
+        assert "State." not in source and "SM_SELECT" not in source
+        assert "#if" not in source and "void mainPS(" in source
+        filtered = bool(flags & {"PS_AO", "PS_SSS", "PS_INDIRECT"})
+        cascade = "PS_CASCADE" in flags
+        history = filtered or cascade and "PS_DISABLE_CASCADE_TEMPORAL" not in flags
+        assert ("ResolveHistory(" in source) == history
+        assert ("FilterCross(" in source) == filtered
+        assert ("PreviousSubsurface(" in source) == ("PS_SSS" in flags)
+        assert ("ResolveIndirect(" in source) == ("PS_INDIRECT" in flags)
+        assert ("VisibilityWeight(" in source) == (
+            "PS_DISABLE_CASCADE_TEMPORAL" not in flags and (cascade or "PS_AO" in flags)
+        )
+        assert ("cb_vViewTranslate, -depth" in source) == ("ORTHO" in flags)
+        assert ("FilterShadowSeven(" in source) == (cascade and "PS_SHADER_QUALITY_LOW" in flags)
+        assert ("FilterShadowQuads(" in source) == (cascade and "PS_SHADER_QUALITY_LOW" not in flags)
+        if filtered:
+            assert source.count("AccumulateTap(") == 6  # declaration and five taps
+            assert "tAoDepth.Gather" in source
+            assert "cb_settings.vInvScale" in source
+        if cascade and "PS_SSS" in flags:
+            assert "min(light.cascade, light.sss.x)" in source
+            assert ("light.indirectAo.w -=" in source) == ("PS_AO" in flags)
 
 
-void mainPS() {
-  float4 registerState;
-}
-"""
-    low = _lift_bound_ao_depth_cascade_main(
-        "// 0.142857149 int2(-1,-1) int2(1,1)\n" + common,
-        perspective=True,
-        quality="low",
-    )
-    high_ortho = _lift_bound_ao_depth_cascade_main(
-        "// 0.0588235296 int2(-2,-2) int2(2,2)\n" + common,
-        perspective=False,
-        quality="high",
-    )
-
-    assert "ReconstructBoundPerspectiveAoPosition" in low
-    assert "sceneDepth, false" in low
-    assert "-0.180000007, 0.819999993" in low
-    assert "ReconstructBoundOrthoAoPosition" in high_ortho
-    assert "sceneDepth, true" in high_ortho
-    assert "-0.350000024, 0.649999976" in high_ortho
-    assert "registerState" not in low + high_ortho
-
-
-def test_bound_main_removes_decompiler_register_shell() -> None:
-    source = """// UpscaledAoSss spatialAoSss = FilterAoSssCross(
-// tTemporalAo.SampleLevel(
-// tTemporalSSS.SampleLevel(
-// o0.y = min(normalDecodeState.x, cascadeAddressState.y);
-// 3Dmigoto declarations
-#define cmp -
+def test_all_policies_compile_with_expected_bindings_and_sparse_targets(variants):
+    compiler, reflector = D3DCompiler(), ShaderReflector()
+    for flags, source in variants.items():
+        code = compiler.compile(source, "mainPS", "ps_5_0")
+        abi = reflector.abi(code, include_bindings=True)
+        outputs = {}
+        textures = {2}
+        if "PS_AO" in flags:
+            textures.update({0, 1, 7, 8, 9})
+            outputs[0] = 3
+        if "PS_INDIRECT" in flags:
+            textures.update({0, 6, 7, 8, 9})
+            outputs[1] = 7
+        if "PS_SSS" in flags:
+            textures.update({7, 8, 9, 10, 11})
+            outputs[2] = 15
+        if "PS_CASCADE" in flags:
+            textures.update({4, 5})
+            outputs[0] = 3
+            if "PS_CASCADE_FROM_DEPTH" in flags:
+                textures.add(12)
+            if "PS_DISABLE_CASCADE_TEMPORAL" not in flags or "PS_INDIRECT" in flags:
+                textures.update({1, 9})
+        assert {o["index"]: o["mask"] for o in abi["outputs"]} == outputs, flags
+        assert {t["bind_point"] for t in abi["resources"] if t["type"] == 2} == textures, flags
+        assert {a["semantic"]: (a["register"], a["mask"]) for a in abi["inputs"]} == {
+            "SV_POSITION": (0, 15), "UV": (1, 3), "UNSCALED_UV": (1, 12),
+        }
 
 
-void mainPS() {
-  float4 registerState;
-}
-"""
-    lifted = _lift_bound_upscale_main(source)
-    assert '#include "../indirect_cascade_upscale_bound.hlsl"' in lifted
-    assert "GatherBoundUpscaleSurface" in lifted
-    assert "EvaluateBoundUpscaleCascadeLighting" in lifted
-    assert "ResolveBoundUpscaleTemporal" in lifted
-    assert "#define cmp" not in lifted
-    assert "registerState" not in lifted
+def test_reordering_subsurface_history_preserves_indirect_color_and_ao(variants):
+    flags = {"PIXEL_SHADER", "PS_CASCADE", "PS_CASCADE_FROM_DEPTH", "PS_AO", "PS_INDIRECT",
+             "PS_SSS", "PS_SHADER_QUALITY_HIGH"}
+    compiler, graph = D3DCompiler(), ValueGraph()
 
+    def trace(source: str):
+        code = compiler.compile(source, "mainPS", "ps_5_0")
+        return graph.trace(compiler.to_assembly(code, hex_literals=True).decode()).outputs
 
-def test_depth_filter_sequence_becomes_named_helpers() -> None:
-    source = """  error.xyzw = tAoDepth.Gather(LinearClampClamp_s, uv.xy).xyzw;
-  error.xyzw = error.xyzw * error.xyzw;
-  error.xyzw = error.xyzw * float4(499.899994,499.899994,499.899994,499.899994) + float4(0.100000001,0.100000001,0.100000001,0.100000001);
-  error.xyzw = error.xyzw + -center.xxxx;
-  error.xyzw = error.xyzw * error.xyzw;
-  gaussian.x = dot(error.xyzw, float4(0.25,0.25,0.25,0.25));
-  gaussian.x = -gaussian.x * inverseThreshold.y;
-  gaussian.x = 1.44269502 * gaussian.x;
-  gaussian.x = exp2(gaussian.x);
-  error.xyzw = error.xyzw / threshold.zzzz;
-  error.xyzw = float4(1,1,1,1) + -error.xyzw;
-  error.xyzw = max(float4(0,0,0,0), error.xyzw);
-  coverage.w = dot(error.xyzw, float4(0.25,0.25,0.25,0.25));
-  coverage.w = log2(coverage.w);
-  coverage.w = exponent.x * coverage.w;
-  coverage.w = exp2(coverage.w);"""
-
-    lifted = _lift_coverage_weights(
-        _lift_gaussian_weights(_lift_depth_gathers(source))
-    )
-
-    assert "GatherUpscaleDepthError(" in lifted
-    assert "ComputeUpscaleGaussianWeight(" in lifted
-    assert "ComputeUpscaleCoverageWeight(" in lifted
-    assert "499.899994" not in lifted
-
-
-def test_projection_depth_sequence_becomes_linearization_call() -> None:
-    source = """  depth.x = tDepth.Load(pixel.xyw).x;
-  depth.x = cb_xViewToProjection._m22 + depth.x;
-  depth.x = cb_xViewToProjection._m23 / depth.x;"""
-    lifted = _lift_linear_depth(source)
-    assert "depth.x = LinearizeUpscaleDepth(" in lifted
-    assert "tDepth.Load(pixel.xyw).x" in lifted
-
-
-def test_octahedral_normal_sequence_becomes_decode_call() -> None:
-    source = """  encoded.xy = tNormal.Load(pixel.xyz).xy;
-  encoded.xy = encoded.xy * float2(2,2) + float2(-1,-1);
-  encoded.z = 1 + -abs(encoded.x);
-  scratch.z = encoded.z + -abs(encoded.y);
-  encoded.z = saturate(-scratch.z);
-  signs.xy = cmp(encoded.xy >= float2(0,0));
-  encoded.zw = signs.xy ? -encoded.zz : encoded.zz;
-  normal.xy = encoded.xy + encoded.zw;
-  length.x = dot(normal.xyz, normal.xyz);
-  length.x = rsqrt(length.x);
-  decoded.xyz = normal.xyz * length.xxx;"""
-    lifted = _lift_normal_decodes(source)
-    assert lifted == "  decoded.xyz = DecodeUpscaleNormal(tNormal.Load(pixel.xyz).xy);"
-
-
-def test_material_response_sequence_becomes_typed_state() -> None:
-    source = """  state.yz = tMaterial.Load(pixel.xyw).xy;
-  state.z = 1 + -state.z;
-  state.z = log2(abs(state.z));
-  state.z = 0.75 * state.z;
-  state.z = exp2(state.z);
-  state.z = 1 + -state.z;
-  state.y = state.z * state.y;
-  state.y = saturate(3.5999999 * state.y);
-  state.y = -0.150000006 + state.y;
-  state.y = max(0, state.y);
-  state.y = 1.42857146 * state.y;
-  state.y = min(1, state.y);
-  state.z = 1 + -state.y;
-  state.w = state.z * state.z;
-  state.w = state.w * state.w;"""
-    lifted = _lift_material_responses(source)
-    assert "UpscaleMaterialResponse materialResponse" in lifted
-    assert "materialResponse.edgeResponse" in lifted
-    assert "materialResponse.tapRadiusScale" in lifted
-
-
-def test_variants_are_emitted_as_independent_semantic_snippets(
-    tmp_path: Path,
-) -> None:
-    bodies = _emit_variant_snippets(
-        tmp_path,
-        {
-            "SM_SHADER_0000000000000001": "float mainPS() { return 1.0; }\n",
-            "SM_SHADER_0000000000000002": "float mainPS() { return 2.0; }\n",
-        },
-    )
-
-    first = tmp_path / "semantic/include/indirect_cascade_upscale/SM_SHADER_0000000000000001.hlsl"
-    assert first.is_file()
-    assert '#include "../indirect_cascade_upscale_primitives.hlsl"' in first.read_text()
-    assert (
-        tmp_path / "semantic/include/indirect_cascade_upscale_bound.hlsl"
-    ).is_file()
-    assert (
-        tmp_path
-        / "semantic/include/indirect_cascade_upscale_cascade_bound.hlsl"
-    ).is_file()
-    assert (
-        tmp_path
-        / "semantic/include/indirect_cascade_upscale_indirect_bound.hlsl"
-    ).is_file()
-    assert (
-        tmp_path
-        / "semantic/include/indirect_cascade_upscale_sss_depth_bound.hlsl"
-    ).is_file()
-    assert (
-        tmp_path
-        / "semantic/include/indirect_cascade_upscale_full_bound.hlsl"
-    ).is_file()
-    assert (
-        tmp_path
-        / "semantic/include/indirect_cascade_upscale_ao_depth_bound.hlsl"
-    ).is_file()
-    assert (
-        tmp_path
-        / "semantic/include/indirect_cascade_upscale_cascade_depth_bound.hlsl"
-    ).is_file()
-    assert (
-        tmp_path
-        / "semantic/include/indirect_cascade_upscale_full_depth_bound.hlsl"
-    ).is_file()
-    assert (
-        tmp_path
-        / "semantic/include/indirect_cascade_upscale_ao_indirect_bound.hlsl"
-    ).is_file()
-    assert bodies["SM_SHADER_0000000000000001"] == (
-        '#include "include/indirect_cascade_upscale/'
-        'SM_SHADER_0000000000000001.hlsl"\n'
-    )
+    source = variants[frozenset(flags)]
+    original = trace(source)
+    edited = trace(source.replace("history[channels.y]", "history[channels.z]"))
+    assert {lane for lane in original if original[lane] != edited[lane]} == {"SV_TARGET2.y"}

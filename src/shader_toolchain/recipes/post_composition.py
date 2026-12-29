@@ -20,6 +20,7 @@ def apply_post_composition_recipe(
             "composition", {5: "projection", 12: "composition-fog"}, size=(32, 24),
             mips={"tWaterNormal": 3, "taReflection": 6},
         ),
-        includes=("material_ground_normal", "probe_uv", "material_fog", "water_caustics"),
+        includes=("view_position", "material_ground_normal", "probe_uv",
+                  "material_fog", "water_caustics"),
         flag="SM_COMPOSITION",
     )
