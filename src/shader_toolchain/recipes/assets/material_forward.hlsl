@@ -1,0 +1,51 @@
+#if SM_FORWARD_PASS
+#if PS_PERM_TRANSPARANT_BEHIND
+struct ForwardOutput
+{
+    float3 weightedColor : SV_Target0;
+    float2 coverageWeight : SV_Target1;
+};
+
+ForwardOutput AccumulateBehind(float3 color, float alpha, float depth)
+{
+    // Weighted transparency favors saturation and proximity to the camera.
+    float3 contrast = abs(color.xxy - color.zyz);
+    float weight = (depth + (contrast.x + contrast.y + contrast.z)) * alpha;
+    ForwardOutput output;
+    output.weightedColor = weight * color;
+    output.coverageWeight = float2(weight * alpha, weight);
+    return output;
+}
+#else
+struct ForwardOutput
+{
+    float4 color : SV_Target0;
+    float4 glow : SV_Target1;
+};
+
+ForwardOutput WriteForward(float3 color, float glow, float alpha)
+{
+    ForwardOutput output;
+    output.color = float4(color, alpha);
+    output.glow = float4(glow, 0, 0, alpha);
+    return output;
+}
+#endif
+
+#if PS_PERM_TRANSPARANT_BEHIND || (PS_PERM_FORWARD_BEHIND && !PS_HOLOGRAM) || (PS_PERM_FORWARD && PS_LASER)
+void TestSceneDepth(float3 screen)
+{
+    float depth = tDepth.SampleLevel(PointClampClamp_s, screen.xy, 0).r;
+    if (screen.z < depth)
+        discard;
+}
+#endif
+
+#if PS_PERM_TRANSPARANT_SURFACE
+// Mirror samples at the edge of the portion of the frame used this pass.
+float2 FrameUv(float2 uv)
+{
+    return min(cb_vRenderScale, uv) - max(0.0, uv - cb_vUvLimit);
+}
+#endif
+#endif

@@ -1,3 +1,32 @@
+#if (SM_SURFACE || SM_REFLECTION_PASS) && PS_ASG_TEX
+// ASG stores coverage, gloss, glow and specular intensity in RGBA order.
+float4 SampleAsg(float2 uv)
+{
+#if PS_CUSTOM_TILING
+    uv *= vTextureTiling.y;
+#endif
+#if PS_TEXTURE_ARRAYS
+    return taAsg.SampleBias(LinearWrapWrap_s, float3(uv, vTextureArrayIndices.y), cb_fMipBias);
+#else
+    return tAsg.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias);
+#endif
+}
+
+float4 ReadAsg(MaterialVaryings input)
+{
+#if SM_FLOW
+    FlowCoordinates flow = FlowUv(input.uv.xy);
+    return lerp(SampleAsg(flow.first), SampleAsg(flow.second), flow.blend);
+#elif PS_ASG_UV1
+    return SampleAsg(input.detailUv);
+#elif PS_SCROLL_MAP_UV0 && !PS_SHADER_QUALITY_LOW
+    return SampleAsg(ScrollUv(input.uv.xy));
+#else
+    return SampleAsg(input.uv.xy);
+#endif
+}
+#endif
+
 #if SM_SURFACE
 struct MaterialSurface
 {
@@ -71,35 +100,6 @@ float3 ParallaxLayer(MaterialVaryings input, float3 normal, float3 view, float t
     float surfaceFacing = dot(view, normal);
 #endif
     return layer * ((surfaceFacing * surfaceFacing) * pow(1.0 - thickness, 5.0));
-}
-#endif
-
-#if PS_ASG_TEX
-// ASG stores coverage, gloss, glow and specular intensity in RGBA order.
-float4 SampleAsg(float2 uv)
-{
-#if PS_CUSTOM_TILING
-    uv *= vTextureTiling.y;
-#endif
-#if PS_TEXTURE_ARRAYS
-    return taAsg.SampleBias(LinearWrapWrap_s, float3(uv, vTextureArrayIndices.y), cb_fMipBias);
-#else
-    return tAsg.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias);
-#endif
-}
-
-float4 ReadAsg(MaterialVaryings input)
-{
-#if SM_FLOW
-    FlowCoordinates flow = FlowUv(input.uv.xy);
-    return lerp(SampleAsg(flow.first), SampleAsg(flow.second), flow.blend);
-#elif PS_ASG_UV1
-    return SampleAsg(input.detailUv);
-#elif PS_SCROLL_MAP_UV0 && !PS_SHADER_QUALITY_LOW
-    return SampleAsg(ScrollUv(input.uv.xy));
-#else
-    return SampleAsg(input.uv.xy);
-#endif
 }
 #endif
 

@@ -18,6 +18,7 @@ void set_material_constants(
         values[49 * 4] = 0.05f;
         values[50 * 4 + 2] = 0.002f;
         values[50 * 4 + 3] = 500.0f;
+        values[59 * 4] = float(options.height) * 0.5f;
         values[59 * 4 + 1] = float(options.width) / float(options.height);
         values[59 * 4 + 2] = random.unit() - 0.5f;
         if (index % 2) {

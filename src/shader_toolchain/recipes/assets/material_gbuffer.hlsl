@@ -1,11 +1,16 @@
-#if PS_PERM_GBUFFER || PS_PERM_TRANSPARANT_SURFACE_REFLECTION
+#if PS_PERM_GBUFFER || SM_REFLECTION_PASS
 float2 EncodeViewNormal(float3 normal)
 {
     float3 oct = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
-    bool upperHemisphere = oct.z >= 0.0;
-    float2 signs = oct.xy >= 0.0 ? 1.0 : -1.0;
+    // FXC carries this component order back into the normal's dot products.
+#if SM_REFLECTION_PASS && TRANSFER_CUTOFF
+    bool3 positive = oct >= 0.0;
+#else
+    bool3 positive = (oct.zxy >= 0.0).yzx;
+#endif
+    float2 signs = positive.xy ? 1.0 : -1.0;
     float2 folded = (1.0 - abs(oct.yx)) * signs;
-    return (upperHemisphere ? oct.xy : folded) * 0.5 + 0.5;
+    return (positive.z ? oct.xy : folded) * 0.5 + 0.5;
 }
 #endif
 
@@ -79,6 +84,41 @@ GBuffer commonPS(MaterialVaryings input)
 #endif
     output.viewNormal = EncodeViewNormal(surface.normal);
     output.material = PackMaterial(input, surface);
+    return output;
+}
+#elif SM_REFLECTION_PASS
+// The reflection prepass only needs specular intensity, gloss and normal.
+// The glass lookup offsets the sampled response by one. Constant parameters
+// already contain their final values.
+struct ReflectionSurface
+{
+    float4 material : SV_Target0;
+    float2 viewNormal : SV_Target1;
+};
+
+ReflectionSurface commonPS(MaterialVaryings input)
+{
+#if PS_SET_PARAMS
+    float2 response = float2(cb_offset.fSpecular, cb_offset.fGloss);
+#elif PS_ASG_TEX
+    float4 asg = ReadAsg(input);
+#if PS_ALPHA_CUTOFF
+    if (asg.r < 0.5)
+        discard;
+#endif
+    float2 response = asg.ag;
+#if PS_GLASS || PS_GLASS_OPAQUE
+    response += 1.0;
+#endif
+#else
+    float2 response = 0.0;
+#endif
+#if TRANSFER_CUTOFF
+    DissolveDistance(input);
+#endif
+    ReflectionSurface output;
+    output.material = float4(response, 0.0, 248.0 / 255.0);
+    output.viewNormal = EncodeViewNormal(MaterialNormal(input));
     return output;
 }
 #endif

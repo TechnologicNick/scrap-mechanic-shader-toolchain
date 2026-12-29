@@ -93,3 +93,27 @@ def test_fixture_preserves_volume_textures_and_exercises_clustered_lights() -> N
         {"slot": 8, "profile": "main-light-lights"},
         {"slot": 13, "profile": "material"},
     ]
+
+
+def test_reflection_prepass_writes_specular_and_gloss_from_different_lanes() -> None:
+    declarations = """
+cbuffer CB_OFFSET_PARAMS : register(b0)
+{
+    struct { float4 vDiffuse; float fGlow, fGloss, fSpecular, fAlpha; } cb_offset;
+}
+"""
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
+    )
+    flags = [
+        "PIXEL_SHADER", "PS_PERM_TRANSPARANT_SURFACE_REFLECTION", "PS_GLASS",
+        "PS_SET_PARAMS", "TRANSFER_NORMAL", "PS_FLIP_BACKFACE_NORMALS",
+    ]
+    body = specialize_features(source, {"test": flags})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(body, "commonPS", "ps_5_0")
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    assert graph.format(trace.outputs["SV_TARGET0.x"]) == "cb0[1].z"
+    assert graph.format(trace.outputs["SV_TARGET0.y"]) == "cb0[1].y"
+    assert "tDif" not in body and "tAsg" not in body

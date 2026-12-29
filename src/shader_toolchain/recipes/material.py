@@ -10,4 +10,7 @@ PIXEL_PASSES = (
     "material_gbuffer",
     "material_lighting",
     "material_preview",
+    "material_forward",
+    "material_laser",
+    "material_effects",
 )
