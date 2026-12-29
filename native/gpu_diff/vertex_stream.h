@@ -31,6 +31,7 @@ struct VertexStream {
     UINT input_stride = 0;
     UINT output_stride = 0;
     UINT vertices_per_instance = 0;
+    bool spherical_impostor = false;
     bool terrain = false;
     UINT terrain_layers = 0;
     static constexpr UINT batch_size = 64;
@@ -59,7 +60,8 @@ struct VertexStream {
             const std::string name = resource.Name;
             if (name == "CB_CHUNK") terrain = true;
             if (name == "CB_LINE") vertices_per_instance = 6;
-            if (name == "CB_CLUTTER_IMPOSTOR") vertices_per_instance = 4;
+            if (name == "CB_IMPOSTORS") spherical_impostor = true;
+            if (name == "CB_CLUTTER_IMPOSTOR" || name == "CB_IMPOSTORS") vertices_per_instance = 4;
             if (particles.bind(resource)) continue;
             const bool cascades = name == "taCascades";
             const bool shadow = cascades || name == "tShadowAtlas";
@@ -301,6 +303,9 @@ struct VertexStream {
                 const UINT sizeY = 1 + (i % 8), sizeZ = 1 + (i / 8);
                 if (name == "VS_TECH_INDEX") {
                     dest[0] = i % (batch_size / 4);
+                } else if (spherical_impostor && name == "DATA") {
+                    dest[0] = bits() % 256u;
+                    dest[1] = bits();
                 } else if (terrain && name == "POSITION") {
                     for (int j = 0; j < 2; ++j) dest[j] = bits() % (126u * 8);
                 } else if (name == "LODDATA") {
@@ -370,6 +375,15 @@ struct VertexStream {
                     } else if (name == "POSITION_A" || name == "POSITION_B") {
                         v = {signed_unit() * 4, signed_unit() * 4, signed_unit() * 3, 1};
                         if (i == 0) v = {0, 0, name == "POSITION_A" ? 0.0f : 2.0f, 1};
+                    } else if (spherical_impostor && name == "VIEW_DIR") {
+                        // Sweep through all seven latitude rings, including
+                        // the terminal neighbor lookup above the final pole.
+                        const float polar = (float((i + batch) % 7) + random.unit()) * 0.44879895f;
+                        const float azimuth = signed_unit() * 3.14159265f;
+                        v = {std::sin(polar) * std::sin(azimuth), -std::cos(polar),
+                             std::sin(polar) * std::cos(azimuth), 0};
+                    } else if (spherical_impostor && name == "POS") {
+                        v = {signed_unit() * 5, signed_unit() * 5, 0, 0};
                     } else if (name == "POS_ROT") {
                         v = {signed_unit() * 3, signed_unit() * 3, signed_unit() * 2,
                              signed_unit() * 3.14159265f};
@@ -395,6 +409,7 @@ struct VertexStream {
                         v = {signed_unit() * 0.1f, signed_unit() * 0.1f,
                              signed_unit() * 0.1f, signed_unit() * 4};
                         v.at(input.SemanticIndex) += 1.0f;
+                        if (spherical_impostor && input.SemanticIndex == 1) v[3] *= 0.025f;
                     } else if (name == "WEIGHTS") {
                         const float sum = v[0] + v[1] + v[2] + v[3];
                         for (float& x : v) x /= sum;

@@ -46,7 +46,7 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
     buffers.append({"slot": 3, "profile": "material"})
 
     outputs = sorted(abi["outputs"], key=lambda row: row["index"])
-    depth = "PS_PERM_DEPTH" in shader["defines"]
+    depth = bool({"PS_PERM_DEPTH", "DEPTH"}.intersection(shader["defines"]))
     components = [1] if depth else [row["mask"].bit_count() for row in outputs]
     return {
         "kind": "mesh_pixel",
@@ -86,7 +86,7 @@ def material_vertex(
     from .recipes.common import asset
 
     layout = source_name if source_name in (
-        "main_particles", "main_voxel_terrain", "main_line", "main_clutter_impostor",
+        "main_particles", "main_voxel_terrain", "main_line", "main_clutter_impostor", "main_impostor",
     ) else "material"
     source = asset(layout + "_varyings.hlsl") + "\n" + asset(layout + "_fixture.hlsl")
     flags = [name for name in defines if name != "PIXEL_SHADER"]

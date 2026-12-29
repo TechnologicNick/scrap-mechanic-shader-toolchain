@@ -70,7 +70,7 @@ TerrainVaryings mainVS(TerrainVertex vertex)
     float bias = min(1.0, distance * 0.1) * 0.5 + 0.25;
     view += (view / distance) * bias;
 #else
-    output.normal = DecodeGroundNormal(vertex.normal);
+    output.normal = DecodeOctNormal(vertex.normal);
     output.world = world;
     output.view = view;
     output.edge = float(vertex.materials & 255u) / 255.0;

@@ -1,4 +1,4 @@
-float3 DecodeGroundNormal(float2 encoded)
+float3 DecodeOctNormal(float2 encoded)
 {
     float2 xy = encoded * 2.0 - 1.0;
     float z = 1.0 - abs(xy.x) - abs(xy.y);

@@ -233,12 +233,28 @@ CLUTTER_BILLBOARD_PROBES = [
     ("billboard cutout", "SM_SHADER_39D285786583C800", "diffuse.a < 0.2", "diffuse.a < 0.8"),
 ]
 
+IMPOSTOR_VS = "SM_SHADER_43B7578C280BB86B"
+IMPOSTOR_PS = "SM_SHADER_299E2F81B3F33374"
+IMPOSTOR_PROBES = [
+    ("azimuth correction", IMPOSTOR_VS, "yawAngle);", "0.0);"),
+    ("latitude correction", IMPOSTOR_VS, "-(tilt * ringAngle)", "0.0"),
+    ("upper pole", IMPOSTOR_VS, "clamp(adjacent, 0.0, 7.0)", "clamp(adjacent, 0.0, 6.0)"),
+    ("slot depth push", IMPOSTOR_VS, "vecImpostorSlots[slot].fPush", "0.0"),
+    ("depth atlas", "SM_SHADER_874957EC6152B2B8", "ImpostorAtlasUv(corner.zw, view.tile)",
+     "ImpostorAtlasUv(corner.zw, 0)"),
+    ("dither fade", IMPOSTOR_PS, "paint.a < noise", "false"),
+    ("tile selection", IMPOSTOR_PS, "ChooseTile(input, noise)", "input.tiles.x"),
+    ("normal roll", IMPOSTOR_PS, "sincos(input.rotation, s, c);", "s = 0.0; c = 1.0;"),
+    ("depth coverage", "SM_SHADER_BFABA15FD06DD28E",
+     "coverage.x + coverage.y < 0.5", "coverage.x + coverage.y < 1.0"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
     "main_light": LIGHT_PROBES, "main_particles": PARTICLE_PROBES,
     "main_voxel_terrain": TERRAIN_PROBES, "main_line": LINE_PROBES,
-    "main_clutter_impostor": CLUTTER_BILLBOARD_PROBES,
+    "main_clutter_impostor": CLUTTER_BILLBOARD_PROBES, "main_impostor": IMPOSTOR_PROBES,
 }
 
 

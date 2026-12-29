@@ -57,7 +57,7 @@ MaterialVaryings mainVS(ClutterVertex vertex)
 {
     uint slot = vertex.colorAndSlot & 255;
     float3 origin = float3(vertex.anchor, vertex.terrain.x);
-    float3 ground = DecodeGroundNormal(vertex.terrain.yz);
+    float3 ground = DecodeOctNormal(vertex.terrain.yz);
     uint random = HashInstance(uint(vertex.terrain.w));
     float angle = float(random & 65535) * (6.283185307 / 65535.0);
     float variance = vecClutterSlots[slot].fScaleVariance;

@@ -1,8 +1,9 @@
 from shader_toolchain.dataflow import compare_traces
 from shader_toolchain.hlsl import FEATURE_MARKER, render_shared_module, semantic_module_variants
-from shader_toolchain.material_fixture import material_vertex
+from shader_toolchain.material_fixture import material_execution, material_vertex
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.main_clutter_impostor import CLUTTER_IMPOSTOR
+from shader_toolchain.recipes.main_impostor import IMPOSTOR
 from shader_toolchain.recipes.main_line import LINE
 from shader_toolchain.recipes.material import MeshPipeline
 from shader_toolchain.reflect import ShaderReflector, check_stage_linkage
@@ -69,3 +70,42 @@ SamplerState LinearClampClamp_s : register(s6);
     check_stage_linkage(material_vertex(compiler, flags, "main_clutter_impostor"), pixel)
     outputs = ShaderReflector().abi(vertex, include_bindings=True)["outputs"]
     assert {(s["index"], s["mask"]) for s in outputs if s["register"] == 3} == {(3, 7), (4, 8)}
+
+
+def test_spherical_impostor_retains_both_view_axes_and_the_depth_only_push() -> None:
+    declarations = """
+cbuffer CB_PROJECTION : register(b5) {
+    float4x4 viewToWorld, worldToView, worldToViewProjection;
+    uint2 cb_vuViewportSize;
+}
+cbuffer CB_IMPOSTORS : register(b6) {
+    struct { float3 vCenter; float fRadius; float fPush; float3 pad; } vecImpostorSlots[256];
+}
+Texture2DArray<float4> taDif : register(t0), taNormalMaterial : register(t1);
+Texture2D<float4> tDitherNoise : register(t14);
+SamplerState PointWrapWrap_s : register(s0);
+SamplerState PointClampClamp_s : register(s1);
+SamplerState LinearClampClamp_s : register(s6);
+"""
+    compiler = D3DCompiler()
+    for mode in ("DEPTH", "GBUFFER"):
+        vs = stage_source(IMPOSTOR, ["VERTEX_SHADER", mode], declarations)
+        flags = ["PIXEL_SHADER", mode]
+        ps = stage_source(IMPOSTOR, flags, declarations)
+        vertex = compiler.compile(vs, "mainVS", "vs_5_0")
+        pixel = compiler.compile(ps, "mainPS", "ps_5_0")
+        check_stage_linkage(vertex, pixel)
+        check_stage_linkage(material_vertex(compiler, flags, "main_impostor"), pixel)
+        execution = material_execution({"stage": "pixel", "defines": flags}, pixel)
+        assert execution["output"] == ("depth" if mode == "DEPTH" else "color")
+        if mode == "GBUFFER":
+            slots = ShaderReflector().abi(vertex, include_bindings=True)["outputs"]
+            assert {s["index"]: s["mask"] for s in slots if s["register"] == 2} == {
+                1: 1, 3: 2, 6: 4,
+            }
+            edited = vs.replace("vecImpostorSlots[slot].fPush", "0.0")
+            changed = compiler.compile(edited, "mainVS", "vs_5_0")
+            assert compare_traces(vertex, changed, compiler).changed == ["SV_POSITION0.z"]
+        else:
+            assert "tDitherNoise.Sample" not in ps
+        assert vs.count("float2x3(") == 36

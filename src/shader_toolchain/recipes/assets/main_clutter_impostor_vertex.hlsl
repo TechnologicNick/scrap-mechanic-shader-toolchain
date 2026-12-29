@@ -20,7 +20,7 @@ ClutterBillboard mainVS(float2 anchor : WORLD_POSITION_XY, float4 terrain : WORL
     float3 offset = right * size.x + up * size.y;
 
     float noise = SimplexKernel(anchor * 1.5);
-    float3 ground = DecodeGroundNormal(terrain.yz);
+    float3 ground = DecodeOctNormal(terrain.yz);
     ClutterBillboard output;
     output.position = mul(worldToViewProjection, float4(origin + offset, 1));
     output.occlusion = abs(offset.z) / (noise * 78.0 + 0.6);
