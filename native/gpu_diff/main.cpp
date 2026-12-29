@@ -1144,12 +1144,15 @@ public:
         } else if (profile == ConstantProfile::rect) {
             SplitMix64 random{
                 options_.seed ^ (static_cast<uint64_t>(case_index) << 32)};
-            const float extent = static_cast<float>(
-                std::max(1u, std::min(options_.width, options_.height) - 1));
-            constants[0] = case_index == 0 ? 0.0f : random.unit() * 4.0f;
-            constants[1] = constants[0];
-            constants[2] = case_index == 1 ? 1.0f : extent - constants[0];
-            constants[3] = constants[2];
+            // Independent origins and extents expose accidental X splats.
+            for (size_t axis = 0; axis < 2; ++axis) {
+                const auto size = axis == 0 ? options_.width : options_.height;
+                const uint32_t origin = case_index == 0 ? 0u : random.next() % size;
+                const uint32_t extent = case_index == 0 ? size : case_index == 1 ? 1u
+                    : 1u + random.next() % (size - origin);
+                constants[axis] = static_cast<float>(origin);
+                constants[2 + axis] = static_cast<float>(extent);
+            }
         } else if (profile == ConstantProfile::hdr) {
             SplitMix64 random{
                 options_.seed ^ (static_cast<uint64_t>(case_index) << 32)};
@@ -1353,7 +1356,15 @@ public:
             constants[60 * 4] = 1.0f;
             constants[60 * 4 + 1] = 1.0f;
         }
-        if (is_mesh_material(options_)) {
+        if (options_.fixture == "push-map" && binding.slot == 0) {
+            constants[0] = case_index % 2 ? 0.0f : -0.125f;
+            constants[1] = case_index % 3 ? 0.0f : 0.25f;
+            constants[2] = 0.25f;
+            constants[3] = 4.0f;
+            constants[4] = 0.25f;
+        } else if (options_.fixture == "push-map" && binding.slot == 12) {
+            constants[7 * 4 + 3] = 1.0f / float(30 + case_index % 120);
+        } else if (is_mesh_material(options_)) {
             set_material_constants(constants.data(), binding, case_index, options_);
         } else if (is_deferred_light(options_)) {
             set_deferred_constants(constants.data(), binding, case_index, options_);

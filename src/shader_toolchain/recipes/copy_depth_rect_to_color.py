@@ -30,6 +30,7 @@ def apply_copy_depth_rect_to_color_recipe(
         "constant_buffer_slot": 0,
         "constant_profile": "rect",
         "output": "color",
+        "output_components": 1,
     }
     return emit_validated_module(
         staging,

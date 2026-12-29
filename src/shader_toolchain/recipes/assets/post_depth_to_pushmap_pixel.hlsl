@@ -82,16 +82,16 @@ float3 mainPS(
         );
         float2 previousDirection = previous.xy * 2.0 - 1.0;
         bool missingCurrentDepth = centerDepth == 0.0;
-        float expansion = 0.200000003 * cb_fAvgDeltaTime;
-        float2 expandedDirection = 0.0;
-        if (dot(previousDirection, previousDirection) > expansion * expansion)
+        // Without a current depth sample the old displacement decays toward rest.
+        float decay = 0.2 * cb_fAvgDeltaTime;
+        float2 decayedDirection = 0.0;
+        if (dot(previousDirection, previousDirection) > decay * decay)
         {
-            expandedDirection = previousDirection
-                + sign(previousDirection) * expansion;
+            decayedDirection = previousDirection - decay * sign(previousDirection);
         }
         if (missingCurrentDepth)
         {
-            previousDirection = expandedDirection;
+            previousDirection = decayedDirection;
         }
 
         float previousWorldDepth = (1.0 - previous.z) * cb_params.fMaxDepth

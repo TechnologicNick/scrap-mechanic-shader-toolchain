@@ -33,6 +33,7 @@ def apply_post_depth_to_pushmap_recipe(
     shader = shaders[0]
     execution = {
         "kind": "fullscreen_pushmap",
+        "fixture": "push-map",
         "vertex_harness": "fullscreen_uv",
         "texture_slots": [0, 1],
         "samplers": [
@@ -45,7 +46,7 @@ def apply_post_depth_to_pushmap_recipe(
             {"slot": 12, "profile": "random"},
         ],
         "output": "color",
-        "output_components": 4,
+        "output_components": 3,
     }
     return emit_validated_module(
         staging,

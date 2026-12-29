@@ -13,6 +13,8 @@ Texture2D<float> inputDepth : register(t0);
 
 float mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
 {
-    uint2 sourcePixel = (uint2)(uv * rectangle.width + rectangle.x);
+    float2 origin = float2(rectangle.x, rectangle.y);
+    float2 extent = float2(rectangle.width, rectangle.height);
+    uint2 sourcePixel = (uint2)(uv * extent + origin);
     return inputDepth.Load(uint3(sourcePixel, 0));
 }

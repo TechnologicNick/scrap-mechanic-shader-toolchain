@@ -13,7 +13,10 @@ HARNESS = Path("build/gpu_diff/sm-gpu-diff.exe")
 pytestmark = pytest.mark.skipif(not HARNESS.is_file(), reason="build the D3D11 harness first")
 
 
-def run_failure(tmp_path: Path, stage: str, original: str, mutation: str, *args: str) -> dict:
+def run_failure(
+    tmp_path: Path, stage: str, original: str, mutation: str, *args: str,
+    width: int = 3, height: int = 3, cases: int = 7,
+) -> dict:
     compiler = D3DCompiler()
     profile = {"vertex": "vs_5_0", "pixel": "ps_5_0", "compute": "cs_5_0"}[stage]
     left, right = tmp_path / "left.dxbc", tmp_path / "right.dxbc"
@@ -22,7 +25,7 @@ def run_failure(tmp_path: Path, stage: str, original: str, mutation: str, *args:
     process = subprocess.run(
         [
             HARNESS, "--stage", stage, "--baseline", left, "--candidate", right,
-            "--width", "3", "--height", "3", "--cases", "7", "--warp", *args,
+            "--width", str(width), "--height", str(height), "--cases", str(cases), "--warp", *args,
         ],
         capture_output=True, text=True, check=False,
     )
@@ -140,3 +143,22 @@ void main(uint id : SV_VertexID, out float4 clip : SV_Position, out float2 uv : 
     assert result["failed_case"] == 2
     assert result["replay"]["pair_differing_values"] == 2
     assert result["exact_values"] == 40
+
+
+@pytest.mark.parametrize(("field", "splat"), [("height", "width"), ("y", "x")])
+def test_depth_rect_exercises_both_axes(tmp_path: Path, field: str, splat: str) -> None:
+    source = asset("fullscreen_triangle.hlsl") + """
+void main(uint id : SV_VertexID, out float4 clip : SV_Position, out float2 uv : UV0) {
+    clip = FullscreenPosition(id);
+    uv = FullscreenUv(id);
+}
+"""
+    vertex = tmp_path / "vertex.dxbc"
+    vertex.write_bytes(D3DCompiler().compile(source, "main", "vs_5_0"))
+    shader = asset("copy_depth_rect_to_color_pixel.hlsl").replace("mainPS(", "main(")
+    result = run_failure(
+        tmp_path, "pixel", shader, shader.replace(f"rectangle.{field}", f"rectangle.{splat}"),
+        "--vertex", str(vertex), "--constant-buffers", "0:rect", "--output-components", "1",
+        width=19, height=13, cases=24,
+    )
+    assert result["worst_output"] == "SV_Target0.x"
