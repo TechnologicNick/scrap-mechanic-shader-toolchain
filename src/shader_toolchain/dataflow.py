@@ -5,21 +5,22 @@ of each channel lets us compare two slices independently of register packing,
 instruction scheduling, copies and unused calculations. Use hexadecimal
 D3DDisassemble listings so adjacent float constants stay distinguishable.
 
-This diagnostic inserts a select at each branch join. For the common head-tested
-light mask loops it traces two iterations to expose loop-carried dependencies.
+This diagnostic inserts a select at each branch join. For light masks and
+terrain parallax it traces two iterations to expose loop-carried dependencies.
 Further iterations and the behavior of texture hardware require execution tests.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .sbc import D3DCompiler
 
 LANES = "xyzw"
 _SIGNATURE = re.compile(r"//\s+(\w+)\s+(\d+)\s+([xyzw]+)\s+(\d+)\s+")
 _OPERAND = re.compile(r"(-?)(\|?)([a-z]+\d*)(?:\[(.*?)\])?\.(\w+)\2$")
+_DESTINATION = re.compile(r"([ro]\d+|x\d+\[\d+\]|(x\d+)\[(\w+\.[xyzw]) \+ (\d+)\])\.([xyzw]+)$")
 _ARGUMENTS = re.compile(r",\s*(?![^()]*\))")
 _COMPONENTWISE = frozenset("""
     add mul mad div rcp rsq sqrt exp log frc round_ne round_ni round_pi round_z
@@ -105,10 +106,11 @@ class _Scope:
     before: dict[str, int]
     taken: dict[str, int] | None = None
     then_returned: bool = False
+    breaks: list[tuple[int, dict[str, int]]] = field(default_factory=list)
 
 
-def _replay_mask_loops(lines: list[str]) -> list[str]:
-    """Trace the next mask test and body using the first pass's outgoing values.
+def _replay_loops(lines: list[str]) -> list[str]:
+    """Trace the next tests and body using the first pass's outgoing values.
 
     The repeated test is nested inside the first one so the normal merge logic
     still represents all three paths (zero, one or two passes). Expand from the
@@ -116,12 +118,21 @@ def _replay_mask_loops(lines: list[str]) -> list[str]:
     """
     program: list[str] = []
     starts: list[int] = []
-    for line in lines:
+    skip = 0
+    for index, line in enumerate(lines):
+        if skip:
+            skip -= 1
+            continue
+        # FXC often emits the ray/height intersection as an if around
+        # a single break immediately after the maximum step guard.
+        if line.startswith(("if_z ", "if_nz ")) and lines[index + 1:index + 3] == ["break", "endif"]:
+            line = "breakc_" + line.removeprefix("if_")
+            skip = 2
         if line == "loop":
             # Each additional level doubles the size of its body. The cluster
             # programs currently need two levels (words and bits).
             if len(starts) >= 4:
-                raise ValueError("mask loop nesting exceeds the trace budget")
+                raise ValueError("loop nesting exceeds the trace budget")
             starts.append(len(program))
         elif line == "endloop":
             if not starts:
@@ -130,7 +141,7 @@ def _replay_mask_loops(lines: list[str]) -> list[str]:
             program.append("endloop")
         program.append(line)
     if starts:
-        raise ValueError("unclosed mask loop")
+        raise ValueError("unclosed loop")
     return program
 
 
@@ -356,12 +367,26 @@ class _Trace:
             values = None
         else:
             raise ValueError(f"unsupported instruction {line}")
+        writes: dict[str, int] = {}
         for target, operation in targets:
             if target == "null":
                 continue
-            if not re.fullmatch(r"[ro]\d+|x\d+\[\d+\]", target.partition(".")[0]):
+            match = _DESTINATION.fullmatch(target)
+            if not match:
                 raise ValueError(f"unsupported destination {target}")
-            base, mask = target.split(".")
+            base, array, address, displacement, mask = match.groups()
+            if array:
+                # Scalar replacement of the small indexable temporary. A
+                # scatter changes only its addressed row, and a later scatter
+                # to the same row must see the previous version of each lane.
+                if array not in self.tables:
+                    raise ValueError(f"undeclared indexable destination {target}")
+                offset = self._source(address, 1)[0]
+                selectors = []
+                for row in range(self.tables[array]):
+                    index = (row - int(displacement)) & 0xffffffff
+                    test = self.node("ieq", offset, self.node(f"0x{index:08x}"))
+                    selectors.append((f"{array}[{row}]", test))
             for lane in mask:
                 i = LANES.index(lane)
                 value = values[i] if values else self.node(operation, *(s[i] for s in sources))
@@ -369,7 +394,14 @@ class _Trace:
                     value = self.node("sat", value)
                 if lane in precise:
                     value = self.node("precise", value)
-                self.registers[f"{base}.{lane}"] = value
+                if array:
+                    for row_name, test in selectors:
+                        key = f"{row_name}.{lane}"
+                        previous = self.registers.get(key, self.graph.undefined)
+                        writes[key] = self.node("movc", test, value, previous)
+                else:
+                    writes[f"{base}.{lane}"] = value
+        self.registers.update(writes)
 
     def _results(self) -> dict[str, int]:
         return {
@@ -396,7 +428,7 @@ class _Trace:
         discarded = 0
         lines = [line.strip() for line in assembly.strip("\0").splitlines()]
         loops = lines.count("loop")
-        for line in _replay_mask_loops(lines) if loops else lines:
+        for line in _replay_loops(lines) if loops else lines:
             if not line:
                 continue
             if line.startswith("//"):
@@ -433,7 +465,7 @@ class _Trace:
                     exits.append((path, self._results()))
                 returned = True
             elif line == "loop":
-                stack.append(_Scope("loop", None, self.registers.copy()))
+                stack.append(_Scope("loop", None, {}))
             elif line.startswith(("breakc_", "if_", "discard_")):
                 op, condition = line.split()
                 predicate = self._source(condition, 1)[0]
@@ -443,13 +475,11 @@ class _Trace:
                     self.registers[f"discard{discarded}"] = predicate
                     discarded += 1
                 elif op.startswith("breakc"):
-                    if not stack:
-                        raise ValueError("break outside a mask loop")
-                    scope = stack[-1]
-                    if (scope.kind != "loop" or scope.predicate is not None
-                            or scope.before != self.registers):
-                        raise ValueError("expected a head-tested mask loop")
-                    scope.predicate = predicate
+                    if not stack or stack[-1].kind != "loop":
+                        raise ValueError("conditional break must be at loop scope")
+                    # The condition can itself update registers. A break at
+                    # this point sees all writes up to and including the test.
+                    stack[-1].breaks.append((predicate, self.registers.copy()))
                 else:
                     stack.append(_Scope("if", predicate, self.registers.copy()))
             elif line == "else":
@@ -464,8 +494,14 @@ class _Trace:
                 if not stack or "end" + stack[-1].kind != line:
                     raise ValueError(f"unmatched {line}")
                 scope = stack.pop()
+                if scope.kind == "loop":
+                    if not scope.breaks:
+                        raise ValueError("missing loop test")
+                    for predicate, stopped in reversed(scope.breaks):
+                        self.registers = self._merge(predicate, self.registers, stopped, "iteration")
+                    continue
                 if scope.predicate is None:
-                    raise ValueError("missing loop test")
+                    raise ValueError("missing branch condition")
                 if scope.taken is None:
                     yes, no = self.registers, scope.before
                     yes_done, no_done = returned, False
@@ -476,8 +512,7 @@ class _Trace:
                 if yes_done or no_done:
                     self.registers = no if yes_done else yes
                 else:
-                    operation = "iteration" if scope.kind == "loop" else "movc"
-                    self.registers = self._merge(scope.predicate, yes, no, operation)
+                    self.registers = self._merge(scope.predicate, yes, no)
             else:
                 self._instruction(line)
         if stack:

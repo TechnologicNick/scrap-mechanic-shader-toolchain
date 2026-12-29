@@ -232,6 +232,67 @@ def test_integer_load_preserves_mip_lane_slice_and_result_swizzle() -> None:
     assert g.format(precise.outputs["o0.y"]).startswith("precise(.x(ld:t20(")
 
 
+def test_indexed_writes_track_row_aliases_channels_and_static_base() -> None:
+    g = ValueGraph()
+    program = """\
+dcl_indexableTemp x0[2], 4
+mov x0[0].xy, v1.xyxx
+mov x0[1].xy, v1.zwzz
+mov x0[v0.x + 0].x, v2.x
+mov x0[v0.y + 1].x, v2.y
+mov o0.xy, x0[1].xyxx
+mov o0.z, x0[v0.z + 0].x
+"""
+    expected = g.trace(program)
+    assert g.format(expected.outputs["o0.y"]) == "v1.w"
+    row = g.trace("""\
+ieq r0.x, v0.x, l(0x00000001)
+movc r0.x, r0.x, v2.x, v1.z
+ieq r0.y, v0.y, l(0x00000000)
+movc o0.x, r0.y, v2.y, r0.x
+""")
+    assert expected.outputs["o0.x"] == row.outputs["o0.x"]
+    assert g.format(expected.outputs["o0.z"]).startswith("lookup+0(v0.z,")
+    assert expected == g.trace(program.replace("x0[", "x1["))
+    assert expected != g.trace(program.replace("v0.y + 1", "v0.y + 0"))
+    assert expected != g.trace(program.replace("v2.y", "v2.z"))
+
+
+def test_scatter_resolves_address_before_the_other_destination_writes() -> None:
+    g = ValueGraph()
+    base = "dcl_indexableTemp x0[2], 4\nmov r0.x, v0.x\n"
+    op = "sincos r0.x, x0[r0.x + 0].x, v1.x\nmov o0.x, x0[1].x"
+    assert g.trace(base + op) == g.trace(base + op.replace("x0[r0.", "x0[v0."))
+    with pytest.raises(ValueError, match="undeclared"):
+        g.trace(op)
+
+
+def test_parallax_loop_observes_step_limit_intersection_and_second_step() -> None:
+    g = ValueGraph()
+    program = """\
+mov r0.xy, v0.xyxx
+loop
+  ge r1.x, r0.x, v1.x
+  breakc_nz r1.x
+  lt r1.x, r0.y, v1.y
+  if_nz r1.x
+    break
+  endif
+  add r0.y, r0.y, v2.y
+  add r0.x, r0.x, v2.x
+endloop
+mov o0.xy, r0.xyxx
+mov o0.z, r1.x
+"""
+    result = g.trace(program)
+    assert result.loops == 1
+    assert result == g.trace(program.replace("if_nz r1.x\n    break\n  endif", "breakc_nz r1.x"))
+    for operand in ("v1.x", "v1.y", "v2.x", "v2.y"):
+        assert result.outputs["o0.y"] != g.trace(program.replace(operand, "v3.z")).outputs["o0.y"]
+    # Even on immediate exit, the compared register has already changed.
+    assert "undefined" not in g.format(result.outputs["o0.z"], 8)
+
+
 def test_mask_loop_retests_the_updated_value_and_preserves_early_exits() -> None:
     g = ValueGraph()
     a = g.trace("""\
