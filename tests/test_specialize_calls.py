@@ -109,3 +109,36 @@ float mainPS(float4 p : SV_Position) : SV_Target {
     simplified = slice_entry_point(source)
     assert "Gain(float x)" in simplified and "// keep this comment" in simplified
     assert "Amplify(float x)" in simplified and "Amplify(1)" in simplified
+
+
+def test_unread_arithmetic_disappears_but_unknown_calls_and_other_writes_remain():
+    source = example("""
+struct Inputs { float3 normal; float4 pos : SV_Position; };
+float mainPS(Inputs v) : SV_Target {
+    float3 rest = mad(v.normal, 2.0, -1.0);
+    float3 normal = normalize(mul(float3x3(1,2,3,4,5,6,7,8,9), rest));
+    bool flag = (id & 0x00400000u) != 0;
+    float x = 1, y;
+    float a = helper(y);
+    float b = values[id++];
+    float c = (y = 7);
+    float d = texture.Load(0).x;
+    return v.normal.x;
+}
+""")
+    simplified = slice_entry_point(source)
+    assert "rest" not in simplified and "normalize" not in simplified and "flag" not in simplified
+    for expr in ("float x = 1, y", "helper(y)", "values[id++]", "y = 7", "texture.Load"):
+        assert expr in simplified
+
+
+def test_overridden_math_intrinsics_are_not_assumed_pure():
+    source = example("""
+float normalize(inout float x) { x += 1; return x; }
+float mainPS() : SV_Target {
+    float y = 0;
+    float a = normalize(y);
+    return y;
+}
+""")
+    assert "float a = normalize(y);" in slice_entry_point(source)

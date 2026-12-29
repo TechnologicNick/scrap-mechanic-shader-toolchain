@@ -19,11 +19,15 @@ _DEFINITION = re.compile(r"\s*\w+\s+(\w+)\s*\(([^{}();]*)\)\s*(?::\s*\w+\s*)?\{"
 _OPENING = re.compile(r"\s*\(")
 _PARAMETER = re.compile(r"\s*(?:(in|out|inout)\s+)?\w+\s+(\w+)\s*")
 _READ = re.compile(r"-?(?:[A-Za-z_]\w*(?:\.\w+)*|\d+(?:\.\d+)?[uf]?)")
-_SEPARATOR = re.compile(r"[()[\]{},;]")
+_SEPARATOR = re.compile(r"[()\[\]{},;]")
+_NUMERIC = r"(?:float|int|uint|bool)(?:[1-4](?:x[1-4])?)?"
 _LOCAL = re.compile(
-    r"(?m)^[ \t]*(?:float|int|uint|bool)[1-4]?\s+(\w+)\s*=\s*"
-    r"(?:normalize\((-?[\w.]+)\)|-?[\w.]+);[ \t]*\n"
+    rf"(?m)^[ \t]*(?:const[ \t]+)?{_NUMERIC}[ \t]+(\w+)[ \t]*=[ \t]*([^;{{}}\n]+);[ \t]*\n"
 )
+_PURE = re.compile(rf"{_NUMERIC}|normalize|mul|mad|dot|lerp|length|saturate|abs|max|min|rcp")
+_CALL = re.compile(r"\b(\w+)\s*\(")
+_MUTATION = re.compile(r"\+\+|--|(?<![=<>!])=(?!=)|<<=|>>=")
+_VARIABLE = re.compile(r"(?<!\.)\b[A-Za-z_]\w*")
 
 
 @lru_cache(maxsize=4096)
@@ -142,14 +146,24 @@ def _prune_calls(declarations: list[tuple[str, str]], entries: set[str]) -> list
 
 @lru_cache(maxsize=4096)
 def _prune_locals(text: str) -> str:
-    """Drop standalone, unread vector copies and normalized view directions."""
+    """Drop unread local values initialized with pure arithmetic."""
     code = _code(text)
     candidates = list(_LOCAL.finditer(code))
     if not candidates or not _DEFINITION.match(code):
         return text
-    counts = Counter(_NAME.findall(code))
+    counts = Counter(_VARIABLE.findall(code))
     for match in reversed(candidates):
         if counts[match[1]] != 1 or "//" in text[match.start():match.end()]:
+            continue
+        expr = match[2]
+        # A second declarator, a write or a function with possible side
+        # effects makes the entire statement live. Keep method calls too.
+        if _MUTATION.search(expr) or any(
+            not _PURE.fullmatch(call[1]) or expr[:call.start()].rstrip().endswith(".")
+            for call in _CALL.finditer(expr)
+        ):
+            continue
+        if _arguments("(" + expr + ")", 0) != [(1, len(expr) + 1)]:
             continue
         # A declaration following an unbraced control statement must stay.
         if code[:match.start()].rstrip().endswith(("{", ";", "}")):
@@ -159,7 +173,7 @@ def _prune_locals(text: str) -> str:
 
 def specialize_helpers(declarations: list[tuple[str, str]], entries: set[str]) -> str:
     """Propagate unused arguments back through chains of small wrappers."""
-    can_prune_locals = not any(name == "normalize" for name, _ in declarations)
+    can_prune_locals = not any(_PURE.fullmatch(name) for name, _ in declarations)
     while True:
         updated = _prune_calls(declarations, entries)
         if can_prune_locals:
