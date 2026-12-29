@@ -1,0 +1,142 @@
+"""Rebuild existing semantic modules and their shared includes in isolation."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import tempfile
+from pathlib import Path
+
+from ..hlsl import LOCAL_INCLUDE, hlsl_token_sha256, load_semantic_variants
+from ..reconstruct import ToolchainError
+from ..sbc import D3DCompiler
+from . import RECIPES
+
+REGISTRY = {
+    recipe.__name__.removeprefix("apply_").removesuffix("_recipe"): recipe
+    for recipe in RECIPES
+}
+
+
+def _consumers(root: Path, changed: set[Path]) -> set[str]:
+    """Find includes of includes as well as modules that import a helper directly."""
+    if not changed:
+        return set()
+    reverse: dict[Path, set[Path]] = {}
+    for path in root.rglob("*.hlsl"):
+        for name in LOCAL_INCLUDE.findall(path.read_text(encoding="utf-8")):
+            reverse.setdefault((path.parent / name).resolve(), set()).add(path)
+    pending = list(changed)
+    visited = set()
+    while pending:
+        path = pending.pop()
+        if path not in visited:
+            visited.add(path)
+            pending.extend(reverse.get(path, ()))
+    return {path.stem for path in visited if path.parent == root}
+
+
+def _check_fingerprints(root: Path, name: str, shaders: list[dict]) -> None:
+    records = [s for s in shaders if s.get("semantic_hlsl_path")]
+    if not records:
+        return
+    definitions = {s["selector"]: s["defines"] for s in records}
+    bodies = load_semantic_variants(root / f"{name}.hlsl", root, definitions)
+    for record in records:
+        selector = record["selector"]
+        if hlsl_token_sha256(bodies[selector]) != record["semantic_hlsl_token_sha256"]:
+            raise ToolchainError(
+                f"{name} {selector} contains edits. Save them before refreshing, or explicitly "
+                f"select {name} with --replace-edits to regenerate it."
+            )
+
+
+def _publish(staging: Path, corpus: Path, files: list[Path]) -> None:
+    """Replace each file atomically, publishing the manifest last. Roll back on I/O failure."""
+    backup = staging / "previous"
+    published = []
+    try:
+        for relative in files:
+            dest = corpus / relative
+            if not dest.resolve().is_relative_to(corpus):
+                raise ToolchainError(f"refusing to write outside corpus: {relative}")
+            src = staging / relative
+            if dest.is_file():
+                if dest.read_bytes() == src.read_bytes():
+                    continue
+                previous = backup / relative
+                previous.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, previous)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            src.replace(dest)
+            published.append(relative)
+    except BaseException:
+        for relative in reversed(published):
+            previous = backup / relative
+            if previous.exists():
+                previous.replace(corpus / relative)
+            else:
+                (corpus / relative).unlink()
+        raise
+
+
+def refresh_recipes(
+    corpus: Path, modules: list[str], *, replace_edits: bool = False
+) -> list[dict]:
+    """Generate fresh helpers, including every consumer of a changed shared file."""
+    requested = set(modules)
+    if not requested or requested - REGISTRY.keys():
+        raise ToolchainError(f"expected registered shader modules, got {modules!r}")
+    corpus = corpus.resolve()
+    manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
+    records = manifest["shaders"]
+    results = {r["name"]: r for r in manifest["summary"].get("semantic_recipes", [])}
+    blobs = [b""] * (max(r["bundle_index"] for r in records) + 1)
+    compiler = D3DCompiler()
+    refreshed: dict[str, list[dict]] = {}
+    with tempfile.TemporaryDirectory(dir=corpus.parent, prefix=".semantic-") as directory:
+        staging = Path(directory)
+        # Start with an empty semantic tree. Copy-once helpers must come from
+        # the current package, even when reapplying a previously run recipe.
+        shutil.copytree(corpus / "hlsl", staging / "hlsl")
+        pending = requested.copy()
+        while pending:
+            for name in sorted(pending):
+                shaders = [s for s in records if s["source_name"] == name]
+                if not shaders or name not in REGISTRY:
+                    raise ToolchainError(f"missing shader records or recipe for {name}")
+                if name not in requested or not replace_edits:
+                    _check_fingerprints(corpus / "semantic", name, shaders)
+                for record in shaders:
+                    data = (corpus / record["dxbc_path"]).read_bytes()
+                    if hashlib.sha256(data).hexdigest() != record["dxbc_sha256"]:
+                        raise ToolchainError(f"DXBC hash differs for {record['selector']}")
+                    blobs[record["bundle_index"]] = data
+                result = REGISTRY[name](staging, records, blobs, compiler)
+                if result is None:
+                    raise ToolchainError(f"{name} recipe did not recognize this corpus")
+                results[name] = result
+                refreshed[name] = shaders
+            changed = set()
+            for path in (staging / "semantic" / "include").rglob("*.hlsl"):
+                current = corpus / path.relative_to(staging)
+                if current.is_file() and path.read_bytes() != current.read_bytes():
+                    changed.add(current)
+            pending = _consumers(corpus / "semantic", changed) - refreshed.keys()
+
+        # Catch two recipes writing different versions of the same helper.
+        for name, shaders in refreshed.items():
+            _check_fingerprints(staging / "semantic", name, shaders)
+        manifest["summary"]["semantic_recipes"] = [
+            results[name] for name in REGISTRY if name in results
+        ] + [record for name, record in results.items() if name not in REGISTRY]
+        (staging / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+        )
+        files = sorted(
+            path.relative_to(staging) for folder in ("semantic", "metadata")
+            for path in (staging / folder).rglob("*") if path.is_file()
+        )
+        _publish(staging, corpus, [*files, Path("manifest.json")])
+    return [results[name] for name in refreshed]
