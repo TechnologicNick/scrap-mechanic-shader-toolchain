@@ -1,26 +1,25 @@
 #if SM_INDIRECT_AO
 static const float AO_PI = 3.14159265;
-#if PS_SSAO_QUALITY_LOW
+#if PS_SSAO_QUALITY_LOW || SM_SCREEN_GI
 static const int AO_STEPS = 2;
-static const float AO_RADIUS_SCALE = 1.0;
-#elif PS_SSAO_QUALITY_MEDIUM
-static const int AO_STEPS = 3;
-static const float AO_RADIUS_SCALE = 2.0;
 #else
 static const int AO_STEPS = 3;
+#endif
+#if PS_SSAO_QUALITY_LOW
+static const float AO_RADIUS_SCALE = 1.0;
+#elif PS_SSAO_QUALITY_MEDIUM
+static const float AO_RADIUS_SCALE = 2.0;
+#else
 static const float AO_RADIUS_SCALE = 4.0;
 #endif
 
-// The depth texture is sampled on its own pixel grid. The view plane
-// uses the corresponding pixel on the unscaled grid, even in ortho mode.
+// Even orthographic variants use perspective positions for the AO grid.
 float3 AoViewPosition(float2 uv, uint mip)
 {
     float2 size = float2(cb_settings.vuSize >> mip);
-    float2 unscaled = float2(uint2(size * (uv * cb_settings.vInvRenderScale))) / size;
     float encoded = tAoDepth.Load(int3(uint2(uv * size), mip));
     float depth = encoded * encoded * 499.9 + 0.1;
-    float2 plane = (float2(unscaled.x, 1.0 - unscaled.y) * 2.0 - 1.0) * cb_vNearFarViewCorner.zw;
-    return float3(plane * depth, -depth);
+    return DepthGridPosition(uv, size, depth);
 }
 
 float3 HorizonOffset(float2 uv, float3 center, uint mip)
@@ -84,7 +83,7 @@ float HorizonSlice(IndirectSurface surface, HorizonSearch search, float2 axis, f
     return weight * IntegrateHorizon(min(1.0, horizon), angle);
 }
 
-float HorizonVisibility(IndirectSurface surface)
+float HorizonVisibility(IndirectSurface surface, float spread)
 {
     float depthFade = saturate(surface.depth * 0.002);
     float3 settings = cb_settings.vStart + cb_settings.vAdd * depthFade;
@@ -95,11 +94,18 @@ float HorizonVisibility(IndirectSurface surface)
 #endif
     HorizonSearch search;
     search.center = AoViewPosition(surface.uv, 0) + surface.normal * 0.03;
-    search.stepSize = max(3.0, projectedRadius / AO_STEPS);
+    search.stepSize = max(3.0, (projectedRadius / AO_STEPS) * clamp(spread, 0.5, 1.5));
+#if PS_ULTRA
+    search.stepSize *= 0.5;
+#endif
     search.invRange = rcp(settings.z * radius);
 
     float start = saturate(surface.depth * 0.25 - 1.0) * search.stepSize;
-    float jitter = saturate(search.stepSize - 4.0) * abs(surface.noise);
+    float random = abs(surface.noise);
+#if PS_ULTRA
+    random += random;
+#endif
+    float jitter = saturate(search.stepSize - 4.0) * random;
     float visibility = 0.0;
     [unroll]
     for (int slice = 0; slice < 4; ++slice)
