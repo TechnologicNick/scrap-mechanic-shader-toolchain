@@ -6,10 +6,10 @@ struct ForwardOutput
     float2 coverageWeight : SV_Target1;
 };
 
-ForwardOutput AccumulateBehind(float3 color, float alpha, float depth)
+ForwardOutput AccumulateBehind(float3 color, float alpha, float depth, float3 weightColor)
 {
     // Weighted transparency favors saturation and proximity to the camera.
-    float3 contrast = abs(color.xxy - color.zyz);
+    float3 contrast = abs(weightColor.xxy - weightColor.zyz);
     float weight = (depth + (contrast.x + contrast.y + contrast.z)) * alpha;
     ForwardOutput output;
     output.weightedColor = weight * color;

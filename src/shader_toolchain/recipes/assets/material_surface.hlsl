@@ -50,13 +50,18 @@ float2 MaterialCapUv(float3 normal, float3 view)
     float diameter = 2.0 * length(float3(direction.xy, 1.0 + direction.z));
     return direction.xy / diameter + 0.5;
 #else
-    // Build the two cap axes in view space. The zxy order is shared with
-    // the octahedral projection and keeps the original dot-product order.
+    // Build the two cap axes in view space. The G-buffer shares the zxy
+    // order with the octahedral projection.
     float inv = rcp(1.0 + view.z);
     float xy = (view.x * view.y) * inv;
     float3 right = float3(-view.x, 1.0 - (view.x * view.x) * inv, xy);
     float3 up = float3(-view.y, xy, 1.0 - (view.y * view.y) * inv);
-    return float2(dot(right, normal.zxy), dot(up, normal.zxy)) * 0.494 + 0.5;
+#if PS_PERM_GBUFFER
+    float2 uv = float2(dot(right, normal.zxy), dot(up, normal.zxy));
+#else
+    float2 uv = float2(dot(right.yzx, normal), dot(up.yzx, normal));
+#endif
+    return uv * 0.494 + 0.5;
 #endif
 }
 #endif
@@ -103,7 +108,7 @@ float3 ParallaxLayer(MaterialVaryings input, float3 normal, float3 view, float t
 }
 #endif
 
-#if !PS_NO_DIF_TEX && (!PS_TRANSLUCENT_MAP_DIF || PS_FBDRF_DIF)
+#if !PS_SET_PARAMS && !PS_NO_DIF_TEX && (!PS_TRANSLUCENT_MAP_DIF || PS_FBDRF_DIF)
 float4 SampleDiffuse(float2 uv)
 {
 #if PS_CUSTOM_TILING && !SM_FLOW
@@ -164,6 +169,14 @@ float4 ApplyLightCap(MaterialVaryings input, float3 normal, float3 view, float4 
 MaterialSurface ReadSurface(MaterialVaryings input)
 {
     MaterialSurface surface;
+#if PS_SET_PARAMS
+    surface.normal = MaterialNormal(input);
+    surface.albedo = cb_offset.vDiffuse;
+    surface.gloss = cb_offset.fGloss;
+    surface.specular = cb_offset.fSpecular;
+    surface.glow = cb_offset.fGlow;
+    surface.coverage = cb_offset.fAlpha;
+#else
     float3 view = normalize(-input.viewPosition);
 #if PS_ASG_TEX
     float4 asg = ReadAsg(input);
@@ -265,6 +278,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
                      + cb_profiles.arrMetal[profile].fReflectMin;
     surface.gloss = surface.gloss * cb_profiles.arrMetal[profile].fGlossRangeRcp
                   + cb_profiles.arrMetal[profile].fGlossMin;
+#endif
 #endif
     return surface;
 }

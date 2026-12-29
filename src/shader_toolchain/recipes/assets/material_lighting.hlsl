@@ -1,4 +1,4 @@
-#if PS_PERM_PREVIEW
+#if PS_PERM_PREVIEW || (SM_SURFACE && (PS_GLASS || PS_GLASS_OPAQUE))
 float3 DirectionalColor(float nDotL, float distance)
 {
     float angle = nDotL * 0.5 + 0.5;
@@ -13,6 +13,53 @@ float3 DirectionalColor(float nDotL, float distance)
     float brightness = direct * direct * (range + 0.2) + threshold;
     return gradient * (cb_fDirectionalLightMapMul * brightness);
 }
+
+#if PS_GLASS || PS_GLASS_OPAQUE
+struct GlassLighting
+{
+    float3 illumination;
+    float highlight;
+    float transmitted;
+};
+
+GlassLighting GlassSun(MaterialSurface surface, float3 view, float3 light, float distance)
+{
+    GlassLighting sun = (GlassLighting)0;
+#if SM_SIMPLE_OPAQUE_GLASS
+    sun.illumination = 0.4;
+#endif
+    if (cb_fDirectionalLightIntensity != 0.0)
+    {
+        float nDotL = dot(surface.normal, light);
+#if PS_TRANSMISSION
+        float transmission = max(0.0, nDotL) * cb_glass.fTransmissionRange;
+        transmission = min(1.0, transmission + cb_glass.fTransmissionBase);
+#else
+        float transmission = min(1.0, abs(nDotL));
+#endif
+        sun.illumination = DirectionalColor(nDotL, distance) * cb_fDirectionalLightIntensity;
+        sun.transmitted = cb_fDirectionalLightIntensity * transmission;
+        float3 halfVector = normalize(light + view);
+        float highlight = dot(halfVector, surface.normal) * 0.5 + 0.5;
+        float exponent = surface.gloss * surface.gloss * 750.0 + 35.0;
+        float scale = dot(surface.specular.xx, surface.gloss.xx);
+        sun.highlight = saturate(pow(abs(highlight), exponent) * transmission * scale);
+    }
+    return sun;
+}
+
+float GlassFresnel(MaterialSurface surface, float3 view)
+{
+    float grazing = 1.0 - dot(view, surface.normal);
+#if PS_LEGACY_GLASS
+    float base = surface.gloss * 0.12 + 0.01;
+#else
+    float base = surface.gloss * 0.5 + 0.01;
+#endif
+    return lerp(base, 1.0, pow(grazing, 5.0));
+}
+
+#endif
 
 #if PS_SHADER_QUALITY_LOW && !PS_GLASS_OPAQUE
 float SurfaceHighlight(MaterialSurface surface, float3 view, float3 light, float visibility)
@@ -36,7 +83,9 @@ float SurfaceHighlight(MaterialSurface surface, float3 view, float3 light, float
 }
 #endif
 
-#if PS_ASG_TEX && !PS_GLASS_OPAQUE
+#endif
+
+#if (PS_PERM_PREVIEW && PS_ASG_TEX && !PS_GLASS_OPAQUE) || PS_REFLECTION_SINGLE || PS_REFLECTION_MULTI || SM_SIMPLE_OPAQUE_GLASS
 float2 ProbeUv(float3 direction)
 {
     float l1 = abs(direction.x) + abs(direction.y) + abs(direction.z);
@@ -56,5 +105,4 @@ float ProbeLod(float gloss)
     float roughness = max(0.01, 1.0 - gloss);
     return 5.0 * (1.0 / rsqrt(roughness));
 }
-#endif
 #endif

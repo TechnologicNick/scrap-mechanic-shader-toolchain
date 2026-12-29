@@ -9,29 +9,11 @@ float3 PreviewLight()
 #if PS_GLASS_OPAQUE
 float3 PreviewGlass(MaterialSurface surface, float3 view, float distance)
 {
-    float3 illumination = 0.0;
-    float specular = 0.0;
-    float transmitted = 0.0;
-    if (cb_fDirectionalLightIntensity != 0.0)
-    {
-        float3 light = PreviewLight();
-        float nDotL = dot(surface.normal, light);
-        float transmission = max(0.0, nDotL) * cb_glass.fTransmissionRange;
-        transmission = min(1.0, transmission + cb_glass.fTransmissionBase);
-        illumination = DirectionalColor(nDotL, distance) * cb_fDirectionalLightIntensity;
-        transmitted = cb_fDirectionalLightIntensity * transmission;
-        float3 halfVector = normalize(light + view);
-        float highlight = dot(halfVector, surface.normal) * 0.5 + 0.5;
-        float exponent = surface.gloss * surface.gloss * 750.0 + 35.0;
-        float scale = dot(surface.specular.xx, surface.gloss.xx);
-        specular = saturate(pow(abs(highlight), exponent) * transmission * scale);
-    }
-
-    float response = saturate(transmitted) * cb_glass.fResponsiveGlowRange + cb_glass.fResponsiveGlowBase;
-    illumination = lerp(illumination, 1.0, response * surface.glow);
-    float grazing = 1.0 - dot(view, surface.normal);
-    float reflectance = lerp(surface.gloss * 0.5 + 0.01, 1.0, pow(grazing, 5.0));
-    float3 color = surface.albedo * illumination + illumination * (specular + reflectance);
+    GlassLighting sun = GlassSun(surface, view, PreviewLight(), distance);
+    float response = saturate(sun.transmitted) * cb_glass.fResponsiveGlowRange + cb_glass.fResponsiveGlowBase;
+    float3 illumination = lerp(sun.illumination, 1.0, response * surface.glow);
+    float highlight = sun.highlight + GlassFresnel(surface, view);
+    float3 color = surface.albedo * illumination + illumination * highlight;
     return surface.gloss * 0.12 + color;
 }
 #else

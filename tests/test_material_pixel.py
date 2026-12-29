@@ -117,3 +117,30 @@ cbuffer CB_OFFSET_PARAMS : register(b0)
     assert graph.format(trace.outputs["SV_TARGET0.x"]) == "cb0[1].z"
     assert graph.format(trace.outputs["SV_TARGET0.y"]) == "cb0[1].y"
     assert "tDif" not in body and "tAsg" not in body
+
+
+def test_behind_pass_uses_two_independent_weighted_targets() -> None:
+    declarations = """
+Texture2D<float4> tDepth : register(t7);
+Texture2D<float4> tDif : register(t0);
+Texture2D<float4> tAsg : register(t1);
+SamplerState PointClampClamp_s : register(s1);
+SamplerState LinearWrapWrap_s : register(s3);
+float cb_fMipBias, cb_fDirectionalLightIntensity;
+float3 cb_vDirectionalLightDirectionView, cb_vDirectionalLightColor;
+"""
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
+    )
+    flags = [
+        "PIXEL_SHADER", "PS_PERM_TRANSPARANT_BEHIND", "PS_REFLECTION_OFF",
+        "PS_WATER", "PS_ASG_TEX", "TRANSFER_COLOR", "TRANSFER_VIEW_POSITION",
+        "TRANSFER_SCREEN_UV", "TRANSFER_NORMAL", "TRANSFER_UV0",
+    ]
+    body = specialize_features(source, {"test": flags})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(body, "commonPS", "ps_5_0")
+    check_material_linkage(material_vertex(compiler, flags), code)
+    execution = material_execution({"stage": "pixel", "defines": flags}, code)
+    assert execution["output_target_components"] == [3, 2]
+    assert "tFrame" not in body and "taReflection" not in body

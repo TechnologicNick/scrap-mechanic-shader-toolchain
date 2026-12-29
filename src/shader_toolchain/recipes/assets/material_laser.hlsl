@@ -107,7 +107,7 @@ ForwardOutput commonPS(MaterialVaryings input)
     float glow = cb_laser.fGlowStrength * intensity;
 
 #if PS_PERM_TRANSPARANT_BEHIND
-    return AccumulateBehind(color, alpha, input.screen.z);
+    return AccumulateBehind(color, alpha, input.screen.z, color);
 #elif PS_PERM_TRANSPARANT_SURFACE
     float2 uv = input.screen.xy;
 #if PS_LASER_REFRACTION_SCAN_LINES

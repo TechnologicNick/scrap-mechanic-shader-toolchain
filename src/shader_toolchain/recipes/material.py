@@ -13,4 +13,6 @@ PIXEL_PASSES = (
     "material_forward",
     "material_laser",
     "material_effects",
+    "material_water",
+    "material_glass",
 )
