@@ -50,8 +50,13 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
 
     outputs = sorted(abi["outputs"], key=lambda row: row["index"])
     surface = shader.get("source_name") in SURFACE_MODULES
-    depth = bool({"PS_PERM_DEPTH", "DEPTH"}.intersection(shader["defines"]))
-    components = [1] if depth else [row["mask"].bit_count() for row in outputs]
+    # Discard-only passes need a depth attachment for coverage. Preserve gaps
+    # in the physical render target slots for normal- or material-only passes.
+    depth = not outputs or bool({"PS_PERM_DEPTH", "DEPTH"}.intersection(shader["defines"]))
+    components = [1] if depth else [0] * (outputs[-1]["index"] + 1)
+    if not depth:
+        for row in outputs:
+            components[row["index"]] = row["mask"].bit_count()
     return {
         "kind": "mesh_pixel",
         "fixture": "terrain-surface" if surface else "mesh-material",

@@ -40,6 +40,19 @@ def test_depth_coverage_uses_only_asg_on_second_uv_set() -> None:
     assert "UV1.x" in discard and "UV0" not in discard
 
 
+@pytest.mark.parametrize(("signature", "kind", "widths"), [
+    ("void main() { discard; }", "depth", [1]),
+    ("float2 main() : SV_Target1 { return 0; }", "color", [0, 2]),
+    ("float4 main() : SV_Target2 { return 0; }", "color", [0, 0, 4]),
+])
+def test_framebuffer_slots_follow_the_pixel_shader(signature, kind, widths) -> None:
+    code = D3DCompiler().compile(signature, "main", "ps_5_0")
+    execution = material_execution({"stage": "pixel", "defines": []}, code)
+    assert execution["output"] == kind
+    assert execution["output_target_components"] == widths
+    assert execution["output_targets"] == len(widths)
+
+
 def test_clutter_depth_samples_diffuse_alpha_even_with_asg_enabled() -> None:
     source = """
 cbuffer Projection : register(b5) { float cb_fMipBias; }

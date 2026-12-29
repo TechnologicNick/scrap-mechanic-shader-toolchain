@@ -641,13 +641,15 @@ Options parse_options(int argc, char** argv) {
         options.output_target_components.assign(
             options.output_targets, options.output_components);
     }
+    const bool sparse = options.stage == ShaderStage::pixel && !options.depth_output;
     if (options.output_target_components.size() != options.output_targets
+        || options.output_target_components.back() == 0
         || std::any_of(
             options.output_target_components.begin(),
             options.output_target_components.end(),
-            [](uint32_t value) { return value == 0 || value > 4; })) {
+            [sparse](uint32_t value) { return (!sparse && value == 0) || value > 4; })) {
         throw std::runtime_error(
-            "output target components must provide one 1..4 value per target");
+            "expected 1..4 components per output, or 0 for an unused intermediate color slot");
     }
     if (options.stage == ShaderStage::compute && options.depth_output) {
         throw std::runtime_error("compute stage does not support depth output");
@@ -1402,7 +1404,7 @@ public:
                 depth_view_.Get(), D3D11_CLEAR_DEPTH, 0.0f, 0);
         } else {
             for (const auto& view : render_target_views_) {
-                context_->ClearRenderTargetView(view.Get(), clear);
+                if (view) context_->ClearRenderTargetView(view.Get(), clear);
             }
         }
         if (options_.stage == ShaderStage::pixel) {
@@ -1417,6 +1419,7 @@ public:
             const auto& targets = options_.stage == ShaderStage::compute
                 ? compute_targets_ : render_targets_;
             for (size_t target = 0; target < targets.size(); ++target) {
+                if (!targets[target]) continue;
                 context_->CopyResource(staging_targets_[target].Get(), targets[target].Get());
                 D3D11_MAPPED_SUBRESOURCE mapped{};
                 check(context_->Map(
@@ -1709,6 +1712,14 @@ private:
                 "CreateDepthStencilView");
         } else {
             for (uint32_t index = 0; index < options_.output_targets; ++index) {
+                // A normal-only decal can write SV_Target1 with no target 0.
+                // Keep the null view in the slot and omit it from readback.
+                if (!options_.output_target_components[index]) {
+                    render_targets_.emplace_back();
+                    staging_targets_.emplace_back();
+                    render_target_views_.emplace_back();
+                    continue;
+                }
                 render_targets_.push_back(create_texture(
                     D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0,
                     output_format(options_.output_target_components[index])));

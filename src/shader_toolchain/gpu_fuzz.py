@@ -1153,11 +1153,14 @@ def fuzz_semantic_shader(
         raise ToolchainError("output component count must be between one and four")
     if output_targets < 1 or output_targets > 8:
         raise ToolchainError("output target count must be between one and eight")
-    if len(output_target_components) != output_targets or any(
-        value < 1 or value > 4 for value in output_target_components
+    sparse = shader_stage == "pixel" and output_kind == "color"
+    if (
+        len(output_target_components) != output_targets
+        or output_target_components[-1] == 0
+        or any(value < (0 if sparse else 1) or value > 4 for value in output_target_components)
     ):
         raise ToolchainError(
-            "output target components must provide one 1..4 value per target"
+            "expected 1..4 components per output, or 0 for an unused intermediate color slot"
         )
     if output_kind == "depth" and output_targets != 1:
         raise ToolchainError("depth execution requires one output target")

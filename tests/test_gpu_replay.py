@@ -34,7 +34,7 @@ def run_failure(tmp_path: Path, stage: str, original: str, mutation: str, *args:
     return report
 
 
-def test_replay_locates_the_last_single_channel_target(tmp_path: Path) -> None:
+def triangle(tmp_path: Path) -> Path:
     vertex = tmp_path / "vertex.dxbc"
     vertex.write_bytes(D3DCompiler().compile("""
 float4 main(uint id : SV_VertexID) : SV_Position {
@@ -42,6 +42,11 @@ float4 main(uint id : SV_VertexID) : SV_Position {
     return float4(pos, 0.5, 1);
 }
 """, "main", "vs_5_0"))
+    return vertex
+
+
+def test_replay_locates_the_last_single_channel_target(tmp_path: Path) -> None:
+    vertex = triangle(tmp_path)
     shader = """
 void main(out float4 color : SV_Target0, out float2 normal : SV_Target1, out float z : SV_Target2) {
     color = 0;
@@ -60,6 +65,19 @@ void main(out float4 color : SV_Target0, out float2 normal : SV_Target1, out flo
     assert result["differing_pixels"] == result["replay"]["pair_differing_values"] == 9
     saved = json.loads((tmp_path / "failure/failure.json").read_text())
     assert saved["replay"] == result["replay"]
+
+
+def test_replay_keeps_the_physical_index_of_a_sparse_target(tmp_path: Path) -> None:
+    shader = "float2 main() : SV_Target1 { return float2(0, 1); }"
+    result = run_failure(
+        tmp_path, "pixel", shader, shader.replace("(0, 1)", "(0, 2)"),
+        "--vertex", str(triangle(tmp_path)), "--output-targets", "2",
+        "--output-target-components", "0,2",
+    )
+    assert result["worst_output"] == "SV_Target1.y"
+    assert result["compared_values"] == 18
+    assert result["worst_value_index"] == 1
+    assert result["replay"]["pair_differing_values"] == 9
 
 
 def test_replay_keeps_packed_nan_payloads_bit_exact(tmp_path: Path) -> None:
