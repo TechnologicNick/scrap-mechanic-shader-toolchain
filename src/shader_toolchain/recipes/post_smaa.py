@@ -62,7 +62,7 @@ def apply_post_smaa_recipe(
         return None
 
     ensure_asset_include(staging, "fullscreen_triangle.hlsl")
-    ensure_asset_include(staging, "post_fxaa_abi.hlsl")
+    ensure_asset_include(staging, "projection_abi.hlsl")
     _stage_library(staging)
     source = "\n".join([
         FEATURE_MARKER, ENTRY_MARKER + "mainVS mainPS", asset("post_smaa_bindings.hlsl"),

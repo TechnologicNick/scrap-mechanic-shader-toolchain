@@ -40,5 +40,5 @@ def apply_cmp_fsr_recipe(
     _ensure_fsr_includes(staging)
     return apply_compute_recipe(
         staging, records, blobs, compiler, name="cmp_fsr",
-        includes=("post_fxaa_abi",), dispatch=_fsr,
+        includes=("projection_abi",), dispatch=_fsr,
     )

@@ -1,6 +1,6 @@
 // SM_BINDINGS_BEGIN
 #if defined(EASU)
-#include "include/post_fxaa_abi.hlsl"
+#include "include/projection_abi.hlsl"
 #endif
 
 cbuffer cb : register(b0)

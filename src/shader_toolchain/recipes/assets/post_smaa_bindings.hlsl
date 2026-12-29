@@ -6,7 +6,7 @@ cbuffer cb : register(b0)
 }
 
 #if VERTEX_SHADER
-#include "include/post_fxaa_abi.hlsl"
+#include "include/projection_abi.hlsl"
 #elif PIXEL_SHADER
 // SMAA's inline functions require both declarations, even when FXC
 // removes the point sampler after selecting the pixel entry point.

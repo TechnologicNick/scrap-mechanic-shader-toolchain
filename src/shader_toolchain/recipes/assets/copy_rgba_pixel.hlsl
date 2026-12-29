@@ -1,6 +1,6 @@
 // SM_BINDINGS_BEGIN
 #if PS_TO_BACKBUFFER
-#include "include/post_fxaa_abi.hlsl"
+#include "include/projection_abi.hlsl"
 #endif
 SamplerState PointClampClamp : register(s1);
 #if PS_R

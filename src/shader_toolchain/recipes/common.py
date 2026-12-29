@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,44 @@ def ensure_asset_include(staging: Path, filename: str) -> None:
         path.write_text(asset(filename), encoding="utf-8", newline="\n")
 
 
+def write_recovered_cbuffer(staging: Path, filename: str, declaration: str) -> None:
+    """Share only declarations with the same physical layout and field names."""
+    include_dir = staging / "semantic" / "include"
+    include_dir.mkdir(parents=True, exist_ok=True)
+    path = include_dir / filename
+    contents = f"// Exact declaration recovered from DXBC reflection.\n{declaration}\n"
+    # A pass with the buffer optimized away can still include its declaration
+    # from the checked-in assets. Generation order must not select the layout.
+    template = Path(__file__).parent / "assets" / filename
+    if template.is_file() and template.read_text(encoding="utf-8") != contents:
+        raise RuntimeError(f"recovered cbuffer differs from the shared asset {filename}")
+    if path.exists():
+        if path.read_text(encoding="utf-8") != contents:
+            raise RuntimeError(f"conflicting recovered cbuffer declarations for {filename}")
+        return
+    path.write_text(contents, encoding="utf-8", newline="\n")
+
+
+def _cbuffer_span(source: str, cbuffer_name: str) -> tuple[int, int]:
+    """Locate a complete reflected buffer, including nested structures."""
+    match = re.search(rf"^cbuffer {re.escape(cbuffer_name)}\b", source, re.MULTILINE)
+    if not match:
+        raise RuntimeError(f"source does not declare {cbuffer_name}")
+    start = match.start()
+    opening = source.find("{", start)
+    if opening < 0:
+        raise RuntimeError(f"{cbuffer_name} declaration has no body")
+    depth = 0
+    for index in range(opening, len(source)):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return start, index + 1
+    raise RuntimeError(f"unterminated {cbuffer_name} declaration")
+
+
 def ensure_recovered_cbuffer_include(
     staging: Path,
     source_name: str,
@@ -45,63 +84,18 @@ def ensure_recovered_cbuffer_include(
     filename: str,
 ) -> None:
     """Reuse an exact reflected cbuffer declaration from the mechanical lift."""
-    include_dir = staging / "semantic" / "include"
-    include_dir.mkdir(parents=True, exist_ok=True)
-    path = include_dir / filename
-    if path.exists():
-        return
     module = (staging / "hlsl" / f"{source_name}.hlsl").read_text(
         encoding="utf-8"
     )
-    marker = f"cbuffer {cbuffer_name}"
-    start = module.find(marker)
-    if start < 0:
-        raise RuntimeError(f"{source_name} does not declare {cbuffer_name}")
-    opening = module.find("{", start)
-    depth = 0
-    end = None
-    for index in range(opening, len(module)):
-        if module[index] == "{":
-            depth += 1
-        elif module[index] == "}":
-            depth -= 1
-            if depth == 0:
-                end = index + 1
-                break
-    if end is None:
-        raise RuntimeError(f"unterminated {cbuffer_name} declaration")
-    path.write_text(
-        "// Exact declaration recovered from DXBC reflection.\n"
-        + module[start:end]
-        + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    start, end = _cbuffer_span(module, cbuffer_name)
+    write_recovered_cbuffer(staging, filename, module[start:end])
 
 
 def replace_cbuffer_with_include(
     source: str, cbuffer_name: str, filename: str
 ) -> str:
     """Replace one balanced cbuffer declaration with its recovered ABI include."""
-    marker = f"cbuffer {cbuffer_name}"
-    start = source.find(marker)
-    if start < 0:
-        raise RuntimeError(f"semantic source does not declare {cbuffer_name}")
-    opening = source.find("{", start)
-    if opening < 0:
-        raise RuntimeError(f"{cbuffer_name} declaration has no body")
-    depth = 0
-    end = None
-    for index in range(opening, len(source)):
-        if source[index] == "{":
-            depth += 1
-        elif source[index] == "}":
-            depth -= 1
-            if depth == 0:
-                end = index + 1
-                break
-    if end is None:
-        raise RuntimeError(f"unterminated {cbuffer_name} declaration")
+    start, end = _cbuffer_span(source, cbuffer_name)
     while end < len(source) and source[end] in " \t\r\n":
         end += 1
     return source[:start] + f'#include "include/{filename}"\n\n' + source[end:]

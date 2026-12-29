@@ -17,6 +17,7 @@ from pathlib import Path
 from ..hlsl import BINDINGS_BEGIN, BINDINGS_END, FEATURE_MARKER, module_variants
 from ..specialize_calls import SPECIALIZE_MARKER
 from ..slice_hlsl import ENTRY_MARKER
+from .common import write_recovered_cbuffer
 
 _DECLARATION = re.compile(
     r"^(?:cbuffer\s+(\w+)\s*:\s*register\(b(\d+)\)\s*\{.*?^\}"
@@ -25,6 +26,19 @@ _DECLARATION = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 _MATERIAL_SLOT = re.compile(r"\s*:\s*register\(b[012]\)")
+
+# The same light and cluster structures occur at different slots in other
+# passes. Only share the complete, fixed-slot layouts observed here.
+_SHARED_BUFFERS = {
+    ("CB_AO_SETTINGS", "0"): "ao_settings_abi.hlsl",
+    ("CB_PROJECTION", "5"): "projection_abi.hlsl",
+    ("Cluster", "6"): "cluster_abi.hlsl",
+    ("CB_VISUALIZATION_COLOR", "6"): "visualization_color_abi.hlsl",
+    ("LightProps", "8"): "light_props_abi.hlsl",
+    ("cb_hdr_settings", "9"): "auto_hdr_abi.hlsl",
+    ("CB_REFLECTIONS", "11"): "reflections_abi.hlsl",
+    ("CB_PERFRAME", "12"): "perframe_abi.hlsl",
+}
 
 
 def _layout_guard(name: str, declaration: str) -> str:
@@ -126,6 +140,18 @@ def material_bindings(raw_module: str, definitions: dict[str, list[str]]) -> str
     return "\n".join(lines) + "\n"
 
 
+def share_binding_layouts(staging: Path, header: str) -> str:
+    """Keep pass-local slots and stage guards around shared ABI includes."""
+    def replace(match: re.Match[str]) -> str:
+        filename = _SHARED_BUFFERS.get((match[1], match[2]))
+        if not filename:
+            return match[0]
+        write_recovered_cbuffer(staging, filename, match[0])
+        return f'#include "{filename}"'
+
+    return _DECLARATION.sub(replace, header)
+
+
 def feature_header(
     staging: Path, source_name: str, definitions: dict[str, list[str]], *,
     flag: str = "", entries: tuple[str, ...] = ("mainPS",),
@@ -135,8 +161,9 @@ def feature_header(
     root.mkdir(parents=True, exist_ok=True)
     raw = (staging / "hlsl" / f"{source_name}.hlsl").read_text(encoding="utf-8")
     header = f"{source_name}_bindings.hlsl"
+    declarations = material_bindings(raw, definitions)
     (root / header).write_text(
-        material_bindings(raw, definitions), encoding="utf-8", newline="\n"
+        share_binding_layouts(staging, declarations), encoding="utf-8", newline="\n"
     )
     lines = [FEATURE_MARKER, ENTRY_MARKER + " ".join(entries), SPECIALIZE_MARKER]
     if flag:

@@ -1,5 +1,5 @@
 // SM_BINDINGS_BEGIN
-#include "include/post_fxaa_abi.hlsl"
+#include "include/projection_abi.hlsl"
 #include "include/hdr_abi.hlsl"
 
 Texture2D<float3> inputColor : register(t0);

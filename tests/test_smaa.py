@@ -20,7 +20,7 @@ def test_smaa_pairing_depends_on_the_search_radius_only_for_weights() -> None:
 
 @pytest.mark.parametrize("phase", ["EDGE_DETECTION", "BLENDING_WEIGHTS", "NEIGHBORHOOD_BLENDING"])
 def test_smaa_export_has_one_entry_and_the_active_textures(tmp_path: Path, phase: str) -> None:
-    for helper in ("fullscreen_triangle.hlsl", "post_fxaa_abi.hlsl"):
+    for helper in ("fullscreen_triangle.hlsl", "projection_abi.hlsl"):
         ensure_asset_include(tmp_path, helper)
     _stage_library(tmp_path)
     root = tmp_path / "semantic"

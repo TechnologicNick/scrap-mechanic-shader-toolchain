@@ -10,7 +10,12 @@ from shader_toolchain.hlsl import (
     resolve_local_includes,
 )
 from shader_toolchain.materialize import materialize_semantic_variant
-from shader_toolchain.recipes.material_bindings import material_bindings, stage_bindings
+from shader_toolchain.recipes.common import asset, ensure_recovered_cbuffer_include
+from shader_toolchain.recipes.material_bindings import (
+    material_bindings,
+    share_binding_layouts,
+    stage_bindings,
+)
 from shader_toolchain.reconstruct import ToolchainError
 
 
@@ -90,6 +95,45 @@ def test_denoise_channel_count_selects_a_matching_texture_element_type() -> None
 def test_layout_collisions_are_not_silently_discarded() -> None:
     with pytest.raises(ValueError, match="alternative declaration"):
         stage_bindings([_buffer("A", 0), _buffer("A", 0).replace("float3", "float4")])
+
+
+def test_nested_shared_layouts_preserve_guards_order_and_other_slots(tmp_path: Path) -> None:
+    root = tmp_path / "semantic"
+    projection = asset("projection_abi.hlsl").partition("\n")[2]
+    original = (
+        "#if VERTEX_SHADER\n" + projection + _buffer("Cluster", 0)
+        + "#elif PIXEL_SHADER\n" + _buffer("Local", 0) + projection + _buffer("Cluster", 6)
+        + "Texture2D<float4> tIndirect_Ao : register(t0);\n#endif\n"
+    )
+    header = share_binding_layouts(tmp_path, original)
+    assert header.count('#include "projection_abi.hlsl"') == 2
+    assert 'cbuffer Cluster : register(b0)' in header
+    assert '#include "cluster_abi.hlsl"' in header
+    assert "cbuffer Local" in header and "tIndirect_Ao" in header
+    expanded = resolve_local_includes(header, root / "include/pass.hlsl", root)
+    assert hlsl_token_sha256(expanded) == hlsl_token_sha256(original)
+    assert (root / "include/projection_abi.hlsl").read_text() == asset("projection_abi.hlsl")
+
+
+def test_fixed_and_feature_passes_have_to_agree_on_the_buffer(tmp_path: Path) -> None:
+    raw = tmp_path / "hlsl/frame.hlsl"
+    raw.parent.mkdir()
+    frame = _buffer("CB_PERFRAME", 12)
+    raw.write_text(_buffer("CB_PERFRAME_EXTRA", 12) + frame)
+    ensure_recovered_cbuffer_include(tmp_path, "frame", "CB_PERFRAME", "perframe_abi.hlsl")
+    assert share_binding_layouts(tmp_path, frame).strip() == '#include "perframe_abi.hlsl"'
+    changed = frame.replace("float3 offset", "float2 offset")
+    with pytest.raises(RuntimeError, match="conflicting.*perframe_abi"):
+        share_binding_layouts(tmp_path, changed)
+    raw.write_text(changed)
+    with pytest.raises(RuntimeError, match="conflicting.*perframe_abi"):
+        ensure_recovered_cbuffer_include(tmp_path, "frame", "CB_PERFRAME", "perframe_abi.hlsl")
+    assert frame in (tmp_path / "semantic/include/perframe_abi.hlsl").read_text()
+
+
+def test_generated_layout_must_match_the_fixed_pass_asset_even_when_emitted_first(tmp_path):
+    with pytest.raises(RuntimeError, match="shared asset projection_abi"):
+        share_binding_layouts(tmp_path, _buffer("CB_PROJECTION", 5))
 
 
 def test_separate_materialization_is_token_equivalent_and_never_overwrites(tmp_path: Path) -> None:

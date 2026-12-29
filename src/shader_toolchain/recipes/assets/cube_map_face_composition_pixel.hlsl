@@ -1,5 +1,5 @@
 // SM_BINDINGS_BEGIN
-#include "include/post_fxaa_abi.hlsl"
+#include "include/projection_abi.hlsl"
 #include "include/perframe_abi.hlsl"
 
 SamplerState PointClampClamp_s : register(s1);

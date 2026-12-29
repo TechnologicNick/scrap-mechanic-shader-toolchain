@@ -41,7 +41,7 @@ def _lift_and_export(root: Path, name: str, inputs: list[tuple[str, list[str], s
 
 def test_identical_flags_kept_distinct_by_their_entry_points(tmp_path: Path) -> None:
     source = asset("post_dof_pixel.hlsl")
-    for include in ("post_fxaa_abi.hlsl", "luminance.hlsl"):
+    for include in ("projection_abi.hlsl", "luminance.hlsl"):
         source = source.replace(f'#include "include/{include}"', asset(include))
     entries = ["mainHorizontalPS", "mainVerticalPS"]
     exports = _lift_and_export(tmp_path, "post_dof", [(entry, [], source) for entry in entries])
@@ -54,7 +54,7 @@ def test_identical_flags_kept_distinct_by_their_entry_points(tmp_path: Path) -> 
 
 def test_downsample_and_two_blur_axes_share_one_texture_and_use_distinct_samplers(tmp_path):
     source = asset("post_downsample_pixel.hlsl")
-    for include in ("post_fxaa_abi.hlsl", "gaussian_blur.hlsl"):
+    for include in ("projection_abi.hlsl", "gaussian_blur.hlsl"):
         source = source.replace(f'#include "include/{include}"', asset(include))
     entries = ("mainDownsamplePS", "mainHorizontalPS", "mainVerticalPS")
     exports = _lift_and_export(tmp_path, "post_downsample", [(e, [], source) for e in entries])
