@@ -16,7 +16,7 @@ from shader_toolchain.materialize import (
 )
 from shader_toolchain.recipes.common import semantic_worker_count
 from shader_toolchain.reconstruct import ToolchainError
-from shader_toolchain.reflect import ShaderReflector, abi_differences
+from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
 
 
@@ -29,7 +29,7 @@ def compare(path: Path, shader: dict, source: str) -> tuple[list[str], TraceComp
     compiler, reflector = _worker()
     original = path.read_bytes()
     candidate = compiler.compile_variant(source, shader)
-    fields = abi_differences(reflector.abi(original), reflector.abi(candidate))
+    fields = reflector.runtime_differences(original, candidate)
     return fields, compare_traces(original, candidate, compiler)
 
 

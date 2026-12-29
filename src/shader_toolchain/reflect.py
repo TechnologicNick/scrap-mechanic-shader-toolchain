@@ -326,6 +326,13 @@ class ShaderReflector:
         finally:
             _method(reflection.value, 2, ctypes.c_ulong)(reflection.value)
 
+    def runtime_differences(self, baseline: bytes, candidate: bytes) -> list[str]:
+        """Check the register layout the other shader stages are compiled against."""
+        return abi_differences(
+            self.abi(baseline, include_bindings=True),
+            self.abi(candidate, include_bindings=True),
+        )
+
 
 def abi_differences(baseline: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
     def effective_signatures(
@@ -334,6 +341,11 @@ def abi_differences(baseline: dict[str, Any], candidate: dict[str, Any]) -> list
         normalized = []
         for signature in signatures:
             item = dict(signature)
+            # Physical signatures also describe the layout of inactive lanes.
+            # An enlarged interpolator can displace an adjacent semantic even
+            # when both shaders read exactly the same named components.
+            if "register" in item:
+                item["declared_mask"] = item["mask"]
             if outputs:
                 item["mask"] &= ~item["read_write_mask"] & 0xF
             else:
@@ -364,13 +376,13 @@ def abi_differences(baseline: dict[str, Any], candidate: dict[str, Any]) -> list
             # component usage (for example TEXTURE_COMPONENT_0), not a runtime
             # binding contract. Semantic source can legitimately make that
             # advisory mask more precise while preserving type, slot, shape,
-            # return type and sample count.
+            # return type and sample count. Binding names are for fixtures.
             baseline_value = [
-                {key: value for key, value in resource.items() if key != "flags"}
+                {key: value for key, value in resource.items() if key not in ("flags", "name")}
                 for resource in baseline_value
             ]
             candidate_value = [
-                {key: value for key, value in resource.items() if key != "flags"}
+                {key: value for key, value in resource.items() if key not in ("flags", "name")}
                 for resource in candidate_value
             ]
         if baseline_value != candidate_value:

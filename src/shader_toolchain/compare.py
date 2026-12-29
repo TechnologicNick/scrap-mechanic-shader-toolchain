@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .reconstruct import ToolchainError
-from .reflect import ShaderReflector, abi_differences
+from .reflect import ShaderReflector
 from .sbc import D3DCompiler, parse_cache, parse_payload
 
 
@@ -47,9 +47,7 @@ def compare_bytecodes(
     candidate_assembly = normalized_assembly(candidate, compiler)
     baseline_lines = executable_lines(baseline_assembly)
     candidate_lines = executable_lines(candidate_assembly)
-    differences = abi_differences(
-        reflector.abi(baseline), reflector.abi(candidate)
-    )
+    differences = reflector.runtime_differences(baseline, candidate)
     result = {
         "assembly_exact": baseline_assembly == candidate_assembly,
         "executable_exact": baseline_lines == candidate_lines,

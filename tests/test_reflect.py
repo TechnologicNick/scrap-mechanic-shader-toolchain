@@ -83,6 +83,7 @@ def test_reflection_ignores_resource_and_variable_names() -> None:
         "ps_5_0",
     )
     assert abi_differences(reflector.abi(first), reflector.abi(second)) == []
+    assert reflector.runtime_differences(first, second) == []
 
 
 def test_reflection_detects_binding_and_thread_group_changes() -> None:
