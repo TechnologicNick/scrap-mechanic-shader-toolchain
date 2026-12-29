@@ -51,7 +51,8 @@ struct VertexStream {
             if (resource.Type == D3D_SIT_CBUFFER) continue;
             const std::string name = resource.Name;
             if (resource.Type != D3D_SIT_TEXTURE || resource.Dimension != D3D_SRV_DIMENSION_TEXTURE2D
-                || resource.BindCount != 1 || (name != "tPushMap" && name != "tHeight")) {
+                || resource.BindCount != 1 ||
+                (name != "tPushMap" && name != "tPusher" && name != "tHeight")) {
                 throw std::runtime_error("unsupported vertex fixture resource " + name);
             }
             D3D11_TEXTURE2D_DESC image{};
@@ -277,7 +278,7 @@ struct VertexStream {
                     dest[0] = (sizeY << 4) | sizeZ;
                 } else if (name == "TRANSFORMINDEX_SHAKE") {
                     dest[0] = (bits() & 1023u) | (i << 10);
-                } else if (slant && name == "COLOR") {
+                } else if ((slant && name == "COLOR") || name == "COLOR_INDEX") {
                     dest[0] = bits();
                 } else if (name == "POSX" || name == "POSY" || name == "POSZ") {
                     dest[0] = bits() % 65u - 32u;
@@ -307,6 +308,12 @@ struct VertexStream {
                     std::array<float, 4> v{random.unit(), random.unit(), random.unit(), random.unit()};
                     if (name == "POSITION") {
                         v = {signed_unit() * 3, signed_unit() * 2, signed_unit() * 2, 1};
+                    } else if (name == "WORLD_POSITION_XY") {
+                        v = {signed_unit() * 4, signed_unit() * 4, 0, 0};
+                    } else if (name == "WORLD_NORMAL_POSITION_Z") {
+                        // Height, octahedral slope and an integer-valued float seed.
+                        v[0] = signed_unit();
+                        v[3] = float(bits() & 65535u);
                     } else if (name == "LTW" || name == "NOR") {
                         v = {signed_unit() * 0.1f, signed_unit() * 0.1f,
                              signed_unit() * 0.1f, signed_unit() * 4};

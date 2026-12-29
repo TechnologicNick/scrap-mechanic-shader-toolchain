@@ -128,9 +128,24 @@ SLANT_PROBES = [
      "up), grid * 0.5", "up), grid * 0.25"),
 ]
 
+CLUTTER_PROBES = [
+    ("clutter seed", "SM_SHADER_5F200E8F75457415",
+     "uint(vertex.terrain.w)", "0u"),
+    ("terrain alignment", "SM_SHADER_AE23FC54A1BD6228",
+     "offset = mul(slope, offset);", "offset = offset;"),
+    ("clutter wind", "SM_SHADER_01CB882248BFA68E",
+     "ClutterWind(origin.xy, local.z) * 0.12", "0.0"),
+    ("clutter contact", "SM_SHADER_01CB882248BFA68E",
+     "float3 anchor = origin + local;", "float3 anchor = origin;"),
+    ("clutter depth dither", "SM_SHADER_902F37EB743765D4",
+     "noise < min(0.7, input.fade)", "noise < 0.0"),
+    ("clutter masked cap", "SM_SHADER_1365E48EA8711FCF",
+     "cap.a * color.a", "cap.a"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
-    "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES,
+    "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
 }
 
 

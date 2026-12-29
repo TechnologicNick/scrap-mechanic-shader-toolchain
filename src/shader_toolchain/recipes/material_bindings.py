@@ -57,7 +57,7 @@ _GUARD = {
     "tGrunge1": "PS_GRUNGE && !PS_SHADER_QUALITY_LOW",
     "tGrunge2": "PS_GRUNGE && !PS_SHADER_QUALITY_LOW",
     "tGrunge3": "PS_GRUNGE && !PS_SHADER_QUALITY_LOW && !PS_SHADER_QUALITY_MEDIUM",
-    "tDitherNoise": "TRANSFER_DITHER",
+    "tDitherNoise": "TRANSFER_DITHER || TRANSFER_FILTER",
     "tWaterNormal": "TERRAIN_WATER",
     "tHeight": "VS_WATER",
     "tPushMap": "VS_PUSH || VS_PUSH_PER_VERTEX",

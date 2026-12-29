@@ -38,6 +38,9 @@ MaterialVaryings harnessVS(uint vertexId : SV_VertexID)
 #if TRANSFER_OCCLUSION
     output.occlusion = 0.15 + 0.75 * probe.w;
 #endif
+#if TRANSFER_FILTER
+    output.fade = probe.w;
+#endif
 #if TRANSFER_LASER_MASK
     output.laserMask = probe.z;
 #endif
@@ -51,7 +54,9 @@ MaterialVaryings harnessVS(uint vertexId : SV_VertexID)
     output.tangent = float3(0.8, 0.0, -0.6);
     output.bitangent = float3(0.0, 1.0, 0.0);
 #endif
-#if TRANSFER_COLOR
+#if SM_CLUTTER && TRANSFER_COLOR
+    output.color = probe.rgb;
+#elif TRANSFER_COLOR
     output.color = probe * 0.8 + 0.1;
 #endif
 #if TRANSFER_ACCENT_COLOR

@@ -8,7 +8,7 @@ from shader_toolchain.material_fixture import (
     material_vertex,
 )
 from shader_toolchain.recipes.common import asset
-from shader_toolchain.recipes.material import PIXEL_PASSES
+from shader_toolchain.recipes.material import CLUTTER_PASSES, PIXEL_PASSES
 from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
 
@@ -39,6 +39,25 @@ def test_depth_coverage_uses_only_asg_on_second_uv_set() -> None:
     trace = graph.trace(D3DCompiler().to_assembly(code, hex_literals=True).decode())
     discard = graph.format(trace.outputs["discard0"], 12)
     assert "UV1.x" in discard and "UV0" not in discard
+
+
+def test_clutter_depth_samples_diffuse_alpha_even_with_asg_enabled() -> None:
+    source = """
+cbuffer Projection : register(b5) { float cb_fMipBias; }
+Texture2D<float4> tDiffuse : register(t0);
+SamplerState LinearClampClamp_s : register(s6);
+"""
+    for name in ("material_varyings", *CLUTTER_PASSES):
+        source += asset(name + ".hlsl") + "\n"
+    flags = ["PIXEL_SHADER", "PS_PERM_DEPTH", "PS_ASG_TEX", "TRANSFER_UV0", "PS_ALPHA_CUTOFF"]
+    body = specialize_features(source, {"test": [*flags, "SM_CLUTTER"]})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(body, "commonPS", "ps_5_0")
+    check_material_linkage(material_vertex(compiler, flags, "main_clutter"), code)
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    discard = graph.format(trace.outputs["discard0"], 8)
+    assert ".w(sample_b:t0(" in discard and "0x3e4ccccd" in discard
 
 
 def test_gbuffer_material_response_preserves_the_asg_channel_order() -> None:

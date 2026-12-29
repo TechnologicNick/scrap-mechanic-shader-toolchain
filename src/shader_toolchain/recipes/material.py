@@ -20,6 +20,7 @@ PIXEL_PASSES = (
     "material_visualization",
     "material_grunge",
     "material_surface",
+    "material_targets",
     "material_gbuffer",
     "material_impostor",
     "material_shadows",
@@ -36,6 +37,9 @@ PIXEL_PASSES = (
     "material_terrain_water",
     "material_glass",
     "material_pixel",
+)
+CLUTTER_PASSES = (
+    "material_features", "material_normals", "material_targets", "main_clutter_pixel",
 )
 
 
@@ -67,7 +71,7 @@ def material_source(staging: Path, source_name: str, definitions: dict[str, list
     features = {flag for flags in definitions.values() for flag in flags}
     if features & {"VS_WIND_BASE", "VS_WIND", "VS_LASER_DISPLACEMENT"}:
         lines.extend([
-            "#if VS_WIND_BASE || VS_WIND || VS_LASER_DISPLACEMENT",
+            "#if VS_WIND_BASE || VS_WIND || VS_LASER_DISPLACEMENT || (SM_CLUTTER && TRANSFER_COLOR)",
             include("material_noise"),
             "#endif",
         ])
@@ -80,8 +84,9 @@ def material_source(staging: Path, source_name: str, definitions: dict[str, list
             "#endif",
         ])
     lines.extend(["", asset(f"{source_name}_vertex.hlsl").rstrip(), "", "#elif PIXEL_SHADER"])
-    lines.extend(include(name) for name in PIXEL_PASSES if name != "material_pixel")
-    lines.extend(["", asset("material_pixel.hlsl").rstrip(), "#endif"])
+    passes = CLUTTER_PASSES if source_name == "main_clutter" else PIXEL_PASSES
+    lines.extend(include(name) for name in passes[:-1])
+    lines.extend(["", asset(f"{passes[-1]}.hlsl").rstrip(), "#endif"])
     return "\n".join(lines)
 
 

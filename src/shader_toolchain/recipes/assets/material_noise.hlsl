@@ -1,4 +1,4 @@
-// Three-corner simplex noise shared by laser displacement and wind.
+// Three-corner simplex noise shared by laser displacement, wind and ground tint.
 // Callers apply the normalization factor of 130 at different points.
 float3 PermuteNoiseCorners(float3 cell)
 {

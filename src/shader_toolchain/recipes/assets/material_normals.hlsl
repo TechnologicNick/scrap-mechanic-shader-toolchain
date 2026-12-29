@@ -45,7 +45,9 @@ float2 ReadNormalMap(MaterialVaryings input)
 #if PS_SCROLL_MAP_UV0 && !PS_SHADER_QUALITY_LOW
     uv = ScrollUv(uv);
 #endif
-#if PS_TEXTURE_ARRAYS
+#if SM_CLUTTER
+    return tNor.SampleBias(LinearClampClamp_s, uv, cb_fMipBias).xy;
+#elif PS_TEXTURE_ARRAYS
     float3 address = float3(uv, MaterialLayers(input).z);
     return taNor.SampleBias(LinearWrapWrap_s, address, cb_fMipBias).xy;
 #elif SM_FLOW && !PS_NOR_UV1
@@ -98,6 +100,9 @@ float3 MaterialNormal(MaterialVaryings input)
     bitangent *= sign(dot(input.bitangent.zxy, bitangent.zxy));
     float3x3 basis = float3x3(tangent, bitangent, underlying);
     float3 normal = mul(TangentNormal(input), basis);
+#elif SM_CLUTTER && PS_NOR_TEX
+    float3x3 basis = float3x3(normalize(input.tangent), normalize(input.bitangent), normalize(input.normal));
+    float3 normal = mul(TangentNormal(input), basis);
 #elif PS_NOR_TEX
     float3x3 basis = float3x3(input.tangent, input.bitangent, input.normal);
     float3 normal = normalize(mul(TangentNormal(input), basis));
@@ -108,5 +113,30 @@ float3 MaterialNormal(MaterialVaryings input)
     normal = input.frontFace ? normal : -normal;
 #endif
     return normalize(normal);
+}
+#endif
+
+#if SM_CAP_UV && (SM_SURFACE || PS_PERM_IMPOSTOR) && (!PS_PERM_IMPOSTOR || PS_MAT_CAP_DIF || PS_MAT_CAP_MASKED_GLOW)
+float2 MaterialCapUv(float3 normal, float3 view)
+{
+#if PS_SPHERICAL_CAP
+    float3 upper = normalize(float3(normal.xy, max(0.25, normal.z)));
+    float3 direction = reflect(-view, upper);
+    float diameter = 2.0 * length(float3(direction.xy, 1.0 + direction.z));
+    return direction.xy / diameter + 0.5;
+#else
+    // Build the two cap axes in view space. The G-buffer shares the zxy
+    // order with the octahedral projection.
+    float inv = rcp(1.0 + view.z);
+    float xy = (view.x * view.y) * inv;
+    float3 right = float3(-view.x, 1.0 - (view.x * view.x) * inv, xy);
+    float3 up = float3(-view.y, xy, 1.0 - (view.y * view.y) * inv);
+#if PS_PERM_GBUFFER || PS_PERM_IMPOSTOR
+    float2 uv = float2(dot(right, normal.zxy), dot(up, normal.zxy));
+#else
+    float2 uv = float2(dot(right.yzx, normal), dot(up.yzx, normal));
+#endif
+    return uv * 0.494 + 0.5;
+#endif
 }
 #endif

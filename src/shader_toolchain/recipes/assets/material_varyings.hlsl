@@ -8,7 +8,7 @@
 struct MaterialVaryings
 {
     float4 position : SV_Position;
-#if TRANSFER_VIEW_POSITION
+#if TRANSFER_VIEW_POSITION && !SM_CLUTTER
     float3 viewPosition : VIEW_POSITION;
 #endif
 #if TRANSFER_WORLD_POSITION
@@ -27,6 +27,12 @@ struct MaterialVaryings
 #if TRANSFER_OCCLUSION
     float occlusion : OCCLUSION;
 #endif
+#if TRANSFER_FILTER
+    float fade : FILTER;
+#endif
+#if SM_CLUTTER && TRANSFER_COLOR
+    nointerpolation float3 color : COLOR0;
+#endif
 #if TRANSFER_LASER_MASK
     float laserMask : LASER_MASK;
 #endif
@@ -40,7 +46,10 @@ struct MaterialVaryings
     float3 tangent : TANGENT;
     float3 bitangent : BITANGENT;
 #endif
-#if TRANSFER_COLOR
+#if SM_CLUTTER && TRANSFER_VIEW_POSITION
+    float3 viewPosition : VIEW_POSITION;
+#endif
+#if TRANSFER_COLOR && !SM_CLUTTER
     float4 color : VERTEXCOLOR;
 #endif
 #if TRANSFER_ACCENT_COLOR
@@ -69,7 +78,7 @@ struct MaterialVaryings
 #if TRANSFER_CUTOFF
     nointerpolation float cutoff : CUTOFF;
 #endif
-#if PIXEL_SHADER && !PS_PERM_DEPTH && !PS_PERM_PICKING && !PS_CONNECT_OVERLAY
+#if PIXEL_SHADER && !SM_CLUTTER && !PS_PERM_DEPTH && !PS_PERM_PICKING && !PS_CONNECT_OVERLAY
     uint frontFace : SV_IsFrontFace;
 #endif
 };

@@ -28,31 +28,6 @@ float4 ReadAsg(MaterialVaryings input)
 #endif
 
 #if (SM_SURFACE && !TERRAIN_WATER) || PS_PERM_IMPOSTOR
-#if SM_CAP_UV && (!PS_PERM_IMPOSTOR || PS_MAT_CAP_DIF || PS_MAT_CAP_MASKED_GLOW)
-float2 MaterialCapUv(float3 normal, float3 view)
-{
-#if PS_SPHERICAL_CAP
-    float3 upper = normalize(float3(normal.xy, max(0.25, normal.z)));
-    float3 direction = reflect(-view, upper);
-    float diameter = 2.0 * length(float3(direction.xy, 1.0 + direction.z));
-    return direction.xy / diameter + 0.5;
-#else
-    // Build the two cap axes in view space. The G-buffer shares the zxy
-    // order with the octahedral projection.
-    float inv = rcp(1.0 + view.z);
-    float xy = (view.x * view.y) * inv;
-    float3 right = float3(-view.x, 1.0 - (view.x * view.x) * inv, xy);
-    float3 up = float3(-view.y, xy, 1.0 - (view.y * view.y) * inv);
-#if PS_PERM_GBUFFER || PS_PERM_IMPOSTOR
-    float2 uv = float2(dot(right, normal.zxy), dot(up, normal.zxy));
-#else
-    float2 uv = float2(dot(right.yzx, normal), dot(up.yzx, normal));
-#endif
-    return uv * 0.494 + 0.5;
-#endif
-}
-#endif
-
 #if SM_THICKNESS
 // The distance to the opaque depth behind the surface is the second axis
 // of the translucency lookup. Orthographic depth is already linear.
