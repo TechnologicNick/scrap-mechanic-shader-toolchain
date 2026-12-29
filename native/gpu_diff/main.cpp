@@ -774,6 +774,7 @@ std::string feature_level_name(D3D_FEATURE_LEVEL level) {
 
 #include "material_fixture.h"
 #include "deferred_fixture.h"
+#include "indirect_fixture.h"
 
 class Runner {
 public:
@@ -1105,18 +1106,7 @@ public:
             constants[53 * 4 + 3] = 1.0f;
             constants[54 * 4 + 0] = 1.0f;
         } else if (profile == ConstantProfile::ao) {
-            constants[3 * 4 + 0] = 1.0f;
-            constants[3 * 4 + 1] = 1.0f;
-            constants[3 * 4 + 2] = 1.0f / static_cast<float>(options_.width);
-            constants[3 * 4 + 3] = 1.0f / static_cast<float>(options_.height);
-            std::memcpy(&constants[4 * 4 + 0], &options_.width, sizeof(options_.width));
-            std::memcpy(&constants[4 * 4 + 1], &options_.height, sizeof(options_.height));
-            constants[5 * 4 + 0] = 1.0f;
-            constants[5 * 4 + 1] = 1.0f;
-            constants[5 * 4 + 2] = 1.0f - 0.5f / static_cast<float>(options_.width);
-            constants[5 * 4 + 3] = 1.0f - 0.5f / static_cast<float>(options_.height);
-            constants[6 * 4 + 2] = 1.0f;
-            constants[6 * 4 + 3] = 1.0f;
+            set_ao_settings(constants.data(), case_index, options_);
         } else if (profile == ConstantProfile::color_grade) {
             // CB_PERFRAME. Keep the letterbox below half height so every
             // case reaches the grade, even with PS_BLACK_BARS enabled.
@@ -2203,6 +2193,9 @@ int main(int argc, char** argv) {
                     pattern = options.fixture;
                     fill_deferred_texture(
                         inputs[resource], index, options.textures[resource].slot, options, random);
+                } else if (options.fixture == "ssgi-denoise") {
+                    pattern = options.fixture;
+                    fill_denoise_texture(inputs[resource], index, options.textures[resource].slot, options);
                 }
                 if (volumetric_fixture && options.textures[resource].slot == 0) {
                     // The shader reads mip 2 as linear view-space depth. Keep

@@ -34,6 +34,12 @@ def _layout_guard(name: str, declaration: str) -> str:
         return "PS_DISSOLVE_3D" if "Texture3D" in declaration else "PS_DISSOLVE_UV0 || PS_DISSOLVE_UV1"
     if name == "tAo":
         return "PS_AO_TEX" if "<float4>" in declaration else "PS_TEMPORAL_AO_CASCADE"
+    # The denoiser stores one channel per subsurface light. Other passes
+    # use a fixed four-channel texture with the same name at t10 or t11.
+    if name == "tSSS" and (match := re.fullmatch(
+        r"Texture2D<float([234]?)> tSSS : register\(t4\);", declaration
+    )):
+        return f"PS_SSS_COUNT == {match[1] or '1'}"
     return ""
 
 

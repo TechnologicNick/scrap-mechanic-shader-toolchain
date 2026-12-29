@@ -76,6 +76,17 @@ cbuffer Frame : register(b12)
     assert "Frame" in vertex and "Texture" not in vertex and "Frame" not in volume
 
 
+def test_denoise_channel_count_selects_a_matching_texture_element_type() -> None:
+    declarations = [
+        f"Texture2D<float{n if n > 1 else ''}> tSSS : register(t4);" for n in range(1, 5)
+    ]
+    definitions = {str(n): [f"PS_SSS_COUNT={n}"] for n in range(1, 5)}
+    slices = specialize_features(stage_bindings(declarations), definitions)
+    assert [v.strip() for v in slices.values()] == declarations
+    other_pass = "Texture2D<float4> tSSS : register(t11);"
+    assert stage_bindings([other_pass]) == other_pass
+
+
 def test_layout_collisions_are_not_silently_discarded() -> None:
     with pytest.raises(ValueError, match="alternative declaration"):
         stage_bindings([_buffer("A", 0), _buffer("A", 0).replace("float3", "float4")])

@@ -326,6 +326,19 @@ COPY_LUT_BRIGHTNESS_PROBES = [
      "mad(cb_fBarrelDistortionIntensity,", "mad(0.0,"),
 ]
 
+SSGI_DENOISE_PROBES = [
+    ("far-plane early return", "SM_SHADER_FA893828706AFB4D",
+     "centerDepth >= cb_vNearFarViewCorner.y", "centerDepth >= 10000.0"),
+    ("neighbor rejection", "SM_SHADER_FA893828706AFB4D",
+     "dot(accepted, 1.0) == 4.0", "dot(accepted, 1.0) >= 1.0"),
+    ("subsurface taps", "SM_SHADER_DC641C207993A11D",
+     "subsurfaceSum += tSSS.SampleLevel(", "subsurfaceSum -= tSSS.SampleLevel("),
+    ("depth coordinates", "SM_SHADER_FA893828706AFB4D",
+     "cb_settings.vRenderScale * unscaledUv", "unscaledUv * 0.0"),
+    ("material response", "SM_SHADER_FA893828706AFB4D",
+     "3.6 * shapedMaterial", "2.0 * shapedMaterial"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -338,6 +351,7 @@ PROBES = {
     "main_debug_drawer": DEBUG_DRAWER_PROBES,
     "main_decals": DECALS_PROBES,
     "copy_lut_brightness": COPY_LUT_BRIGHTNESS_PROBES,
+    "ssgi_denoise": SSGI_DENOISE_PROBES,
 }
 
 

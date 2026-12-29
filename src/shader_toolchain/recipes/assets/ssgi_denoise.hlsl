@@ -1,53 +1,37 @@
-#include "include/post_fxaa_abi.hlsl"
-#include "include/ao_settings_abi.hlsl"
-
-SamplerState PointClamp : register(s1);
-SamplerState LinearClamp : register(s6);
-Texture2D<float4> indirectInput : register(t0);
-Texture2D<float> aoDepth : register(t1);
-Texture2D<float> materialInput : register(t3);
-
-#if defined(PS_SSS_COUNT)
 #if PS_SSS_COUNT == 1
-#define SSS_VALUE float
+typedef float Subsurface;
 #elif PS_SSS_COUNT == 2
-#define SSS_VALUE float2
+typedef float2 Subsurface;
 #elif PS_SSS_COUNT == 3
-#define SSS_VALUE float3
-#else
-#define SSS_VALUE float4
-#endif
-Texture2D<SSS_VALUE> subsurfaceInput : register(t4);
+typedef float3 Subsurface;
+#elif PS_SSS_COUNT == 4
+typedef float4 Subsurface;
 #endif
 
 float ViewDepth(float encodedDepth)
 {
     float squaredDepth = encodedDepth * encodedDepth;
-    return mad(squaredDepth, 499.899994, 0.100000001);
+    return mad(squaredDepth, 499.9, 0.1);
 }
 
 bool AcceptNeighborhood(float2 scaledUv, float2 offset, float2 stepSize,
                         float centerDepth, float thresholdSquared)
 {
-    float4 depths = aoDepth.Gather(
-        LinearClamp, scaledUv + offset * stepSize);
+    float4 depths = tAoDepth.Gather(
+        LinearClampClamp_s, scaledUv + offset * stepSize);
     depths = depths * depths;
-    depths = mad(depths, 499.899994, 0.100000001) - centerDepth;
-    return all(depths * depths < thresholdSquared);
+    depths = mad(depths, 499.9, 0.1) - centerDepth;
+    float4 accepted = float4(depths * depths < thresholdSquared);
+    return dot(accepted, 1.0) == 4.0;
 }
 
-#if defined(PS_SSS_COUNT)
 struct DenoiseOutput
 {
     float4 indirect : SV_Target0;
-    SSS_VALUE subsurface : SV_Target1;
-};
-#else
-struct DenoiseOutput
-{
-    float4 indirect : SV_Target0;
-};
+#if PS_SSS_COUNT
+    Subsurface subsurface : SV_Target1;
 #endif
+};
 
 DenoiseOutput mainPS(
     float4 position : SV_Position0,
@@ -57,33 +41,33 @@ DenoiseOutput mainPS(
     DenoiseOutput output;
     float2 scaledUv = cb_settings.vRenderScale * unscaledUv;
     float centerDepth = ViewDepth(
-        aoDepth.SampleLevel(PointClamp, scaledUv, 0.0));
+        tAoDepth.SampleLevel(PointClampClamp_s, scaledUv, 0.0));
     if (centerDepth >= cb_vNearFarViewCorner.y - 1.0)
     {
         output.indirect = float4(0.0, 0.0, 0.0, 1.0);
-#if defined(PS_SSS_COUNT)
-        output.subsurface = (SSS_VALUE)0.0;
+#if PS_SSS_COUNT
+        output.subsurface = (Subsurface)0.0;
 #endif
         return output;
     }
 
-    float material = materialInput.SampleLevel(PointClamp, scaledUv, 0.0);
+    float material = tMaterial.SampleLevel(PointClampClamp_s, scaledUv, 0.0);
     float shapedMaterial = 1.0 - pow(abs(1.0 - material), 0.75);
-    float edgeMix = saturate(3.5999999 * shapedMaterial * material);
-    edgeMix = min(1.0, max(0.0, edgeMix - 0.150000006) * 1.42857146);
+    float edgeMix = saturate(3.6 * shapedMaterial * material);
+    edgeMix = min(1.0, max(0.0, edgeMix - 0.15) * 1.42857146);
     edgeMix = 1.0 - edgeMix;
     edgeMix *= edgeMix;
     float neighborWeight = edgeMix * edgeMix;
     float centerWeight = max(0.0001, 1.0 - neighborWeight);
 
-    float4 center = indirectInput.SampleLevel(PointClamp, uv, 0.0);
+    float4 center = tIndirect.SampleLevel(PointClampClamp_s, uv, 0.0);
     float3 indirectSum = center.rgb * centerWeight;
     float weightSum = centerWeight;
     float aoSum = center.a;
     float sampleCount = 1.0;
-#if defined(PS_SSS_COUNT)
-    SSS_VALUE subsurfaceSum = subsurfaceInput.SampleLevel(
-        PointClamp, min(cb_settings.vUvLimit, uv), 0.0);
+#if PS_SSS_COUNT
+    Subsurface subsurfaceSum = tSSS.SampleLevel(
+        PointClampClamp_s, min(cb_settings.vUvLimit, uv), 0.0);
 #endif
 
     float2 stepSize = cb_vContainerPixelSize * (neighborWeight + 0.25);
@@ -105,22 +89,22 @@ DenoiseOutput mainPS(
                 scaledUv, offset, stepSize, centerDepth, thresholdSquared))
         {
             float2 sampleUv = min(cb_settings.vUvLimit, uv + offset * stepSize);
-            float4 neighbor = indirectInput.SampleLevel(
-                LinearClamp, sampleUv, 0.0);
+            float4 neighbor = tIndirect.SampleLevel(
+                LinearClampClamp_s, sampleUv, 0.0);
             indirectSum += neighbor.rgb * neighborWeight;
             weightSum += neighborWeight;
             aoSum += neighbor.a;
             sampleCount += 1.0;
-#if defined(PS_SSS_COUNT)
-            subsurfaceSum += subsurfaceInput.SampleLevel(
-                LinearClamp, sampleUv, 0.0);
+#if PS_SSS_COUNT
+            subsurfaceSum += tSSS.SampleLevel(
+                LinearClampClamp_s, sampleUv, 0.0);
 #endif
         }
     }
 
     output.indirect = float4(
         indirectSum / weightSum, aoSum / sampleCount);
-#if defined(PS_SSS_COUNT)
+#if PS_SSS_COUNT
     output.subsurface = subsurfaceSum / sampleCount;
 #endif
     return output;
