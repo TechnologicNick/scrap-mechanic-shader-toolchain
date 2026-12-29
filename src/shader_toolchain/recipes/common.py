@@ -7,11 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from ..hlsl import (
-    load_semantic_records,
-    render_factored_module,
-    render_shared_module,
-)
+from ..hlsl import load_semantic_records, render_shared_module
 from ..material_fixture import material_execution, pixel_output_layout
 from ..reflect import ShaderReflector
 from .validation import validate_variants
@@ -118,24 +114,14 @@ def emit_validated_module(
     compiler: Any,
     *,
     recipe_name: str,
-    bodies: dict[str, str] | None = None,
+    shared_source: str,
     executions: dict[str, dict[str, Any]] | None = None,
-    shared_source: str | None = None,
 ) -> dict[str, Any]:
     """Emit, compile, reflect, and fingerprint one complete semantic module."""
-    if (shared_source is None) == (bodies is None):
-        raise ValueError(f"{recipe_name} requires exactly one shared source or set of bodies")
     semantic_root = staging / "semantic"
     semantic_root.mkdir(parents=True, exist_ok=True)
     module_path = semantic_root / f"{recipe_name}.hlsl"
-    if shared_source is not None:
-        module = render_shared_module(recipe_name, shared_source)
-    else:
-        assert bodies is not None
-        variants = [
-            {**shader, "hlsl": bodies[shader["selector"]]} for shader in shaders
-        ]
-        module = render_factored_module(recipe_name, variants)
+    module = render_shared_module(recipe_name, shared_source)
     module_path.write_text(module, encoding="utf-8", newline="\n")
     expanded = load_semantic_records(module_path, semantic_root, shaders)
     metadata_dir = staging / "metadata" / "semantic-variants"
@@ -166,7 +152,7 @@ def emit_validated_module(
         shader.update({
             "semantic_recipe": recipe_name,
             "semantic_hlsl_path": f"semantic/{recipe_name}.hlsl",
-            "semantic_module_kind": "shared" if shared_source is not None else "factored",
+            "semantic_module_kind": "shared",
             **result,
         })
         execution = (executions or {}).get(shader["selector"])

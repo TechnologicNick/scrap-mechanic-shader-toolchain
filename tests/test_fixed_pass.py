@@ -22,6 +22,9 @@ def _lift_and_export(root: Path, name: str, inputs: list[tuple[str, list[str], s
         })
         blobs.append(compiler.compile(source, entry, "ps_5_0"))
     assert REGISTRY[name](root, records, blobs, compiler)
+    shared = (root / "semantic" / f"{name}.hlsl").read_text()
+    assert "// SM_SHARED_MODULE 1" in shared and "SM_SHADER_" not in shared
+    assert all(record["semantic_module_kind"] == "shared" for record in records)
     (root / "manifest.json").write_text(json.dumps({"shaders": records}))
     for record in records:
         output = root / (record["selector"] + ".hlsl")
@@ -47,6 +50,25 @@ def test_identical_flags_kept_distinct_by_their_entry_points(tmp_path: Path) -> 
         assert "float Luminance(" in body
         assert "cbuffer CB_PROJECTION" in bindings
         assert draw["texture_slots"] == [0, 1]
+
+
+def test_downsample_and_two_blur_axes_share_one_texture_and_use_distinct_samplers(tmp_path):
+    source = asset("post_downsample_pixel.hlsl")
+    for include in ("post_fxaa_abi.hlsl", "gaussian_blur.hlsl"):
+        source = source.replace(f'#include "include/{include}"', asset(include))
+    entries = ("mainDownsamplePS", "mainHorizontalPS", "mainVerticalPS")
+    exports = _lift_and_export(tmp_path, "post_downsample", [(e, [], source) for e in entries])
+    for entry, (body, bindings, draw) in zip(entries, exports, strict=True):
+        linear = entry == "mainDownsamplePS"
+        assert all((name in body) == (name == entry) for name in entries)
+        assert ("GaussianBlur(" in body) == (not linear)
+        assert ("LinearClampClamp" in bindings) == linear
+        assert ("PointClampClamp" in bindings) != linear
+        assert bindings.count("inputColor") == 1
+        assert [s["slot"] for s in draw["samplers"]] == [6 if linear else 1]
+    shared = (tmp_path / "semantic/post_downsample.hlsl").read_text()
+    assert shared.count("gaussian_blur.hlsl") == 1
+    assert shared.count("register(t0)") == 1
 
 
 def test_channel_copies_use_the_original_resource_width(tmp_path: Path) -> None:

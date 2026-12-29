@@ -17,9 +17,9 @@ from .common import asset, emit_validated_module, ensure_asset_include, ensure_r
 from .fullscreen import FullscreenPass
 
 
-def _stage_includes(staging: Path, name: str, bodies: list[str]) -> None:
+def _stage_includes(staging: Path, name: str, source: str) -> None:
     """Follow the includes used by the assets, including nested filter helpers."""
-    pending = bodies.copy()
+    pending = [source]
     copied = set()
     while pending:
         for path in LOCAL_INCLUDE.findall(pending.pop()):
@@ -45,7 +45,7 @@ _VOLUME = FullscreenPass("", _CONSTANTS, size=None, smooth=False, mips={"tHzb": 
 class FixedPass:
     name: str
     draw: FullscreenPass = _SCREEN
-    pixels: dict[str, str] | None = None
+    pixel_entries: tuple[str, ...] = ("mainPS",)
     vertex_entry: str = ""
     vertex_asset: str = ""
     paired: bool = False
@@ -55,8 +55,7 @@ class FixedPass:
         self, staging: Path, records: list[dict[str, Any]], blobs: list[bytes], compiler: Any
     ) -> dict[str, Any] | None:
         shaders = [s for s in records if s["source_name"] == self.name]
-        pixels = self.pixels or {"mainPS": f"{self.name}_pixel"}
-        expected = {("pixel", entry) for entry in pixels}
+        expected = {("pixel", entry) for entry in self.pixel_entries}
         if self.vertex_entry:
             expected.add(("vertex", self.vertex_entry))
         if {(s["stage"], s["entry_point"]) for s in shaders} != expected:
@@ -67,38 +66,25 @@ class FixedPass:
         if len(vertices) != int(bool(self.vertex_entry)) or (self.paired and not vertices):
             return None
 
-        sources = {entry: asset(f"{stem}.hlsl") for entry, stem in pixels.items()}
+        source = asset(f"{self.name}_pixel.hlsl")
+        entries = self.pixel_entries
         if self.vertex_entry:
             vertex = asset((self.vertex_asset or f"{self.name}_vertex") + ".hlsl")
             if self.vertex_flag:
                 vertex = f"#define {self.vertex_flag} 1\n" + vertex
-            sources[self.vertex_entry] = vertex
-        _stage_includes(staging, self.name, list(sources.values()))
+            source = f"#if VERTEX_SHADER\n{vertex}#elif PIXEL_SHADER\n{source}#endif\n"
+            entries = (*entries, self.vertex_entry)
+        header = f"{FEATURE_MARKER}\n{ENTRY_MARKER}{' '.join(entries)}\n\n"
+        _stage_includes(staging, self.name, source)
 
         vertex_blob = blobs[vertices[0]["bundle_index"]] if self.paired else None
         executions = {
             s["selector"]: self.draw.execution(blobs[s["bundle_index"]], vertex=vertex_blob)
             for s in shaders if s["stage"] == "pixel"
         }
-        shared = None
-        bodies = None
-        header = f"{FEATURE_MARKER}\n{ENTRY_MARKER}"
-        if len(pixels) == 1:
-            pixel = sources[next(iter(pixels))]
-            if self.vertex_entry:
-                pixel = (
-                    f"#if VERTEX_SHADER\n{sources[self.vertex_entry]}"
-                    f"#elif PIXEL_SHADER\n{pixel}#endif\n"
-                )
-            shared = header + " ".join(sources) + "\n\n" + pixel
-        else:
-            bodies = {
-                s["selector"]: f"{header}{s['entry_point']}\n\n{sources[s['entry_point']]}"
-                for s in shaders
-            }
         return emit_validated_module(
             staging, shaders, blobs, compiler, recipe_name=self.name,
-            bodies=bodies, shared_source=shared, executions=executions,
+            shared_source=header + source, executions=executions,
         )
 
 
@@ -137,30 +123,26 @@ FIXED_PASSES = (
     FixedPass("cube_map_face_present"),
     FixedPass("gen_gi_ao_probe", FullscreenPass("probe", _CONSTANTS, size=(8, 8), smooth=False)),
     FixedPass("gen_reflection_probe", FullscreenPass("probe", {0: "index"}, size=(8, 8))),
-    FixedPass("gui", _GUI, vertex_entry="mainVS_Untextured", vertex_asset="gui_untextured_vertex",
-              pixels={
-                  "mainPS_Untextured": "gui_untextured_pixel",
-                  "mainPS_Textured": "gui_textured_pixel",
-                  "mainPS_TexturedL8": "gui_textured_l8_pixel",
-                  "mainPS_TexturedL8A8": "gui_textured_l8a8_pixel",
-                  "mainPS_TexturedBackground": "gui_textured_background_pixel",
-              }),
+    FixedPass(
+        "gui", _GUI, vertex_entry="mainVS_Untextured", vertex_asset="gui_untextured_vertex",
+        pixel_entries=(
+            "mainPS_Untextured", "mainPS_Textured", "mainPS_TexturedL8",
+            "mainPS_TexturedL8A8", "mainPS_TexturedBackground",
+        ),
+    ),
     FixedPass("gui_blurry_background", replace(_GUI, fixture="gui-background"), vertex_entry="mainVS"),
     FixedPass("gui_silhouette", _GUI, vertex_entry="mainVS"),
     FixedPass("gui_texture_3d", _GUI),
     FixedPass("gui_texture_box_array", replace(_GUI, fixture="gui-array")),
-    FixedPass("post_blur", vertex_entry="triangleVS", paired=True, pixels={
-        "mainHorizontalPS": "post_blur_horizontal", "mainVerticalPS": "post_blur_vertical",
-    }),
+    FixedPass(
+        "post_blur", vertex_entry="triangleVS", paired=True,
+        pixel_entries=("mainHorizontalPS", "mainVerticalPS"),
+    ),
     FixedPass("post_depth_to_pushmap", FullscreenPass("push-map", _CONSTANTS, size=None, smooth=False)),
-    FixedPass("post_dof", pixels={
-        "mainHorizontalPS": "post_dof_pixel", "mainVerticalPS": "post_dof_pixel",
-    }),
-    FixedPass("post_downsample", pixels={
-        "mainDownsamplePS": "post_downsample_pixel",
-        "mainHorizontalPS": "post_downsample_horizontal",
-        "mainVerticalPS": "post_downsample_vertical",
-    }),
+    FixedPass("post_dof", pixel_entries=("mainHorizontalPS", "mainVerticalPS")),
+    FixedPass(
+        "post_downsample", pixel_entries=("mainDownsamplePS", "mainHorizontalPS", "mainVerticalPS"),
+    ),
     FixedPass("post_fxaa", vertex_entry="mainVS", paired=True),
     FixedPass("post_resolve_transparency"),
     FixedPass("save_paused"),
