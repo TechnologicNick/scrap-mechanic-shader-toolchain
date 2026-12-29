@@ -38,7 +38,7 @@ ForwardOutput commonPS(MaterialVaryings input)
     TestSceneDepth(input.screen);
     float3 view = normalize(-input.viewPosition);
     MaterialSurface surface = ReadSurface(input);
-    GlassLighting sun = GlassSun(surface, view, -cb_vDirectionalLightDirectionView, length(input.viewPosition));
+    GlassLighting sun = GlassSun(surface, view, -cb_vDirectionalLightDirectionView, length(input.viewPosition), 1.0);
 
     float3 ambient = 0.0;
 #if PS_REFLECTION_SINGLE
@@ -66,7 +66,23 @@ ForwardOutput commonPS(MaterialVaryings input)
     float3 view = normalize(-input.viewPosition);
     MaterialSurface surface = ReadSurface(input);
     float distance = length(input.viewPosition);
-    GlassLighting sun = GlassSun(surface, view, -cb_vDirectionalLightDirectionView, distance);
+    float occlusion = 1.0;
+#if PS_GLASS_OPAQUE && SM_DETAILED_LIGHTING
+    occlusion = tAo.Sample(PointClampClamp_s, input.screen.xy).r * cb_glass.fAoMultiplier;
+    surface.albedo *= occlusion;
+#endif
+    GlassLighting sun = GlassSun(surface, view, -cb_vDirectionalLightDirectionView, distance, occlusion);
+#if SM_CLUSTERED
+    LocalLighting lights;
+    lights.strongest = sun.illumination;
+    lights.additive = 0.0;
+    lights.transmitted = sun.transmitted;
+    lights.highlight = sun.highlight;
+    lights = ClusterLights(input, surface, view, lights);
+    sun.illumination = lights.strongest + lights.additive;
+    sun.highlight = lights.highlight;
+    sun.transmitted = lights.transmitted;
+#endif
     float glow = surface.glow;
 #if PS_RESPONSIVE_GLOW
     glow *= saturate(sun.transmitted) * cb_glass.fResponsiveGlowRange + cb_glass.fResponsiveGlowBase;

@@ -43,5 +43,64 @@ ForwardOutput commonPS(MaterialVaryings input)
     float alpha = max(1.2, 1.5 * (cb_fDirectionalLightIntensity * response.y));
     return AccumulateBehind(color, alpha, input.screen.z, color);
 }
+#else
+float2 WaterFrameUv(MaterialVaryings input, float3 view, float3 normal)
+{
+#if SM_DETAILED_LIGHTING
+    // The fixed air-to-water ratio is below one, so the transmitted ray
+    // always exists. Keep the original order of the two projections.
+    const float eta = 1.0 / 1.33;
+    float facing = dot(normal, view);
+    float transmitted = sqrt(1.0 - (1.0 - facing * facing) * (eta * eta));
+    float3 ray = view * eta + normal * (facing * -eta - transmitted);
+    float scale = (0.1 * cb_fProjectionScale) / max(0.000001, -input.viewPosition.z);
+    float2 offset = ray.xy * scale * cb_vContainerPixelSize;
+    return offset * cb_vRenderScale + input.screen.xy;
+#else
+    return input.screen.xy;
+#endif
+}
+
+ForwardOutput commonPS(MaterialVaryings input)
+{
+    float3 view = normalize(-input.viewPosition);
+    MaterialSurface surface = ReadSurface(input);
+    float2 response = WaterResponse(surface, view);
+    float3 reflection = 0.0;
+#if PS_REFLECTION_SINGLE
+    float3 ray = mul((float3x3)viewToWorld, reflect(-view, surface.normal));
+    float3 address = float3(ProbeUv(ray), 0);
+    reflection = taReflection.SampleLevel(LinearMirrorMirror_s, address, ProbeLod(surface.gloss)).rgb * surface.specular;
+#endif
+    LocalLighting lights = (LocalLighting)0;
+    lights.strongest = cb_vDirectionalLightColor;
+    lights = ClusterLights(input, surface, view, lights);
+    float3 illumination = lights.strongest + lights.additive;
+#if PS_SHADER_QUALITY_HIGH
+    float distance = length(input.viewPosition);
+    float3 indirect = tIndirect.SampleLevel(PointClampClamp_s, input.screen.xy, 0).rgb;
+    float luminance = dot(indirect, float3(0.299, 0.587, 0.114));
+    indirect = (indirect * 1.13) * (luminance * 0.2 + 1.4);
+    float average = dot(indirect, 1.0 / 3.0);
+    float near = min(1.0, (distance + 1.5) * (1.0 / 6.0));
+    float range = near * 1.25 + saturate((distance - 6.0) * 0.01);
+    indirect *= range;
+    reflection = lerp(reflection, indirect, 4.0 * (average * average));
+#endif
+    float3 color = lerp(surface.albedo * illumination, reflection, surface.specular);
+    color += illumination * response.x;
+    if (response.y > 0.001)
+    {
+        float2 uv = WaterFrameUv(input, view, surface.normal);
+        float3 frame = tFrame.Sample(LinearClampClamp_s, uv).rgb;
+        color = lerp(frame, color, response.y);
+    }
+#if PS_SHADER_QUALITY_HIGH
+    float intensity = 3.0 * dot(indirect, 1.0 / 3.0);
+    color = lerp(color, indirect, intensity * max(0.125, response.y));
+#endif
+    color = lerp(color, input.fog.rgb, input.fog.a);
+    return WriteForward(color, 0.0, 1.0);
+}
 #endif
 #endif

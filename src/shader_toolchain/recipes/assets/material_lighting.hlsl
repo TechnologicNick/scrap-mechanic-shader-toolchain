@@ -1,13 +1,16 @@
 #if PS_PERM_PREVIEW || (SM_SURFACE && (PS_GLASS || PS_GLASS_OPAQUE))
-float3 DirectionalColor(float nDotL, float distance)
+float3 DirectionalColor(float nDotL, float distance, float occlusion)
 {
     float angle = nDotL * 0.5 + 0.5;
     float2 uv = float2(cb_fTimeOfDay, saturate(angle));
     float3 sunlight = tLightColorMap.SampleLevel(LinearWrapClamp_s, uv, 0).rgb;
     float3 gradient = lerp(cb_vDirectionalShadowColor.rgb, sunlight, angle);
 
-    float nearFactor = 1.0 - min(1.0, distance * 0.004);
-    float threshold = lerp(0.4, 0.6, nearFactor * nearFactor);
+    float far = min(1.0, distance * 0.004);
+    float nearFactor = 1.0 - far;
+    float ao = lerp(occlusion, 1.0, far);
+    float ao2 = ao * ao;
+    float threshold = lerp(0.4 * (ao2 * ao2), lerp(0.4, 0.6, ao2), nearFactor * nearFactor);
     float range = 1.0 - threshold;
     float direct = saturate(angle - threshold) / range;
     float brightness = direct * direct * (range + 0.2) + threshold;
@@ -22,7 +25,7 @@ struct GlassLighting
     float transmitted;
 };
 
-GlassLighting GlassSun(MaterialSurface surface, float3 view, float3 light, float distance)
+GlassLighting GlassSun(MaterialSurface surface, float3 view, float3 light, float distance, float occlusion)
 {
     GlassLighting sun = (GlassLighting)0;
 #if SM_SIMPLE_OPAQUE_GLASS
@@ -37,7 +40,7 @@ GlassLighting GlassSun(MaterialSurface surface, float3 view, float3 light, float
 #else
         float transmission = min(1.0, abs(nDotL));
 #endif
-        sun.illumination = DirectionalColor(nDotL, distance) * cb_fDirectionalLightIntensity;
+        sun.illumination = DirectionalColor(nDotL, distance, occlusion) * cb_fDirectionalLightIntensity;
         sun.transmitted = cb_fDirectionalLightIntensity * transmission;
         float3 halfVector = normalize(light + view);
         float highlight = dot(halfVector, surface.normal) * 0.5 + 0.5;
