@@ -202,6 +202,35 @@ float3 cb_vDirectionalLightDirectionView, cb_vDirectionalLightColor;
     assert "tFrame" not in body and "taReflection" not in body
 
 
+def test_terrain_reflection_pass_uses_scrolling_world_coordinates() -> None:
+    declarations = """
+cbuffer CB_PERFRAME : register(b12) { float2 cb_vWaterScroll; float cb_fWaterMapPatchSize; }
+cbuffer CB_PROJECTION : register(b5) { float cb_fMipBias; }
+Texture2D<float2> tWaterNormal : register(t20);
+SamplerState LinearWrapWrap_s : register(s3);
+"""
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
+    )
+    flags = [
+        "PIXEL_SHADER", "PS_PERM_TRANSPARANT_SURFACE_REFLECTION", "PS_WATER",
+        "PS_FLOW_MAP_UV0", "TERRAIN_WATER", "TERRAIN_WATER_UNDER_SURFACE",
+        "TRANSFER_WORLD_POSITION", "TRANSFER_VIEW_POSITION", "TRANSFER_TANGENTS",
+        "TRANSFER_NORMAL", "TRANSFER_SCREEN_UV", "TRANSFER_UV0",
+    ]
+    body = specialize_features(source, {"test": flags})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(body, "commonPS", "ps_5_0")
+    check_material_linkage(material_vertex(compiler, flags), code)
+    graph = ValueGraph()
+    graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    samples = [v for v in graph.values if v.operation.startswith("sample_b:")]
+    assert len(samples) == 1 and samples[0].operation.startswith("sample_b:t20(")
+    u = graph.format(samples[0].operands[0], 5)
+    assert "WORLD_POSITION0.x" in u and "cb12[0].x" in u
+    assert "tFlowMap" not in body
+
+
 def test_shadow_filter_preserves_comparison_gathers_and_offsets() -> None:
     declarations = """
 float3 cb_vDirectionalLightDirectionWorld;

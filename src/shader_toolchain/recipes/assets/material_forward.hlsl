@@ -2,7 +2,11 @@
 #if SM_CLUSTERED && PS_SHADER_QUALITY_HIGH
 float3 IndirectLight(float2 uv)
 {
+#if TERRAIN_WATER
+    float3 indirect = tIndirect.SampleLevel(LinearClampClamp_s, uv, 0).rgb;
+#else
     float3 indirect = tIndirect.SampleLevel(PointClampClamp_s, uv, 0).rgb;
+#endif
     float luminance = dot(indirect, float3(0.299, 0.587, 0.114));
     return (indirect * 1.13) * (luminance * 0.2 + 1.4);
 }
@@ -41,7 +45,7 @@ ForwardOutput WriteForward(float3 color, float glow, float alpha)
 }
 #endif
 
-#if PS_PERM_TRANSPARANT_BEHIND || (PS_PERM_FORWARD_BEHIND && !PS_HOLOGRAM) || (PS_PERM_FORWARD && PS_LASER)
+#if (PS_PERM_TRANSPARANT_BEHIND && !TERRAIN_WATER) || (PS_PERM_FORWARD_BEHIND && !PS_HOLOGRAM) || (PS_PERM_FORWARD && PS_LASER)
 void TestSceneDepth(float3 screen)
 {
     float depth = tDepth.SampleLevel(PointClampClamp_s, screen.xy, 0).r;
@@ -50,7 +54,7 @@ void TestSceneDepth(float3 screen)
 }
 #endif
 
-#if PS_PERM_TRANSPARANT_SURFACE
+#if PS_PERM_TRANSPARANT_SURFACE && !TERRAIN_WATER
 // Mirror samples at the edge of the portion of the frame used this pass.
 float2 FrameUv(float2 uv)
 {

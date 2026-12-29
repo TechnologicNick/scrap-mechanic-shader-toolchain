@@ -16,6 +16,7 @@ PIXEL_PASSES = (
     "material_fog",
     "material_coverage",
     "material_normals",
+    "material_waves",
     "material_visualization",
     "material_grunge",
     "material_surface",
@@ -31,6 +32,8 @@ PIXEL_PASSES = (
     "material_probes",
     "material_local_lights",
     "material_water",
+    "material_refraction",
+    "material_terrain_water",
     "material_glass",
     "material_pixel",
 )

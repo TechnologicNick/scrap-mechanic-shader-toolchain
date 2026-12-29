@@ -141,7 +141,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     lights.additive = 0.0;
     lights.transmitted = sun.transmitted;
     lights.highlight = sun.highlight;
-    lights = ClusterLights(input, surface, view, lights);
+    lights = ClusterLights(input, surface, view, -input.viewPosition.z, lights);
     sun.illumination = lights.strongest + lights.additive;
     sun.highlight = lights.highlight;
     sun.transmitted = lights.transmitted;

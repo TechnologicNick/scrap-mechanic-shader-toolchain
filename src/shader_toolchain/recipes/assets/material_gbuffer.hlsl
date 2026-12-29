@@ -110,6 +110,11 @@ struct ReflectionSurface
 
 ReflectionSurface WriteReflectionSurface(MaterialVaryings input)
 {
+#if TERRAIN_WATER
+    ReflectionSurface output;
+    output.material = float4(1, 1, 0, 240.0 / 255.0);
+    output.viewNormal = EncodeViewNormal(WaterReflectionNormal(input));
+#else
 #if PS_SET_PARAMS
     float2 response = float2(cb_offset.fSpecular, cb_offset.fGloss);
 #elif PS_ASG_TEX
@@ -131,6 +136,7 @@ ReflectionSurface WriteReflectionSurface(MaterialVaryings input)
     ReflectionSurface output;
     output.material = float4(response, 0.0, 248.0 / 255.0);
     output.viewNormal = EncodeViewNormal(MaterialNormal(input));
+#endif
     return output;
 }
 #endif

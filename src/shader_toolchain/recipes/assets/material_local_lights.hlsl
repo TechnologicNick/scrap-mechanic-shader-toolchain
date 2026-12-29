@@ -11,9 +11,10 @@ struct LocalLighting
 };
 
 #if PS_WATER
-void AmbientLights(MaterialCluster cluster, float3 viewPosition, float3 normal, inout LocalLighting lights)
+void AmbientLights(MaterialCluster cluster, float3 viewPosition, float3 normal,
+                   float depth, inout LocalLighting lights)
 {
-    float range = cb_vInverseCameraRange.x * -viewPosition.z;
+    float range = cb_vInverseCameraRange.x * depth;
     float fade = 1.0 - saturate((1.0 / 0.15) * range);
     uint words = cluster.header & 0xffu;
     while (words)
@@ -136,13 +137,13 @@ void SpotLights(MaterialCluster cluster, MaterialSurface surface,
 }
 
 LocalLighting ClusterLights(MaterialVaryings input, MaterialSurface surface,
-                            float3 view, LocalLighting lights)
+                            float3 view, float depth, LocalLighting lights)
 {
-    if (-input.viewPosition.z < cb_cluster.fClusterMaxFarTotal)
+    if (depth < cb_cluster.fClusterMaxFarTotal)
     {
-        MaterialCluster cluster = FindMaterialCluster(input);
+        MaterialCluster cluster = FindMaterialCluster(input, depth);
 #if PS_WATER
-        AmbientLights(cluster, input.viewPosition, surface.normal, lights);
+        AmbientLights(cluster, input.viewPosition, surface.normal, depth, lights);
 #endif
         PointLights(cluster, surface, input.viewPosition, view, lights);
         SpotLights(cluster, surface, input.viewPosition, view, lights);

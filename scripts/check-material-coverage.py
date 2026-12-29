@@ -23,7 +23,7 @@ PART_PROBES = [
     ("laser emission", "SM_SHADER_442F82453407E722",
      "result.color.rgb += LaserEmission(position);", "result.color.rgb += 0.0;"),
     ("paint accent", "SM_SHADER_9AD3A70320CF0DE5",
-     "uint accent = input.accentColor;", "uint accent = 0u;"),
+     "UnpackPaint(input.accentColor)", "UnpackPaint(0u)"),
     ("oriented detail", "SM_SHADER_A663DDD6F4F67D43",
      "rotated : detail", "detail : detail"),
     ("laser refraction", "SM_SHADER_2808F11190796790",
@@ -76,7 +76,27 @@ CHARACTER_PROBES = [
      "lerp(vGradientBegin.rgb, vGradientEnd.rgb, diffuse.r)", "vGradientBegin.rgb"),
 ]
 
-PROBES = {"main_part": PART_PROBES, "main_character": CHARACTER_PROBES}
+TERRAIN_WATER = "SM_SHADER_3DD78D9327193683"
+ASSET_PROBES = [
+    ("impostor bake", "SM_SHADER_9309E4C85FA739A0",
+     "uBakeColor == 1", "false"),
+    ("grunge cutouts", "SM_SHADER_156ABD121B7ABF5D",
+     "holes * cb_grunge.fOpacityLayer3", "0.0"),
+    ("distance dither", "SM_SHADER_BF7E59DC91EA7010",
+     "noise < input.dither", "false"),
+    ("water caustics", TERRAIN_WATER,
+     "WaterCaustics(worldBed.xy, height) * frame", "0.0"),
+    ("shoreline", TERRAIN_WATER, "foam * foamTint", "0.0 * foamTint"),
+    ("distant glint", TERRAIN_WATER, "glint * palette.y", "0.0"),
+    ("underwater refraction", "SM_SHADER_AD0796C7D2B7263F",
+     "screen.z < refractedZ ? screen.xy : refracted", "screen.xy"),
+    ("water behind glass", "SM_SHADER_03E7C2D68FD32A61",
+     "color * 0.5, opacity", "color, opacity"),
+]
+
+PROBES = {
+    "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
+}
 
 
 def check(corpus: Path, manifest: dict, cases: int, warp: bool, module: str) -> list[dict]:

@@ -27,7 +27,7 @@ float4 ReadAsg(MaterialVaryings input)
 }
 #endif
 
-#if SM_SURFACE || PS_PERM_IMPOSTOR
+#if (SM_SURFACE && !TERRAIN_WATER) || PS_PERM_IMPOSTOR
 #if SM_CAP_UV && (!PS_PERM_IMPOSTOR || PS_MAT_CAP_DIF || PS_MAT_CAP_MASKED_GLOW)
 float2 MaterialCapUv(float3 normal, float3 view)
 {
@@ -163,6 +163,7 @@ struct MaterialSurface
 #endif
 };
 
+#if !TERRAIN_WATER
 #if PS_LIGHT_CAP || PS_LIGHT_CAP_MASKED
 float4 ApplyLightCap(MaterialVaryings input, float3 normal, float3 view, float4 color)
 {
@@ -319,4 +320,5 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #endif
     return surface;
 }
+#endif
 #endif

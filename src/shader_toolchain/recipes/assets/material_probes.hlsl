@@ -113,7 +113,7 @@ ForwardOutput ShowReflection(MaterialVaryings input)
     float3 color;
     if (-input.viewPosition.z < cb_cluster.fClusterMaxFarReflections)
     {
-        MaterialCluster cluster = FindMaterialCluster(input);
+        MaterialCluster cluster = FindMaterialCluster(input, -input.viewPosition.z);
         float3 view = normalize(-input.viewPosition);
         float3 reflected = reflect(-view, normalize(input.normal));
         color = SampleMaterialProbes(cluster, input.viewPosition, reflected, 1.0);

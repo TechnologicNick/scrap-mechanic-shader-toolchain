@@ -36,7 +36,7 @@ GlassLighting GlassSun(MaterialSurface surface, float3 position, float3 view, fl
     {
         float nDotL = dot(surface.normal, light);
 #if SM_GLASS_PASS && PS_SHADER_QUALITY_HIGH
-        visibility = GlassVisibility(position, nDotL);
+        visibility = TransparentVisibility(mul(viewToWorld, float4(position, 1)).xyz, position.z, nDotL);
 #endif
 #if PS_TRANSMISSION
         float transmission = max(0.0, nDotL) * cb_glass.fTransmissionRange;

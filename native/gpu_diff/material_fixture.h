@@ -23,11 +23,19 @@ void set_material_constants(
         return;
     }
     if (binding.profile == ConstantProfile::projection) {
-        // Exercise both orthographic and perspective depth reconstruction.
-        values[15] = index % 3 == 0 ? 1.0f : 0.0f;
-        values[49 * 4] = 0.05f;
-        values[50 * 4 + 2] = 0.002f;
-        values[50 * 4 + 3] = 500.0f;
+        // Reverse Z, looking down -Z. A perspective projection must set
+        // clip.w = -view.z for passes that reproject their own vertices.
+        const bool ortho = index % 3 == 0;
+        const float near_plane = 0.5f, far_plane = 500.0f;
+        const float inverse_range = 1.0f / (far_plane - near_plane);
+        const float scale = ortho ? 1.0f : near_plane;
+        values[10] = scale * inverse_range;
+        values[11] = ortho ? 0.0f : -1.0f;
+        values[14] = far_plane * values[10];
+        values[15] = ortho ? 1.0f : 0.0f;
+        values[49 * 4] = near_plane;
+        values[50 * 4 + 2] = inverse_range;
+        values[50 * 4 + 3] = far_plane - near_plane;
         values[53 * 4 + 2] = values[53 * 4 + 3] = 1.0f;
         values[59 * 4] = float(options.height) * 0.5f;
         values[59 * 4 + 1] = float(options.width) / float(options.height);
@@ -103,6 +111,14 @@ void set_material_constants(
             }
         }
     } else if (binding.slot == 12) {
+        // Unit directions keep the tight specular lobe bounded. Aim the sun
+        // both above and below the horizon to exercise the caustic cutoff.
+        for (size_t reg : {0u, 1u, 2u}) {
+            float* v = values + reg * 4;
+            const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            for (size_t axis = 0; axis < 3; ++axis) v[axis] /= length;
+            if (index % 4 == 2) v[2] = -v[2];
+        }
         values[3] = float((index / 2) % 2);
         values[15] = index % 5 == 0 ? 0.0f : random.unit() + 0.5f;
         values[28] = 60.0f * random.unit();

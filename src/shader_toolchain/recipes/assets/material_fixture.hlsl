@@ -12,6 +12,12 @@ MaterialVaryings harnessVS(uint vertexId : SV_VertexID)
     float2 uv = ndc * float2(0.5, -0.5) + 0.5;
     float depth = 0.1 + 0.8 * probe.y;
     float3 view = float3(ndc + 0.2 * probe.xy, -0.5 - 4.0 * probe.z);
+#if TERRAIN_WATER
+    // Include shallow contact with the shore, distant glints and the
+    // transition from detail waves to the low-frequency normal map.
+    if (probe.w > 0.5)
+        view *= probe.y > 0.5 ? 10.0 : 100.0;
+#endif
     MaterialVaryings output;
     output.position = float4(ndc, depth, 1);
 #if TRANSFER_VIEW_POSITION

@@ -59,12 +59,3 @@ float2 AnimationOffset(float frame)
     return float2(fmod(frame, columns), -row) * uvAnimationFrame.xy;
 }
 #endif
-
-#if TRANSFER_SCREEN_UV
-float3 ProjectScreenUv(float4 clipPosition)
-{
-    float3 ndc = clipPosition.xyz / clipPosition.w;
-    float3 screen = mad(ndc, float3(0.5, -0.5, 1.0), float3(0.5, 0.5, 0.0));
-    return float3(screen.xy * cb_vRenderScale, screen.z);
-}
-#endif

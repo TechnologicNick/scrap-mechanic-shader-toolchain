@@ -52,7 +52,7 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
         "texture_slots": [r["bind_point"] for r in textures],
         "texture_kinds": [kinds[r["dimension"]] for r in textures],
         "texture_mips": [
-            4 if r["name"] in ("taReflection", "tFrame") else 1 for r in textures
+            4 if r["name"] in ("taReflection", "tFrame", "tWaterNormal") else 1 for r in textures
         ],
         "smooth_texture_slots": [r["bind_point"] for r in textures],
         "structured_inputs": [

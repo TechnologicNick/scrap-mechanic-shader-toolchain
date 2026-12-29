@@ -69,6 +69,15 @@ struct MaterialVaryings
 #endif
 };
 
+#if (VERTEX_SHADER && TRANSFER_SCREEN_UV) || (PIXEL_SHADER && TERRAIN_WATER && (PS_PERM_TRANSPARANT_SURFACE || PS_PERM_TRANSPARANT_BEHIND))
+float3 ProjectScreenUv(float4 clipPosition)
+{
+    float3 ndc = clipPosition.xyz / clipPosition.w;
+    float3 screen = mad(ndc, float3(0.5, -0.5, 1.0), float3(0.5, 0.5, 0.0));
+    return float3(screen.xy * cb_vRenderScale, screen.z);
+}
+#endif
+
 #if (VERTEX_SHADER && TRANSFER_COLOR) || PS_PERM_IMPOSTOR || PS_PAINT_GRADIENT_MAP
 // RGBA runs high to low, including picking IDs. Decode the high byte with
 // a shift and the other three with a mask. Keeping the two scales separate

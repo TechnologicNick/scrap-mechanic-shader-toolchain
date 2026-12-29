@@ -1,4 +1,4 @@
-#if SM_TRANSPARENT && PS_WATER
+#if SM_TRANSPARENT && PS_WATER && !TERRAIN_WATER
 // Water uses a narrow smooth highlight around the sun. The same highlight
 // raises the opacity of the surface at the edge of a reflected light.
 float2 WaterResponse(MaterialSurface surface, float3 view)
@@ -74,7 +74,7 @@ ForwardOutput ShadeWater(MaterialVaryings input)
 #endif
     LocalLighting lights = (LocalLighting)0;
     lights.strongest = cb_vDirectionalLightColor;
-    lights = ClusterLights(input, surface, view, lights);
+    lights = ClusterLights(input, surface, view, -input.viewPosition.z, lights);
 #if PS_REFLECTION_MULTI
     reflection = lights.reflection * surface.specular;
 #endif

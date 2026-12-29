@@ -1,4 +1,4 @@
-#if PS_SHADER_QUALITY_HIGH && (SM_GLASS_PASS || (PS_PERM_GFORWARD && PS_GLASS_OPAQUE))
+#if (PS_SHADER_QUALITY_HIGH && (SM_GLASS_PASS || (PS_PERM_GFORWARD && PS_GLASS_OPAQUE))) || SM_WATER_SHADOWS
 // Trace the sun ray to the cloud shell, then soften the coverage threshold.
 float CloudShadow(float3 world)
 {
@@ -22,7 +22,7 @@ float CloudShadow(float3 world)
     return shadow;
 }
 
-#if SM_GLASS_PASS
+#if SM_GLASS_PASS || SM_WATER_SHADOWS
 // Test cascades from near to far. Layer four is the sentinel for a miss.
 struct CascadeProjection
 {
@@ -145,14 +145,13 @@ float CascadeVisibility(float3 world, float viewZ)
     return visibility;
 }
 
-float GlassVisibility(float3 position, float nDotL)
+float TransparentVisibility(float3 world, float viewZ, float nDotL)
 {
-    float3 world = mul(viewToWorld, float4(position, 1)).xyz;
     float visibility = 1.0;
     if (cb_fTransparentUseCascade != 0.0)
     {
         float fade = min(1.0, (abs(nDotL) + 0.4) * (1.0 / 0.6));
-        visibility = fade * fade * (3.0 + -2.0 * fade) * CascadeVisibility(world, position.z);
+        visibility = fade * fade * (3.0 + -2.0 * fade) * CascadeVisibility(world, viewZ);
     }
     return saturate(visibility - CloudShadow(world));
 }

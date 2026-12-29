@@ -7,13 +7,12 @@ struct MaterialCluster
     uint firstWord;
 };
 
-MaterialCluster FindMaterialCluster(MaterialVaryings input)
+MaterialCluster FindMaterialCluster(MaterialVaryings input, float depth)
 {
     float2 uv = input.screen.xy;
 #if !PS_REFLECTION_AS_DIFFUSE
     uv *= cb_vInvRenderScale;
 #endif
-    float depth = -input.viewPosition.z;
     float slice = depth * cb_cluster.fRcpClusterRange + cb_cluster.fClusterNearBias;
     uint z = (uint)floor(cb_cluster.vVoxelDims.z * (1.0 / rsqrt(slice)));
     uint2 tile = (uint2)(uv * cb_cluster.vVoxelDims.xy);

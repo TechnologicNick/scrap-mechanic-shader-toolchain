@@ -1,4 +1,4 @@
-#if SM_SURFACE || PS_PERM_IMPOSTOR || PS_PERM_VISUALIZATION || SM_REFLECTION_PASS || SM_LASER_PASS
+#if !TERRAIN_WATER && (SM_SURFACE || PS_PERM_IMPOSTOR || PS_PERM_VISUALIZATION || SM_REFLECTION_PASS || SM_LASER_PASS)
 #if PS_NOR_D_TEX && PS_NOR_D_UV1
 // The second UV set can rotate independently. Derive its U direction in
 // screen space from the position and UV gradients, then rotate the detail XY.
