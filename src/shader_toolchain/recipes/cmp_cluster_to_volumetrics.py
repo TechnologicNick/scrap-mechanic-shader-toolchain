@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module
+from .compute import ComputePass, apply_compute_recipe
 
 
 def apply_cmp_cluster_to_volumetrics_recipe(
@@ -14,34 +14,11 @@ def apply_cmp_cluster_to_volumetrics_recipe(
     blobs: list[bytes],
     compiler: Any,
 ) -> dict[str, Any] | None:
-    shaders = [
-        record for record in records
-        if record["source_name"] == "cmp_cluster_to_volumetrics"
-    ]
-    if len(shaders) != 1 or shaders[0]["entry_point"] != "mainCS":
-        return None
-    shader = shaders[0]
-    execution = {
-        "kind": "compute_structured_u32",
-        "width": 64,
-        "height": 1,
-        "thread_group": [64, 1, 1],
-        "texture_slots": [],
-        "structured_inputs": [{"slot": 0, "elements": 4224}],
-        "structured_output_elements": 1088,
-        "samplers": [],
-        "constant_buffers": [{"slot": 0, "profile": "cluster"}],
-        "output": "color",
-        "output_components": 1,
-    }
-    return emit_validated_module(
-        staging,
-        shaders,
-        blobs,
-        compiler,
-        recipe_name="cmp_cluster_to_volumetrics",
-        bodies={
-            shader["selector"]: asset("cmp_cluster_to_volumetrics_compute.hlsl")
-        },
-        executions={shader["selector"]: execution},
+    return apply_compute_recipe(
+        staging, records, blobs, compiler, name="cmp_cluster_to_volumetrics",
+        kernel="cmp_cluster_to_volumetrics_compute",
+        dispatch=ComputePass(
+            constants={0: "cluster"}, inputs={0: (64 * 2 * 33, "random")},
+            outputs={0: (64 * 17, "zero")},
+        ),
     )

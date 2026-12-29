@@ -5,17 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..hlsl import FEATURE_MARKER
-from .common import asset, emit_validated_module
+from .compute import ComputePass, apply_compute_recipe
 
 
-def _group_size(defines: list[str], axis: str) -> int:
-    prefix = f"GROUP_SIZE_{axis}="
-    return int(next(
-        value.removeprefix(prefix)
-        for value in defines
-        if value.startswith(prefix)
-    ))
+def _grid(defines: list[str], group: list[int]) -> ComputePass:
+    # Each group covers a complete XY slice with 33 words per voxel.
+    slices = 3
+    return ComputePass(
+        "cluster-ortho" if "ORTHO" in defines else "cluster-culling",
+        groups=(slices, 1), constants={0: "cluster", 1: "cluster-culling"},
+        outputs={0: (group[0] * group[1] * slices * 33, "zero")},
+    )
 
 
 def apply_cmp_cluster_culling_recipe(
@@ -24,40 +24,7 @@ def apply_cmp_cluster_culling_recipe(
     blobs: list[bytes],
     compiler: Any,
 ) -> dict[str, Any] | None:
-    shaders = [
-        record for record in records
-        if record["source_name"] == "cmp_cluster_culling"
-    ]
-    if len(shaders) != 94 or any(
-        shader["stage"] != "compute" for shader in shaders
-    ):
-        return None
-    body = FEATURE_MARKER + "\n" + asset("cmp_cluster_culling_compute.hlsl")
-    executions = {}
-    for shader in shaders:
-        group_x = _group_size(shader["defines"], "X")
-        group_y = _group_size(shader["defines"], "Y")
-        thread_count = group_x * group_y
-        executions[shader["selector"]] = {
-            "kind": "compute_structured_u32",
-            "fixture": "cluster-ortho" if "ORTHO" in shader["defines"] else "cluster-culling",
-            "width": group_x * 3,
-            "height": group_y,
-            "dispatch_width": group_x * 3,
-            "dispatch_height": group_y,
-            "thread_group": [group_x, group_y, 1],
-            "texture_slots": [],
-            "samplers": [],
-            "constant_buffers": [
-                {"slot": 0, "profile": "cluster"},
-                {"slot": 1, "profile": "cluster-culling"},
-            ],
-            "structured_output_elements": thread_count * 3 * 33,
-            "output": "color",
-            "output_components": 1,
-        }
-    return emit_validated_module(
-        staging, shaders, blobs, compiler,
-        recipe_name="cmp_cluster_culling", executions=executions,
-        shared_source=body,
+    return apply_compute_recipe(
+        staging, records, blobs, compiler, name="cmp_cluster_culling",
+        kernel="cmp_cluster_culling_compute", dispatch=_grid,
     )
