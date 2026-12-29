@@ -6,6 +6,7 @@ function symbolsIn(lines, file) {
   const targets = new Map();
   lines.forEach((text, index) => {
     const declaration = text.match(/^(?:struct|cbuffer)\s+(\w+)/)
+      || text.match(/^(?:typedef\s+\w+|#define)\s+(\w+)/)
       || text.match(/^(?:(?:static|const|inline|precise|groupshared)\s+)*\w+(?:<[^>]+>)?\s+(\w+)\s*(?:\(|\[|=|:)/)
       || text.match(/^\s+(?:\w+\s+|}\s*)(\w+)(?:\[\w+\])?\s*:\s*packoffset/);
     if (declaration && !targets.has(declaration[1])) {
@@ -13,6 +14,28 @@ function symbolsIn(lines, file) {
     }
   });
   return targets;
+}
+
+function inactiveLines(file, column) {
+  const inactive = new Set();
+  for (const [first, last, mask] of file.guards) {
+    if (mask[column] === "0") {
+      for (let i = first; i <= last; ++i) inactive.add(i);
+    }
+  }
+  return inactive;
+}
+
+function sharedSymbols(files, lines, offset, column) {
+  const symbols = new Map();
+  files.forEach((source, i) => {
+    const inactive = inactiveLines(source, column);
+    const active = source.lines.map((line, j) => inactive.has(j + 1) ? "" : lines[line]);
+    for (const [name, location] of symbolsIn(active, offset + i)) {
+      if (!symbols.has(name)) symbols.set(name, location);
+    }
+  });
+  return symbols;
 }
 
 // Keep long vendor headers responsive. Bound the LCS table after removing

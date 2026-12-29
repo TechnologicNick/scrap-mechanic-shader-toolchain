@@ -9,6 +9,8 @@ from importlib.resources import files
 from pathlib import Path
 
 from .compare import normalized_assembly
+from .features import specialize_features
+from .hlsl import FEATURE_MARKER, LOCAL_INCLUDE, SharedModule
 from .reconstruct import ToolchainError
 from .reflect import ShaderReflector, linkage_mismatch
 from .sbc import D3DCompiler
@@ -53,6 +55,72 @@ def _script(path: Path, function: str, data: object) -> None:
     path.write_text(f"{function}({encoded});\n", encoding="utf-8", newline="\n")
 
 
+def _branch_masks(
+    source: SharedModule, definitions: dict[str, list[str]],
+) -> dict[str, list[tuple[int, int, str]]]:
+    """Keep original line numbers while reusing the compiler's feature selection.
+
+    Feed each run of ordinary HLSL to the feature pass as a single number.
+    Preserve directive order across includes. If the pass defers to FXC, every
+    number survives, so no lines are dimmed. A repeated include is active if
+    any of its inclusion sites is active.
+    """
+    guards: dict[str, list[tuple[int, int, str]]] = {name: [] for name in source.files}
+    if FEATURE_MARKER not in source.expanded or any(
+        marker in source.expanded for marker in ("/*", "\\\n", "// SM_LIBRARY_BEGIN")
+    ):
+        return guards
+    runs: dict[tuple[str, int, int], int] = {}
+    program = []
+
+    def visit(path: str) -> None:
+        def mark(start: int, end: int) -> None:
+            if start <= end:
+                program.append(str(runs.setdefault((path, start, end), len(runs))))
+
+        lines = source.files[path].splitlines()
+        start = 1
+        for number, line in enumerate(lines, 1):
+            if not line.lstrip().startswith("#"):
+                continue
+            mark(start, number - 1)
+            if include := LOCAL_INCLUDE.fullmatch(line):
+                mark(number, number)
+                visit(source.links[path][include[1]])
+            else:
+                if line.lstrip().startswith("#define"):
+                    mark(number, number)
+                program.append(line)
+            start = number + 1
+        mark(start, len(lines))
+
+    visit(next(iter(source.files)))
+    masks = [0] * len(runs)
+    selected = specialize_features("\n".join(program), definitions)
+    for index, key in enumerate(definitions):
+        bit = 1 << index
+        for line in selected[key].splitlines():
+            if line.isdecimal():
+                masks[int(line)] |= bit
+    width = len(definitions)
+    for (path, start, end), mask in zip(runs, masks, strict=True):
+        if mask != (1 << width) - 1:
+            guards[path].append((start, end, format(mask, f"0{width}b")[::-1]))
+    return guards
+
+
+def _shared_sources(module: _Module, source: SharedModule, variants: list[dict]) -> list[dict]:
+    files = {path: i for i, path in enumerate(source.files)}
+    guards = _branch_masks(source, {s["selector"]: s["defines"] for s in variants})
+    return [
+        {
+            "path": path, "lines": module.text(text), "guards": guards[path],
+            "includes": {name: files[target] for name, target in source.links[path].items()},
+        }
+        for path, text in source.files.items()
+    ]
+
+
 def write_viewer(corpus: Path, root: Path, records: list[dict], rows: list[dict]) -> None:
     """Prepare a catalogue and one lazily loaded source bundle per module."""
     assets = files("shader_toolchain").joinpath("reader")
@@ -70,7 +138,10 @@ def write_viewer(corpus: Path, root: Path, records: list[dict], rows: list[dict]
     catalog = []
     for name, variants in groups.items():
         module = _Module()
-        for row in variants:
+        shared = []
+        if originals[variants[0]["selector"]].get("semantic_module_kind") == "shared":
+            shared = _shared_sources(module, SharedModule.read(corpus / "semantic", name), variants)
+        for column, row in enumerate(variants):
             selector = row["selector"]
             original = originals[selector]
             path = (corpus / original["dxbc_path"]).resolve()
@@ -93,8 +164,10 @@ def write_viewer(corpus: Path, root: Path, records: list[dict], rows: list[dict]
             catalog.append({
                 **{k: v for k, v in row.items() if not k.endswith("sha256")},
                 "signature": module.signature(row["stage"], abi),
+                "column": column,
             })
         _script(data / f"module-{name}.js", "loadShaderModule", {
             "name": name, "lines": list(module.lines), "code": module.code, "links": module.links(),
+            "shared": shared,
         })
     _script(data / "catalog.js", "loadShaderCatalog", catalog)

@@ -114,6 +114,16 @@ header { background: #15191f; border-bottom: 1px solid var(--edge) }
 .tools button, .tools a { padding: 5px 8px }
 .tools button[aria-pressed=true] { color: var(--gold) }
 #symbols { width: clamp(126px, 15vw, 224px); height: 28px; margin-right: 5px; font-size: 12px }
+#sharedPath {
+  display: flex; padding: 5px 24px 9px; gap: 8px 14px; align-items: center;
+  flex-wrap: wrap; font: 12px var(--mono); color: var(--soft);
+}
+#sharedRoot { color: var(--green) }
+#sharedRoot:hover { text-decoration: underline }
+#sharedFile { width: min(335px, 100%); height: 27px }
+#dimLabel { cursor: pointer; display: flex; align-items: center; gap: 6px; font: 12px "Segoe UI", sans-serif }
+#dim { width: 14px; height: 14px; margin: 0; accent-color: var(--gold); cursor: pointer }
+#code.dim .inactive:not(.active):not(:hover) { opacity: .46 }
 #editor { flex: 1; scroll-padding-block: 24px; padding: 11px 0 28px }
 #code { margin: 0; font: 14px/1.62 var(--mono); tab-size: 4; width: max-content; min-width: 100% }
 .line { display: flex; min-height: 1.62em; padding-right: 36px }
@@ -178,6 +188,9 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   #location { display: none }
 }
 @media (max-width: 660px) {
+  #sharedPath { padding: 2px 12px 8px; gap: 5px }
+  #sharedFile { order: 1; width: 100% }
+  #dimLabel { margin-left: auto }
   .tools { width: 100%; padding: 4px 7px 7px }
   #symbols { width: auto; flex: 1 }
   .bar { padding: 0 6px }

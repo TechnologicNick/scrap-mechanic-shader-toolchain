@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 
 from shader_toolchain.export import export_library
-from shader_toolchain.hlsl import render_factored_module
+from shader_toolchain.hlsl import SharedModule, render_factored_module, render_shared_module
 from shader_toolchain.reconstruct import ToolchainError
 from shader_toolchain.sbc import D3DCompiler
-from shader_toolchain.viewer import _Module
+from shader_toolchain.viewer import _Module, _shared_sources
 
 
 def payload(path, function):
@@ -89,6 +89,36 @@ def test_signature_interning_and_missing_writes():
     assert module.links() == {a: [c], c: [a]}
 
 
+def test_shared_navigation_tracks_guards_across_nested_includes(tmp_path):
+    inc = tmp_path / "include"
+    inc.mkdir()
+    (tmp_path / "one.hlsl").write_text(render_shared_module("one", """// SM_FEATURE_MODULE 1
+#include "include/features.hlsl"
+#if USE_FILTER
+float read() { return filter(); }
+#else
+float read() { return 1; }
+#endif
+"""))
+    (inc / "features.hlsl").write_text(
+        '#if COUNT > 1\n#define USE_FILTER 1\n#include "filter.hlsl"\n#endif\n'
+    )
+    (inc / "filter.hlsl").write_text("float filter() { return 0; }\n")
+    module = _Module()
+    variants = [
+        {"selector": "a", "defines": ["COUNT=1"]}, {"selector": "b", "defines": ["COUNT=2"]},
+    ]
+    root, features, helper = _shared_sources(module, SharedModule.read(tmp_path, "one"), variants)
+    assert root["includes"] == {"include/features.hlsl": 1}
+    assert features["includes"] == {"filter.hlsl": 2}
+    assert helper["guards"] == [(1, 1, "01")]
+    assert root["guards"] == [(8, 8, "01"), (10, 10, "10")]
+    assert list(module.lines)[root["lines"][7]] == "float read() { return filter(); }"
+    (inc / "filter.hlsl").write_text("#pragma warning(disable: 3206)\nfloat filter() { return 0; }")
+    files = _shared_sources(module, SharedModule.read(tmp_path, "one"), variants)
+    assert all(not f["guards"] for f in files)
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
 def test_reader_diff_line_numbers_and_source_escaping():
     code = Path(__file__).parents[1] / "src/shader_toolchain/reader/code.js"
@@ -108,4 +138,11 @@ const {html} = renderLines(source, null, symbols, false);
 assert(!html.includes("<script>"));
 assert(html.includes("&lt;script&gt;"));
 assert(html.includes("&lt; b &amp;&amp; b &gt;"));
+const lines = ["#if USE_A", "float f() { return 1; }", "#endif", "float f() { return 2; }"];
+const files = [
+  {lines: [0,1,2], guards:[[2,2,"10"]]},
+  {lines: [3], guards:[[1,1,"01"]]},
+];
+assert.deepEqual(sharedSymbols(files,lines,4,0).get("f"), {file:4, line:2});
+assert.deepEqual(sharedSymbols(files,lines,4,1).get("f"), {file:5, line:1});
 """, check=True, encoding="utf-8")

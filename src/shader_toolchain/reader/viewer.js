@@ -11,6 +11,9 @@ const examples = new Map([
   ["442F82453407E722", "Laser displacement"],
   ["1442067643B60FA6", "Skinning"],
   ["353C0AD07B4CB6C0", "Three morph poses"],
+  ["6499CBF6AC5FDE82", "Screen-space GI"],
+  ["42264E462628CD0E", "Four shadow channels"],
+  ["AEDE88DF42CB8FB5", "Reprojected shadows"],
 ]);
 const loaded = new Map();
 const shaders = new Map();
@@ -152,7 +155,15 @@ function showMore() {
   const fragment = document.createDocumentFragment();
   for (; displayed < end; ++displayed) {
     const row = results[displayed];
-    const b = button("", () => navigate(row), "variant");
+    const b = button("", () => {
+      if (current?.source_name === row.source_name && tab >= sharedTab(current)) {
+        // Keep the passage in view when changing flags on the same shared file.
+        const editor = $("editor");
+        const position = [editor.scrollLeft, editor.scrollTop];
+        navigate(row, sharedTab(row) + tab - sharedTab(current), hashState().line);
+        editor.scrollTo(...position);
+      } else navigate(row);
+    }, "variant");
     b.dataset.id = row.id;
     b.setAttribute("aria-current", String(current === row));
     const mark = document.createElement("em");
@@ -212,6 +223,7 @@ function unpin() {
 function compare() {
   if (pinned) unpin();
   else {
+    if (tab >= sharedTab(current)) navigate(current);
     clearFilters();
     pinned = current;
     stage = current.stage;
@@ -243,6 +255,7 @@ function loadSource(row) {
   $("code").textContent = "Loading " + row.source_name + "…";
   $("tabs").replaceChildren();
   $("tools").hidden = true;
+  $("sharedPath").hidden = true;
   $("peers").hidden = true;
   const script = document.createElement("script");
   script.src = "_reader/module-" + row.source_name + ".js";
@@ -259,7 +272,14 @@ function fileList(row) {
 }
 
 function tabNames(row) {
-  return ["HLSL", "Bindings", ...row.libraries.map(name => name.split(".lib.").pop()), "DXBC", "Reflection"];
+  const names = ["HLSL", "Bindings", ...row.libraries.map(name => name.split(".lib.").pop()), "DXBC", "Reflection"];
+  if (moduleData.shared.length) names.push("Shared");
+  return names;
+}
+
+function sharedTab(row) {
+  // Keep the original file numbers stable for existing bookmarks.
+  return 4 + row.libraries.length;
 }
 
 function readLines(row, file) {
@@ -282,14 +302,22 @@ function selectLine(line) {
 function draw() {
   if (!moduleData) return;
   const tabs = tabNames(current);
+  const offset = sharedTab(current);
+  const files = moduleData.shared;
+  const shared = files[tab - offset];
+  if (tab >= offset && !shared) tab = 0;
   const file = fileList(current)[tab];
-  const listing = !file;
-  activeLines = readLines(current, tab);
+  const listing = !file && !shared;
+  activeLines = shared ? shared.lines.map(i => moduleData.lines[i]) : readLines(current, tab);
   const own = listing ? new Map() : symbolsIn(activeLines, tab);
-  const entry = (tab ? symbolsIn(readLines(current, 0), 0) : own).get(current.entry_point);
+  const targets = shared ? sharedSymbols(files, moduleData.lines, offset, current.column) : new Map(own);
+  if (shared) {
+    // Prefer the active definition of an overloaded entry in the symbol menu.
+    for (const [name, target] of targets) if (target.file === tab) own.set(name, target);
+  }
+  const entry = (shared ? targets : tab ? symbolsIn(readLines(current, 0), 0) : own).get(current.entry_point);
   $("entry").disabled = !entry;
-  $("entry").onclick = () => navigate(current, 0, entry.line);
-  const targets = new Map(own);
+  $("entry").onclick = () => navigate(current, entry.file, entry.line);
   if (!tab) {
     for (const [name, value] of symbolsIn(readLines(current, 1), 1)) {
       if (!targets.has(name)) targets.set(name, value);
@@ -299,22 +327,39 @@ function draw() {
   const before = pinned && pinned !== current && baseTab >= 0 ? readLines(pinned, baseTab) : null;
   const {html, added, removed} = renderLines(activeLines, before, targets, listing);
   $("code").innerHTML = html;
+  $("sharedPath").hidden = !shared;
+  if (shared) {
+    const inactive = inactiveLines(shared, current.column);
+    for (const line of $("code").children) {
+      if (inactive.has(Number(line.dataset.line))) line.classList.add("inactive");
+    }
+    $("code").classList.toggle("dim", $("dim").checked);
+    $("sharedRoot").textContent = files[0].path;
+    $("sharedFile").hidden = files.length === 1;
+    $("sharedFile").replaceChildren(...files.map((f, index) => new Option(
+      index ? f.path : "Module source", String(offset + index)
+    )));
+    $("sharedFile").value = String(tab);
+    $("dimLabel").hidden = !shared.guards.length;
+  }
   for (const token of $("code").querySelectorAll(".line:not(.remove) .string")) {
     const name = token.textContent.slice(1, -1);
-    const index = fileList(current).findIndex(path => path.endsWith("/" + name));
+    const index = shared
+      ? (Object.hasOwn(shared.includes, name) ? offset + shared.includes[name] : -1)
+      : fileList(current).findIndex(path => path.endsWith("/" + name));
     if (index >= 0) {
       token.closest(".line").classList.add("include");
-      token.title = "View " + tabs[index];
+      token.title = "View " + (shared ? files[index - offset].path : tabs[index]);
       token.onclick = () => navigate(current, index);
     }
   }
   $("tabs").replaceChildren(...tabs.map((name, index) => {
     const b = button(name, () => navigate(current, index));
-    b.setAttribute("aria-pressed", String(tab === index));
+    b.setAttribute("aria-pressed", String((shared ? offset : tab) === index));
     return b;
   }));
   $("tools").hidden = false;
-  $("file").hidden = listing;
+  $("file").hidden = !file;
   if (file) {
     $("file").href = file;
     $("file").title = "Open " + file;
@@ -352,12 +397,14 @@ function draw() {
   $("peers").hidden = !matches.length;
   $("peers").textContent = (current.stage === "pixel" ? "VS" : "PS") + " matches · " + matches.length;
   let status = "Exported source";
-  if (listing) status = "Original DXBC · " + (tab === tabs.length - 1 ? "Compiler declarations" : "Instruction listing");
+  if (shared) status = "Shared HLSL · " + shared.path;
+  else if (listing) status = "Original DXBC · " + (tab === offset - 1 ? "Compiler declarations" : "Instruction listing");
   else if (current.state === "edited") status = "Edited source · original validation does not apply";
   else if (current.semantic_traced_outputs != null) {
     const n = current.semantic_traced_outputs;
     status = n + (n === 1 ? " traced output" : " traced outputs");
-    if (current.semantic_traced_loops) status += " · Loops traced for two iterations";
+    const loops = current.semantic_traced_loops;
+    if (loops) status += " · " + loops + (loops === 1 ? " loop" : " loops");
     status += " · Saved source";
   }
   $("status").textContent = status;
@@ -365,22 +412,26 @@ function draw() {
 }
 
 function hashState() {
-  const match = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})(?:\/(\d+))?(?:\/L(\d+))?$/i);
-  return match ? {row: shaders.get(match[1].toUpperCase()), tab: Number(match[2]) || 0,
-    line: Number(match[3]) || 0} : {};
+  const match = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})(?:\/(shared))?(?:\/(\d+))?(?:\/L(\d+))?$/i);
+  if (!match) return {};
+  const row = shaders.get(match[1].toUpperCase());
+  const offset = match[2] && row ? sharedTab(row) : 0;
+  return {row, tab: offset + (Number(match[3]) || 0), line: Number(match[4]) || 0};
 }
 
 function navigate(row, file = 0, line = 0, restore = false) {
   if (!row) return;
-  if (file < 0 || file >= tabNames(row).length) file = 0;
-  const hash = "#" + row.id + (file || line ? "/" + file : "") + (line ? "/L" + line : "");
+  const offset = sharedTab(row);
+  const path = file >= offset ? "/shared" + (file > offset ? "/" + (file - offset) : "")
+    : (file || line ? "/" + file : "");
+  const hash = "#" + row.id + path + (line ? "/L" + line : "");
   if (!restore && hash !== location.hash) history.pushState(null, "", hash);
   document.body.classList.remove("browsing");
   if (!restore && current === row && tab === file && moduleData) {
     selectLine(line);
     return;
   }
-  if (pinned && (row.stage !== pinned.stage || row.source_name !== pinned.source_name)) {
+  if (pinned && (row.stage !== pinned.stage || row.source_name !== pinned.source_name || file >= offset)) {
     unpin();
   }
   if (restore || ($("module").value && $("module").value !== row.source_name)) {
@@ -467,6 +518,9 @@ $("results").onscroll = () => {
 };
 $("peers").onclick = showMatches;
 $("compare").onclick = compare;
+$("sharedRoot").onclick = () => navigate(current, sharedTab(current));
+$("sharedFile").onchange = () => navigate(current, Number($("sharedFile").value));
+$("dim").onchange = () => $("code").classList.toggle("dim", $("dim").checked);
 $("toggle").onclick = () => {
   $("defines").hidden = !$("defines").hidden;
   $("toggle").setAttribute("aria-expanded", String(!$("defines").hidden));
