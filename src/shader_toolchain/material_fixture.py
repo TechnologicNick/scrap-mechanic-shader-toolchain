@@ -12,6 +12,29 @@ SURFACE_MODULES = {"main_terrain_surface", "main_editor_terrain_surface"}
 OVERLAY_MODULES = {"main_text", "main_billboard", "main_debug_drawer"}
 
 
+def pixel_output_layout(outputs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Translate a reflected pixel signature into D3D11 readback attachments.
+
+    A discard-only program needs a depth attachment to observe coverage. Some
+    programs leave whole color slots unused, such as a normal-only decal.
+    """
+    depth = not outputs or (len(outputs) == 1 and outputs[0]["semantic"] == "SV_DEPTH")
+    if depth:
+        components = [1]
+    else:
+        if any(o["semantic"] != "SV_TARGET" or o["index"] >= 8 for o in outputs):
+            raise ValueError(f"unsupported pixel output signature: {outputs}")
+        components = [0] * (1 + max(o["index"] for o in outputs))
+        for row in outputs:
+            components[row["index"]] = row["mask"].bit_count()
+    return {
+        "output": "depth" if depth else "color",
+        "output_components": max(components),
+        "output_targets": len(components),
+        "output_target_components": components,
+    }
+
+
 def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any]:
     abi = ShaderReflector().abi(bytecode, include_bindings=True)
     resources = abi["resources"]
@@ -49,15 +72,7 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
         raise ValueError("material fixture b3 collides with pixel constants")
     buffers.append({"slot": 3, "profile": "material"})
 
-    outputs = sorted(abi["outputs"], key=lambda row: row["index"])
     surface = shader.get("source_name") in SURFACE_MODULES
-    # Discard-only passes need a depth attachment for coverage. Preserve gaps
-    # in the physical render target slots for normal- or material-only passes.
-    depth = not outputs or bool({"PS_PERM_DEPTH", "DEPTH"}.intersection(shader["defines"]))
-    components = [1] if depth else [0] * (outputs[-1]["index"] + 1)
-    if not depth:
-        for row in outputs:
-            components[row["index"]] = row["mask"].bit_count()
     return {
         "kind": "mesh_pixel",
         "fixture": "terrain-surface" if surface else "mesh-material",
@@ -89,10 +104,7 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
             for r in resources if r["type"] == 3
         ],
         "constant_buffers": buffers,
-        "output": "depth" if depth else "color",
-        "output_components": max(components),
-        "output_targets": len(components),
-        "output_target_components": components,
+        **pixel_output_layout(abi["outputs"]),
     }
 
 

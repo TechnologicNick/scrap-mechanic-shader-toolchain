@@ -20,7 +20,7 @@ from ..hlsl import (
     render_factored_module,
     render_shared_module,
 )
-from ..material_fixture import material_execution
+from ..material_fixture import material_execution, pixel_output_layout
 from ..reflect import ShaderReflector
 from ..sbc import D3DCompiler
 
@@ -292,6 +292,9 @@ def emit_validated_module(
         execution = (executions or {}).get(shader["selector"])
         if execution is None and shader["stage"] == "vertex":
             execution = material_execution(shader, blobs[shader["bundle_index"]])
+        elif execution and shader["stage"] == "pixel" and execution["kind"] != "mesh_pixel":
+            abi = ShaderReflector().abi(blobs[shader["bundle_index"]])
+            execution = {**execution, **pixel_output_layout(abi["outputs"])}
         if execution:
             shader["semantic_execution"] = execution
     return {

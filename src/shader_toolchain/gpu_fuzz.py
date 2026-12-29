@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .hlsl import load_semantic_variants
-from .material_fixture import material_vertex
+from .material_fixture import material_vertex, pixel_output_layout
 from .reconstruct import ToolchainError, repository_root, verify_output
 from .reflect import ShaderReflector, check_stage_linkage
 from .sbc import D3DCompiler
@@ -986,6 +986,12 @@ def fuzz_semantic_shader(
     vertex, shader = select_fuzz_shader(manifest, source_name, pixel_selector)
     shader_stage = shader["stage"]
     execution = shader.get("semantic_execution", {})
+    baseline_path = corpus / shader["dxbc_path"]
+    if shader_stage == "pixel":
+        # Older manifests assumed RGBA targets, including unbound slots.
+        original_pixel = baseline_path.read_bytes()
+        outputs = ShaderReflector().abi(original_pixel)["outputs"]
+        execution = {**execution, **pixel_output_layout(outputs)}
     fixture = str(execution.get("fixture", ""))
     absolute_tolerance = float(
         execution.get("absolute_tolerance", absolute_tolerance)
@@ -1186,7 +1192,6 @@ def fuzz_semantic_shader(
             source = source.replace(marker, replacement)
             applied_replacements.append(marker)
         candidate = compiler.compile_variant(source, shader)
-    baseline_path = corpus / shader["dxbc_path"]
     harness_path = (
         harness
         or repository_root() / "build" / "gpu_diff" / "sm-gpu-diff.exe"
@@ -1210,9 +1215,9 @@ def fuzz_semantic_shader(
             if harness_name == "mesh_material":
                 vertex_bytecode = material_vertex(compiler, shader["defines"], source_name)
             elif harness_name == "fullscreen_gui":
-                vertex_bytecode = fullscreen_gui_vertex(compiler, baseline_path.read_bytes())
+                vertex_bytecode = fullscreen_gui_vertex(compiler, original_pixel)
             elif harness_name in ("fullscreen_uv", "fullscreen_packed_uv", "fullscreen_unscaled"):
-                vertex_bytecode = fullscreen_uv_vertex(compiler, baseline_path.read_bytes())
+                vertex_bytecode = fullscreen_uv_vertex(compiler, original_pixel)
             else:
                 vertex_bytecode = compiler.compile(
                     VERTEX_HARNESSES[harness_name], "harnessVS", "vs_5_0"
@@ -1224,7 +1229,7 @@ def fuzz_semantic_shader(
             vertex_selector = vertex["selector"]
             vertex_bytecode = vertex_path.read_bytes()
         if shader_stage == "pixel":
-            check_stage_linkage(vertex_bytecode, baseline_path.read_bytes())
+            check_stage_linkage(vertex_bytecode, original_pixel)
             check_stage_linkage(vertex_bytecode, candidate)
         control = _invoke_harness(
             harness_path,

@@ -42,6 +42,7 @@ def test_depth_coverage_uses_only_asg_on_second_uv_set() -> None:
 
 @pytest.mark.parametrize(("signature", "kind", "widths"), [
     ("void main() { discard; }", "depth", [1]),
+    ("float main() : SV_Depth { return 0.5; }", "depth", [1]),
     ("float2 main() : SV_Target1 { return 0; }", "color", [0, 2]),
     ("float4 main() : SV_Target2 { return 0; }", "color", [0, 0, 4]),
 ])

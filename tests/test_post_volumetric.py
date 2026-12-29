@@ -1,6 +1,9 @@
+from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.gpu_fuzz import VERTEX_HARNESSES
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.post_volumetric import ABI_INCLUDES
+from shader_toolchain.reflect import ShaderReflector
+from shader_toolchain.sbc import D3DCompiler
 
 
 def test_volumetric_asset_is_structural_shared_hlsl() -> None:
@@ -22,5 +25,15 @@ def test_volumetric_asset_is_structural_shared_hlsl() -> None:
 
 
 def test_packed_uv_harness_populates_consumed_components() -> None:
-    source = VERTEX_HARNESSES["fullscreen_packed_uv"]
-    assert "float4(0.0, 0.0, coordinates[vertexId])" in source
+    compiler = D3DCompiler()
+    code = compiler.compile(VERTEX_HARNESSES["fullscreen_packed_uv"], "harnessVS", "vs_5_0")
+    outputs = ShaderReflector().abi(code, include_bindings=True)["outputs"]
+    uv = next(row for row in outputs if row["semantic"] == "UNSCALED_UV")
+    assert (uv["register"], uv["mask"]) == (1, 0b1100)
+
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    for lane in "xy":
+        value = trace.outputs[f"UNSCALED_UV0.{lane}"]
+        assert value == trace.outputs[f"UV0.{lane}"]
+        assert "SV_VERTEXID" in graph.format(value, 3)
