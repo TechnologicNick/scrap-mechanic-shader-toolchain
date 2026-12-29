@@ -32,11 +32,12 @@ def apply_cmp_depth_bounds_recipe(
         )
         bodies[shader["selector"]] = prefix + asset("cmp_depth_bounds.hlsl")
         final_pass = "CS_Y_NEG_5" in shader["defines"]
-        outputs = [{"slot": 0, "elements": 1, "stride": 32}]
+        outputs = [{"slot": 0, "elements": 8, "stride": 32}]
         if final_pass:
-            outputs.append({"slot": 1, "elements": 1, "stride": 32})
+            outputs.append({"slot": 1, "elements": 8, "stride": 32})
         executions[shader["selector"]] = {
             "kind": "compute_structured",
+            "fixture": "depth-bounds",
             "width": 128,
             "height": 128,
             "dispatch_width": 32,

@@ -33,6 +33,7 @@ def apply_cmp_auto_hdr_recipe(
         bodies[shader["selector"]] = prefix + asset("cmp_auto_hdr.hlsl")
         executions[shader["selector"]] = {
             "kind": "compute_structured",
+            "fixture": "auto-hdr",
             "width": 1,
             "height": 1,
             "dispatch_width": 1,

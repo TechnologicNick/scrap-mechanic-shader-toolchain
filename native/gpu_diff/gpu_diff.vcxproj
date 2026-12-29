@@ -48,6 +48,7 @@
   <ItemGroup>
     <ClCompile Include="main.cpp" />
     <ClInclude Include="comparison.h" />
+    <ClInclude Include="compute_fixture.h" />
     <ClInclude Include="vertex_stream.h" />
     <ClInclude Include="material_fixture.h" />
     <ClInclude Include="deferred_fixture.h" />

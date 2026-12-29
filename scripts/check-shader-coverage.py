@@ -497,6 +497,55 @@ INDIRECT_LIGHT_PROBES = [
      "trace.occlusion * (1.5 / 16.0)", "trace.occlusion * (0.5 / 16.0)"),
 ]
 
+CMP_AUTO_HDR_PROBES = [
+    ("stored target clamp", "SM_SHADER_C58B7A6208191842",
+     "adaptedTarget = saturate(nextTarget)", "adaptedTarget = nextTarget"),
+    ("unclamped adaptation", "SM_SHADER_C58B7A6208191842",
+     "mad(nextTarget - current", "mad(adaptedTarget - current"),
+    ("clear feedback", "SM_SHADER_DDCC64A5AF3D88DD",
+     "sbHDRFeedback[index] = 0", "sbHDRFeedback[index] = 1"),
+    ("indoor range", "SM_SHADER_970CCDEC14E6E2BF", "rcp(range - setting.fBase)", "rcp(range)"),
+    ("depth quantization", "SM_SHADER_FBF6A9CDF3E23327",
+     "ceil(measuredDepth * (1.0 / 150.0))", "floor(measuredDepth * (1.0 / 150.0))"),
+    ("glow gate", "SM_SHADER_FBF6A9CDF3E23327", "return highGate * lowGate;", "return 0.0;"),
+    ("color history", "SM_SHADER_C58B7A6208191842", "cb_hdr.vAvgColor,", "cb_hdr.vAvgColor.bgr,"),
+]
+
+CMP_UPDATE_REFLECTION_PROBES = [
+    ("bounding box center", "SM_SHADER_E4960F68C4342561",
+     "(bounds.vMin + bounds.vMax) * 0.5", "bounds.vMin"),
+    ("minimum probe size", "SM_SHADER_E4960F68C4342561",
+     "2.0, abs(clippedMax", "1.0, abs(clippedMax"),
+    ("GI distance", "SM_SHADER_E4960F68C4342561",
+     "LargestExtent(source.vExtents) >= 64.0", "LargestExtent(source.vExtents) >= 90.0"),
+]
+
+CMP_WATER_NORMAL_PROBES = [
+    ("Sobel Y", "SM_SHADER_D46043AF6BAD6322", "(south - north) * 2.0", "(north - south) * 2.0"),
+    ("wrapped X", "SM_SHADER_D46043AF6BAD6322",
+     "(center.x + wrapMask) & wrapMask", "(center.x == 0 ? 0 : center.x - 1)"),
+]
+
+CMP_NORMAL_MIPS_PROBES = [
+    ("fourth mip", "SM_SHADER_3BA70269294FC6FA",
+     "ReduceShared(groupThreadId.xy, 4)", "ReduceShared(groupThreadId.xy, 2)"),
+]
+
+CMP_DEPTH_BOUNDS_PROBES = [
+    ("nonzero axis", "SM_SHADER_E9AAC6C5CCE14B7B",
+     "axis.y * viewPosition.y", "axis.y * viewPosition.x"),
+    ("other direction", "SM_SHADER_B8AE9480BF6E5F6B", "axis.z, -viewDepth", "axis.z, viewDepth"),
+    ("scan last column", "SM_SHADER_E4DDF9C4084B6C28", "x < 4", "x < 3"),
+    ("ceiling", "SM_SHADER_1E8782AB0F92C988",
+     "min(64.0, abs(worldAxis))", "min(40.0, abs(worldAxis))"),
+    ("stage previous faces", "SM_SHADER_181D0405ADE60281",
+     "- bounds[cb_index.uIndex].minimum", "+ bounds[cb_index.uIndex].minimum"),
+    ("translated origin", "SM_SHADER_181D0405ADE60281",
+     "viewToWorld._m03_m13_m23 + bounds", "float3(0,0,0) + bounds"),
+    ("earlier face", "SM_SHADER_181D0405ADE60281",
+     "bounds[cb_index.uIndex].maximum;", "bounds[0].maximum;"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -518,6 +567,11 @@ PROBES = {
     "post_volumetric": POST_VOLUMETRIC_PROBES,
     "indirect_cascade_upscale": INDIRECT_CASCADE_UPSCALE_PROBES,
     "indirect_light": INDIRECT_LIGHT_PROBES,
+    "cmp_auto_hdr": CMP_AUTO_HDR_PROBES,
+    "cmp_update_reflection": CMP_UPDATE_REFLECTION_PROBES,
+    "cmp_water_normal": CMP_WATER_NORMAL_PROBES,
+    "cmp_normal_mips": CMP_NORMAL_MIPS_PROBES,
+    "cmp_depth_bounds": CMP_DEPTH_BOUNDS_PROBES,
 }
 
 

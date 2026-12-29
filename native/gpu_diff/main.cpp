@@ -801,6 +801,7 @@ std::string feature_level_name(D3D_FEATURE_LEVEL level) {
 #include "atmosphere_fixture.h"
 #include "volumetric_fixture.h"
 #include "comparison.h"
+#include "compute_fixture.h"
 
 class Runner {
 public:
@@ -907,12 +908,10 @@ public:
                 options_.seed ^ (static_cast<uint64_t>(case_index) << 32)
                 ^ (static_cast<uint64_t>(binding.slot) << 48)};
             if (binding.profile == StructuredOutputProfile::hdr_feedback) {
-                for (size_t value = 0; value < std::min<size_t>(8, values.size()); ++value) {
-                    values[value] = 1u + static_cast<uint32_t>(random.next() % 2048u);
-                }
-                if (values.size() >= 8) {
-                    values[7] = 4u + static_cast<uint32_t>(random.next() % 252u);
-                }
+                compute_fixture::hdr_feedback(values, random, case_index);
+            } else if (options_.fixture == "depth-bounds" && binding.slot == 0) {
+                // The last face reads the five extents written by preceding dispatches.
+                for (auto& value : values) value = raw_word(0.5f + 20.0f * random.unit());
             } else if (binding.profile == StructuredOutputProfile::hdr_setting) {
                 const auto set_float = [&](size_t value, float number) {
                     if (value < values.size()) {
@@ -942,7 +941,7 @@ public:
         const auto profile = binding.profile;
         std::array<float, constant_register_count * 4> constants{};
         if (profile == ConstantProfile::auto_hdr) {
-            const uint32_t dispatch_count = 1u + case_index % 16u;
+            const uint32_t dispatch_count = compute_fixture::hdr_dispatches(case_index);
             std::memcpy(&constants[4], &dispatch_count, sizeof(dispatch_count));
         } else if (profile == ConstantProfile::index) {
             constants[0] = 0.0f;
@@ -1279,6 +1278,12 @@ public:
             constants[4] = 0.25f;
         } else if (options_.fixture == "push-map" && binding.slot == 12) {
             constants[7 * 4 + 3] = 1.0f / float(30 + case_index % 120);
+        } else if (options_.fixture == "depth-bounds") {
+            compute_fixture::bounds_constants(constants.data(), binding, case_index);
+        } else if (options_.fixture == "auto-hdr" && binding.slot == 9) {
+            constants[12] = 0.1f * float(case_index % 5);
+            constants[13] = 0.3f;
+            constants[14] = 0.8f;
         } else if (is_mesh_material(options_)) {
             set_material_constants(constants.data(), binding, case_index, options_);
         } else if (is_deferred_light(options_)) {
@@ -2078,6 +2083,12 @@ int main(int argc, char** argv) {
             std::string pattern;
             for (size_t resource = 0; resource < inputs.size(); ++resource) {
                 const auto& texture = options.textures[resource];
+                if (options.fixture == "depth-bounds") {
+                    pattern = options.fixture;
+                    compute_fixture::bounds_depth(inputs[resource], index, texture);
+                    runner.update_input(resource, inputs[resource]);
+                    continue;
+                }
                 if (is_indirect_light(options)) {
                     pattern = options.fixture;
                     fill_indirect_texture(inputs[resource], index, texture, random);
