@@ -20,6 +20,27 @@ DEFINITIONS = {
 }
 
 
+def test_vendor_code_is_preserved_in_active_branches_only() -> None:
+    vendor = """// SM_LIBRARY_BEGIN effects.h
+/* Keep these comments.
+   #if UNKNOWN */
+#define SCALE(x) ((x) * 2)
+
+
+float shade(float x) { return SCALE(x); }
+// SM_LIBRARY_END"""
+    wrapper = f"#if PIXEL_SHADER\n{vendor}\n#endif\n#if REFLECTION\nlit();\n#endif\n"
+    variants = specialize_features(wrapper, DEFINITIONS)
+    assert variants == {"mesh": "\n", "flat": vendor + "\n", "lit": vendor + "\nlit();\n"}
+    for changed in (
+        wrapper.replace("SCALE(x)", "REFLECTION(x)"),
+        wrapper.replace("// SM_LIBRARY_END", "#undef REFLECTION\n// SM_LIBRARY_END"),
+        wrapper.replace("// SM_LIBRARY_END", ""),
+        wrapper.replace("effects.h", "../relative.h"),
+    ):
+        assert specialize_features(changed, DEFINITIONS) == dict.fromkeys(DEFINITIONS, changed)
+
+
 def test_specialize_nested_branches_and_derived_features() -> None:
     variants = specialize_features(
         """\

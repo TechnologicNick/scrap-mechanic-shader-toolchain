@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .features import LIBRARY_BLOCK
 from .hlsl import FEATURE_MARKER, load_semantic_variants, render_shared_module
 from .reconstruct import ToolchainError
 from .sbc import PROFILES, skip_variant_optimization
@@ -115,6 +116,15 @@ def materialize_semantic_variant(
     }
     files = {}
     if split_bindings:
+        def extract_library(match: re.Match[str]) -> str:
+            library = output.with_name(f"{output.stem}.lib.{match[1]}")
+            if library in files:
+                raise ToolchainError(f"{source_name} repeats library {match[1]}")
+            files[library] = match[2]
+            result.setdefault("libraries", []).append(str(library))
+            return f'#include "{library.name}"'
+
+        body = LIBRARY_BLOCK.sub(extract_library, body)
         if body.count(BINDINGS_BEGIN) != 1 or body.count(BINDINGS_END) != 1:
             raise ToolchainError(f"{source_name} does not have a separate binding section")
         before, _, rest = body.partition(BINDINGS_BEGIN)

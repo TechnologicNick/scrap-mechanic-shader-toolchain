@@ -128,6 +128,9 @@ def slice_entry_point(source: str) -> str:
     """Follow transitive name references after feature selection, before hashing."""
     if ENTRY_MARKER not in source or source.count(BINDINGS_BEGIN) != 1:
         return source
+    if "// SM_LIBRARY_BEGIN " in source:
+        # A macro inside the library may reference a wrapper symbol by name.
+        return source
     before, _, rest = source.partition(BINDINGS_BEGIN)
     header, _, body = rest.partition(BINDINGS_END)
     entries = _ENTRIES.findall(before)

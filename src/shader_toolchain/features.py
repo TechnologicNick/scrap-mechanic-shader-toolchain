@@ -23,6 +23,40 @@ _COMPARISONS = {
     "==": operator.eq, "!=": operator.ne, ">=": operator.ge,
     "<=": operator.le, ">": operator.gt, "<": operator.lt,
 }
+LIBRARY_BLOCK = re.compile(
+    r"^// SM_LIBRARY_BEGIN ([A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:h|hlsl))\n"
+    r"(.*?)^// SM_LIBRARY_END$", re.MULTILINE | re.DOTALL,
+)
+
+
+def _mask_libraries(source: str) -> tuple[str, list[str]]:
+    """Keep opted-in third-party code opaque while selecting its wrapper.
+
+    Vendor headers use full preprocessor syntax. Preserve their bytes and
+    order for FXC, even when their feature guards use a different grammar.
+    If they change any guard in the wrapper, let FXC evaluate the entire unit.
+    """
+    libraries: list[str] = []
+
+    def mask(match: re.Match[str]) -> str:
+        libraries.append(match[0])
+        return f"\0{len(libraries) - 1}\0"
+
+    if "\0" in source:
+        raise _Unsupported
+    wrapper = LIBRARY_BLOCK.sub(mask, source)
+    if len(libraries) != source.count("// SM_LIBRARY_BEGIN") or (
+        len(libraries) != source.count("// SM_LIBRARY_END")
+    ):
+        raise _Unsupported
+    guards = set()
+    for expr in re.findall(r"(?m)^[ \t]*#(?:if|ifdef|ifndef|elif)\b(.*)", wrapper):
+        guards.update(_NAME.findall(expr))
+    for lib in libraries:
+        written = re.findall(r"(?m)^[ \t]*#[ \t]*(?:define|undef)\s+(\w+)", lib)
+        if not guards.isdisjoint(written):
+            raise _Unsupported
+    return wrapper, libraries
 
 
 def _condition(
@@ -183,7 +217,15 @@ def specialize_features(source: str, definitions: dict[str, list[str]]) -> dict[
         if all(supported(token) for token in tokens)
     }
     try:
-        active = _specialize(source, supported_definitions)
+        if "// SM_LIBRARY_BEGIN" in source:
+            wrapper, libraries = _mask_libraries(source)
+            active = _specialize(wrapper, supported_definitions)
+            active = {
+                key: re.sub(r"\0(\d+)\0", lambda m: libraries[int(m[1])], text)
+                for key, text in active.items()
+            }
+        else:
+            active = _specialize(source, supported_definitions)
     except _Unsupported:
         return dict.fromkeys(definitions, source)
     return {key: active.get(key, source) for key in definitions}

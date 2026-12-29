@@ -79,6 +79,46 @@ def test_ambiguous_semantic_selection_is_rejected() -> None:
         select_semantic_record(RECORDS)
 
 
+def test_split_libraries_remain_at_their_original_insertion_points(tmp_path) -> None:
+    from shader_toolchain.hlsl import hlsl_tokens, render_shared_module, resolve_local_includes
+    from shader_toolchain.materialize import expand_semantic_records
+
+    (tmp_path / "manifest.json").write_text(json.dumps({"shaders": RECORDS}))
+    module = tmp_path / RECORDS[0]["semantic_hlsl_path"]
+    module.parent.mkdir()
+    module.write_text(render_shared_module("example", """// SM_FEATURE_MODULE 1
+// SM_ENTRY_POINTS mainPS
+// SM_BINDINGS_BEGIN
+// SM_LIBRARY_BEGIN types.h
+#define Scalar float
+// SM_LIBRARY_END
+Texture2D<Scalar> depth : register(t0);
+// SM_BINDINGS_END
+#if FEATURE
+// SM_LIBRARY_BEGIN effect.hlsl
+/* library license */
+#define FILTER(x) ((x) * 2.0)
+// SM_LIBRARY_END
+Scalar mainPS() : SV_Target { return FILTER(depth.Load(0)); }
+#else
+Scalar mainPS() : SV_Target { return depth.Load(0); }
+#endif
+"""))
+    sources = expand_semantic_records(tmp_path, RECORDS)
+    for i, record in enumerate(RECORDS):
+        output = tmp_path / f"view{i}.hlsl"
+        result = materialize_semantic_variant(
+            tmp_path, "example", output, selector=record["selector"], split_bindings=True,
+        )
+        body = output.read_text()
+        assert len(result["libraries"]) == 2 - i
+        assert "library license" not in body
+        assert "#if" not in body
+        expanded = resolve_local_includes(body, output, tmp_path)
+        assert hlsl_tokens(expanded) == hlsl_tokens(sources[record["selector"]])
+    assert "library license" in (tmp_path / "view0.lib.effect.hlsl").read_text()
+
+
 def test_materialize_shared_semantic_variant(tmp_path) -> None:
     corpus = tmp_path / "corpus"
     semantic = corpus / "semantic"

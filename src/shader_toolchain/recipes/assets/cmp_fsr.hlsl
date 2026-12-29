@@ -16,7 +16,9 @@ cbuffer cb : register(b0)
 #if defined(HALF)
 #define A_HALF 1
 #endif
+// SM_LIBRARY_BEGIN ffx_a.h
 #include "include/ffx_a.h"
+// SM_LIBRARY_END
 
 SamplerState LinearClamp : register(s6);
 #if defined(HALF)
@@ -51,7 +53,9 @@ void FsrRcasInputF(inout AF1 r, inout AF1 g, inout AF1 b) {}
 #endif
 #endif
 
+// SM_LIBRARY_BEGIN ffx_fsr1.h
 #include "include/ffx_fsr1.h"
+// SM_LIBRARY_END
 
 void FilterPixel(uint2 pixel)
 {
