@@ -11,10 +11,21 @@ from .build import build_cache
 from .compare import compare_caches
 from .export import archive_sources, export_library
 from .gpu_fuzz import fuzz_semantic_shader, select_fuzz_shader
-from .library import SourceLibrary
+from .library import open_library
 from .materialize import filter_semantic_records, materialize_semantic_variant, semantic_records
 from .reconstruct import ToolchainError, reconstruct, verify_output
 from .sbc import FormatError
+
+
+def add_source_options(parser: argparse.ArgumentParser) -> None:
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument(
+        "--library", type=Path, metavar="DIR", help="read standalone files from sm-shaders export",
+    )
+    inputs.add_argument(
+        "--shared", type=Path, metavar="DIR",
+        help="compile shared modules from DIR with the original definitions and entry points",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -91,9 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build_parser.add_argument("corpus", type=Path)
     build_parser.add_argument("output", type=Path)
-    build_parser.add_argument(
-        "--library", type=Path, help="include standalone edits from sm-shaders export"
-    )
+    add_source_options(build_parser)
     build_parser.add_argument(
         "-j",
         "--jobs",
@@ -133,9 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
     fuzz_parser.add_argument("corpus", type=Path)
     fuzz_parser.add_argument("--shader", default="post_fxaa", dest="source_name")
     fuzz_parser.add_argument("--selector", dest="pixel_selector")
-    fuzz_parser.add_argument(
-        "--library", type=Path, help="read the candidate from sm-shaders export"
-    )
+    add_source_options(fuzz_parser)
     fuzz_parser.add_argument("--cases", type=int, default=256)
     fuzz_parser.add_argument(
         "--seed", type=lambda value: int(value, 0), default=0x534D465841413031
@@ -228,6 +235,7 @@ def main() -> int:
                 allow_dxbc_fallback=args.allow_dxbc_fallback,
                 allow_interface_changes=args.allow_interface_changes,
                 library=args.library,
+                shared=args.shared,
                 jobs=args.jobs,
                 progress=lambda completed, total: print(
                     f"compiled {completed}/{total}", file=sys.stderr
@@ -246,9 +254,9 @@ def main() -> int:
             return 0
         if args.command == "gpu-fuzz":
             sources = manifest = None
-            if args.library:
+            if args.library or args.shared:
                 manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
-                library = SourceLibrary(args.library, manifest["shaders"])
+                library = open_library(manifest["shaders"], library=args.library, shared=args.shared)
                 _, shader = select_fuzz_shader(manifest, args.source_name, args.pixel_selector)
                 sources = {shader["selector"]: library.read(shader["selector"])}
             report = fuzz_semantic_shader(

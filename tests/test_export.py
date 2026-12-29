@@ -4,12 +4,12 @@ import zipfile
 
 import pytest
 
-from shader_toolchain.cli import main
+from shader_toolchain.cli import build_parser, main
 from shader_toolchain.export import archive_sources, export_library
 from shader_toolchain.hlsl import (
-    hlsl_token_sha256, render_factored_module, render_shared_module, resolve_local_includes,
+    HlslFormatError, hlsl_token_sha256, render_factored_module, render_shared_module, resolve_local_includes,
 )
-from shader_toolchain.library import SourceLibrary
+from shader_toolchain.library import SharedLibrary, SourceLibrary, open_library
 from shader_toolchain.materialize import expand_semantic_records
 from shader_toolchain.reconstruct import ToolchainError
 
@@ -218,3 +218,50 @@ def test_library_cannot_read_a_file_outside_the_export(corpus, tmp_path):
     path.write_text(json.dumps(index))
     with pytest.raises(ToolchainError, match="invalid library path"):
         SourceLibrary(dest, records).read(records[0]["selector"])
+
+
+def test_shared_archive_compiles_the_full_tree_but_fingerprints_only_active_edits(corpus, tmp_path):
+    dest = tmp_path / "source.zip"
+    archive_sources(corpus, dest)
+    with zipfile.ZipFile(dest) as bundle:
+        bundle.extractall(tmp_path)
+    root = tmp_path / "shared"
+    source = root / "parts.hlsl"
+    source.write_text(source.read_text().replace("return 0;", '#include "fallback.h"'))
+    helper = root / "fallback.h"
+    helper.write_text("    return 1;\n")
+    records = json.loads((corpus / "manifest.json").read_text())["shaders"]
+    other = dict(records[0], selector="unrelated", source_name="decal")
+    library = open_library([*records, other], library=None, shared=root)
+    assert isinstance(library, SharedLibrary)
+    assert other["selector"] not in library
+    with pytest.raises(ToolchainError, match="missing from the shared"):
+        library.read(other["selector"])
+    a, b = [s["selector"] for s in records]
+    assert "#if PS_NOR_TEX" in library.read(a)
+    assert "#define PS_NOR_TEX 1" in library.read(b)
+    helper.write_text("    return 2;\n")
+    bodies = library.specialized()
+    assert "return 1;" in bodies[a] and "return 1;" in library.read(a)
+    assert "return 1;" not in bodies[b]
+    assert hlsl_token_sha256(bodies[b]) == records[1]["semantic_hlsl_token_sha256"]
+    assert "return 2;" in SharedLibrary(root, records).read(a)
+    helper.unlink()
+    with pytest.raises(HlslFormatError, match="include does not exist"):
+        SharedLibrary(root, records)
+
+
+def test_shared_source_rejects_empty_roots_and_unknown_modules(tmp_path):
+    with pytest.raises(ToolchainError, match="no shared HLSL modules"):
+        SharedLibrary(tmp_path, [])
+    (tmp_path / "orphan.hlsl").write_text("float f;")
+    with pytest.raises(ToolchainError, match="unknown shared HLSL modules: orphan"):
+        SharedLibrary(tmp_path, [])
+    with pytest.raises(ToolchainError, match="either --library or --shared"):
+        open_library([], library=tmp_path, shared=tmp_path)
+
+
+@pytest.mark.parametrize("command", [["build", "corpus", "result.sbc"], ["gpu-fuzz", "corpus"]])
+def test_cli_source_kinds_are_exclusive(command):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([*command, "--library", "standalone", "--shared", "shared"])

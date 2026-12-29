@@ -7,8 +7,9 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from shader_toolchain.cli import add_source_options
 from shader_toolchain.gpu_fuzz import fuzz_semantic_shader
-from shader_toolchain.library import SourceLibrary
+from shader_toolchain.library import open_library
 from shader_toolchain.materialize import expand_semantic_records
 from shader_toolchain.reconstruct import ToolchainError
 
@@ -27,7 +28,7 @@ def main() -> int:
     parser.add_argument("--seed", type=lambda value: int(value, 0), default=0x534D465841413031)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
-    parser.add_argument("--library", type=Path, help="compare files from sm-shaders export")
+    add_source_options(parser)
     device = parser.add_mutually_exclusive_group()
     device.add_argument("--warp", action="store_true")
     device.add_argument("--driver-defaults", action="store_true")
@@ -38,7 +39,7 @@ def main() -> int:
     if len(set(args.module)) != len(args.module):
         parser.error("each module can be selected once")
     manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
-    library = SourceLibrary(args.library, manifest["shaders"]) if args.library else None
+    library = open_library(manifest["shaders"], library=args.library, shared=args.shared)
     results = []
     for name in args.module:
         records = [s for s in manifest["shaders"] if s["source_name"] == name]

@@ -19,7 +19,7 @@ from .hlsl import (
     load_semantic_records,
     module_variants,
 )
-from .library import SourceLibrary
+from .library import SharedLibrary, open_library
 from .reconstruct import ToolchainError, verify_output
 from .reflect import ShaderReflector
 from .sbc import D3DCompiler, PROFILES, lz4_compress_literals, parse_cache, parse_payload
@@ -54,6 +54,7 @@ def select_shader_source(
     *,
     recompile_all: bool,
     library_source: str | None = None,
+    library_kind: str = "library",
 ) -> tuple[str | None, str, str]:
     """Choose exact bytecode or an unambiguous edited representation."""
     raw_changed = meaningfully_edited(shader, raw_source)
@@ -71,12 +72,12 @@ def select_shader_source(
             if library_hash != baseline:
                 if raw_changed or (semantic_changed and semantic_hash != library_hash):
                     raise ToolchainError(
-                        f"{shader['selector']}: conflicting edits in the library and corpus"
+                        f"{shader['selector']}: conflicting edits in the {library_kind} source and corpus"
                     )
-                mode = "research-library" if recompile_all else "edited-library"
-                return library_source, "library", mode
+                mode = "research" if recompile_all else "edited"
+                return library_source, library_kind, f"{mode}-{library_kind}"
             if recompile_all and not semantic_changed and not raw_changed:
-                return library_source, "library", "research-library"
+                return library_source, library_kind, f"research-{library_kind}"
     if raw_changed and semantic_changed:
         raise ToolchainError(
             f"{shader['selector']}: both raw and semantic HLSL were edited; "
@@ -152,6 +153,7 @@ def build_cache(
     allow_interface_changes: bool = False,
     jobs: int | None = None,
     library: Path | None = None,
+    shared: Path | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Losslessly rebuild a corpus, compiling only meaningfully edited branches."""
@@ -169,7 +171,8 @@ def build_cache(
             "corpus has no v2 HLSL fingerprints; rerun sm-shaders reconstruct"
         )
     shaders = manifest["shaders"]
-    exported = SourceLibrary(library, shaders) if library is not None else None
+    exported = open_library(shaders, library=library, shared=shared)
+    shared_variants = exported.specialized() if isinstance(exported, SharedLibrary) else None
     modules: dict[str, dict[str, str]] = {}
     for source_name in {shader["source_name"] for shader in shaders}:
         path = corpus / "hlsl" / f"{source_name}.hlsl"
@@ -216,12 +219,18 @@ def build_cache(
                 semantic_source = semantic_modules[semantic_path][selector]
             except KeyError as error:
                 raise ToolchainError(f"missing semantic HLSL branch {selector}") from error
+        external = None
+        if shared_variants is not None:
+            external = shared_variants.pop(selector, None)
+        elif exported and selector in exported:
+            external = exported.read(selector)
         source, representation, mode = select_shader_source(
             shader,
             raw_source,
             semantic_source,
             recompile_all=recompile_all,
-            library_source=exported.read(selector) if exported and selector in exported else None,
+            library_source=external,
+            library_kind="shared" if shared_variants is not None else "library",
         )
         exact_path = corpus / shader["dxbc_path"]
         exact_bytecode = exact_path.read_bytes()
@@ -269,6 +278,11 @@ def build_cache(
             compiler = D3DCompiler()
             thread_state.compiler = compiler
             thread_state.reflector = ShaderReflector()
+        # Compare specialized fingerprints so a feature-local edit only
+        # rebuilds its consumers. Compile the actual shared snapshot, leaving
+        # preprocessing to FXC just as in trace-shader.py and gpu-fuzz.
+        if representation == "shared":
+            source = exported.read(selector)
         try:
             bytecode = compiler.compile_variant(source, shader)
         except RuntimeError as error:

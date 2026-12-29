@@ -9,9 +9,9 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import cache
 from pathlib import Path
 
+from shader_toolchain.cli import add_source_options
 from shader_toolchain.dataflow import TraceComparison, compare_traces
-from shader_toolchain.hlsl import SharedModule
-from shader_toolchain.library import SourceLibrary
+from shader_toolchain.library import open_library
 from shader_toolchain.materialize import (
     expand_semantic_records,
     select_semantic_record,
@@ -56,9 +56,6 @@ def check_one(job: tuple[Path, dict, str]) -> dict:
 def sources_for(args: argparse.Namespace, name: str, selected: list[dict]) -> dict[str, str]:
     if args.library:
         return {s["selector"]: args.library.read(s["selector"]) for s in selected}
-    if args.shared:
-        module = SharedModule.read(args.shared, name)
-        return {s["selector"]: module.compiler_source(s["defines"]) for s in selected}
     key = selected[0]["selector"] if len(selected) == 1 else None
     return expand_semantic_records(args.corpus, args.records[name], selector=key)
 
@@ -145,12 +142,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path)
     parser.add_argument("module", nargs="*")
-    inputs = parser.add_mutually_exclusive_group()
-    inputs.add_argument("--library", type=Path, help="trace standalone files from sm-shaders export")
-    inputs.add_argument(
-        "--shared", type=Path, metavar="DIR",
-        help="compile shared modules directly from DIR with the original definitions and entry points",
-    )
+    add_source_options(parser)
     parser.add_argument("--selector")
     parser.add_argument("--define", action="append")
     parser.add_argument("--lane", help="inspect one result, e.g. SV_TARGET0.x, discard0, u0 or g0")
@@ -173,8 +165,7 @@ def main() -> int:
     try:
         manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
         args.records = {}
-        if args.library:
-            args.library = SourceLibrary(args.library, manifest["shaders"])
+        args.library = open_library(manifest["shaders"], library=args.library, shared=args.shared)
         for shader in manifest["shaders"]:
             if not shader.get("semantic_hlsl_path"):
                 continue
