@@ -62,7 +62,7 @@ SamplerState LinearClampClamp_s : register(s6);
 
 def cascade_source(*flags: str) -> str:
     module = render_shared_module("ssgi_cascade", "\n".join((
-        FEATURE_MARKER, BINDINGS, asset("ssgi_cascade_primitives.hlsl"),
+        FEATURE_MARKER, BINDINGS, asset("ssgi_codec.hlsl"), asset("ssgi_cascade_primitives.hlsl"),
         asset("ssgi_cascade_pixel.hlsl"),
     )))
     return semantic_module_variants(module, {"test": ["PIXEL_SHADER", *flags]})["test"]

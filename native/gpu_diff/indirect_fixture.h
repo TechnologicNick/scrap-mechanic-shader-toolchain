@@ -30,3 +30,52 @@ void fill_denoise_texture(std::vector<float>& pixels, uint32_t index, uint32_t s
         }
     }
 }
+
+float previous_depth_range(uint32_t index) {
+    return index % 2 ? 32.0f : 100.0f;
+}
+
+void set_temporal_constants(float* values, ConstantBinding binding, uint32_t index) {
+    if (binding.slot == 9) {
+        values[5 * 4] = 64.0f;
+        values[5 * 4 + 1] = previous_depth_range(index);
+        return;
+    }
+    if (binding.slot != 5) return;
+
+    // Alternate stable, moving and off-screen history. Use non-square
+    // frustum corners to exercise both axes of the reprojection.
+    const float movement = index % 5 == 3 ? 0.6f : index % 5 == 4 ? 5.0f : 0.0f;
+    values[15 * 4] = movement;
+    values[48 * 4] = values[49 * 4 + 2] = 1.25f;
+    values[48 * 4 + 1] = values[49 * 4 + 3] = 0.8f;
+    for (size_t reg : {28u, 44u}) {
+        float* matrix = values + reg * 4;
+        matrix[0] = 0.8f;
+        matrix[5] = 1.25f;
+        matrix[11] = -1.0f;
+        matrix[15] = 0.0f;
+    }
+    values[53 * 4 + 2] = values[53 * 4 + 3] = 1.0f;
+    values[56 * 4] = values[56 * 4 + 1] = index % 4 ? 1.0f : 0.75f;
+    values[59 * 4 + 3] = float(index % 7) / 6.0f;
+}
+
+void fill_temporal_texture(std::vector<float>& pixels, uint32_t index, uint32_t slot,
+                           const Options& options) {
+    const float depth = index % 16 == 15 ? 1024.0f : 2.0f + 0.25f * float(index % 7);
+    for (size_t i = 0; i < pixels.size() / 4; ++i) {
+        float* pixel = pixels.data() + i * 4;
+        const uint32_t x = uint32_t(i % options.width), y = uint32_t(i / options.width);
+        if (slot == 0) {
+            const float history = depth + (x >= options.width / 2 ? 2.0f : 0.0f);
+            pixel[1] = std::sqrt((history - 0.1f) / (previous_depth_range(index) - 0.1f));
+        } else if (slot == 1 || slot == 4) {
+            pixel[0] = depth;
+            if (index % 5 == 1) pixel[0] += 0.02f * float(x + y);
+            if (slot == 4 && index % 5 == 2) pixel[0] += x < options.width / 2 ? 0.2f : 2.0f;
+        } else if (slot == 3 && x < options.width / 4) {
+            pixel[0] = -1.0f;
+        }
+    }
+}

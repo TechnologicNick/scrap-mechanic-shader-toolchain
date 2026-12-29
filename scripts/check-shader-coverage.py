@@ -339,6 +339,24 @@ SSGI_DENOISE_PROBES = [
      "3.6 * shapedMaterial", "2.0 * shapedMaterial"),
 ]
 
+INDIRECT_TEMPORAL_PROBES = [
+    ("view ray axes", "SM_SHADER_ECF18809F750B551",
+     "float2(1.0, -1.0) + float2(0.0, 1.0)", "float2(-1.0, 1.0) + float2(1.0, 0.0)"),
+    ("motion rejection", "SM_SHADER_ECF18809F750B551",
+     "tolerance < length(world - previousWorld)", "false"),
+    ("volatile history", "SM_SHADER_ECF18809F750B551",
+     "previous < 0.0 ? 1.0", "previous < 0.0 ? 0.0"),
+    ("previous depth range", "SM_SHADER_96DFB334F4AB10F2",
+     "cb_hdr.fPrevMaxDepth - 0.1", "cb_hdr.fMaxDepth - 0.1"),
+    ("reprojected radiance", "SM_SHADER_96DFB334F4AB10F2",
+     "lerp(moving, stationary, blend)", "stationary"),
+    ("previous HDR", "SM_SHADER_558741279267933D",
+     "color /= mad(luminance", "color *= mad(luminance"),
+    ("far depth", "SM_SHADER_558741279267933D", "depth > 800.0", "depth > 1800.0"),
+    ("depth mip", "SM_SHADER_96DFB334F4AB10F2",
+     "const float depthMip = 1.0", "const float depthMip = 2.0"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -352,6 +370,7 @@ PROBES = {
     "main_decals": DECALS_PROBES,
     "copy_lut_brightness": COPY_LUT_BRIGHTNESS_PROBES,
     "ssgi_denoise": SSGI_DENOISE_PROBES,
+    "indirect_temporal": INDIRECT_TEMPORAL_PROBES,
 }
 
 

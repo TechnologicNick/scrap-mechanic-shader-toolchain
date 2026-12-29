@@ -1392,6 +1392,8 @@ public:
             set_material_constants(constants.data(), binding, case_index, options_);
         } else if (is_deferred_light(options_)) {
             set_deferred_constants(constants.data(), binding, case_index, options_);
+        } else if (options_.fixture == "indirect-temporal") {
+            set_temporal_constants(constants.data(), binding, case_index);
         }
         return constants;
     }
@@ -2196,6 +2198,9 @@ int main(int argc, char** argv) {
                 } else if (options.fixture == "ssgi-denoise") {
                     pattern = options.fixture;
                     fill_denoise_texture(inputs[resource], index, options.textures[resource].slot, options);
+                } else if (options.fixture == "indirect-temporal") {
+                    pattern = options.fixture;
+                    fill_temporal_texture(inputs[resource], index, options.textures[resource].slot, options);
                 }
                 if (volumetric_fixture && options.textures[resource].slot == 0) {
                     // The shader reads mip 2 as linear view-space depth. Keep

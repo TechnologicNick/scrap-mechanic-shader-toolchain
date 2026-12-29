@@ -60,8 +60,10 @@ def apply_ssgi_cascade_recipe(
     if len(definitions) != len(shaders):
         return None
     lines = feature_header(staging, "ssgi_cascade", definitions)
+    ensure_asset_include(staging, "ssgi_codec.hlsl")
     ensure_asset_include(staging, "ssgi_cascade_primitives.hlsl")
     lines.extend([
+        '#include "include/ssgi_codec.hlsl"',
         '#include "include/ssgi_cascade_primitives.hlsl"', "",
         asset("ssgi_cascade_pixel.hlsl").rstrip(),
     ])

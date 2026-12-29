@@ -5,12 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import (
-    asset,
-    emit_validated_module,
-    ensure_hdr_include,
-    ensure_projection_include,
-)
+from .common import asset, emit_validated_module, ensure_asset_include
+from .material_bindings import feature_header
 
 
 def apply_indirect_temporal_recipe(
@@ -23,23 +19,22 @@ def apply_indirect_temporal_recipe(
         record for record in records
         if record["source_name"] == "indirect_temporal"
     ]
-    if len(shaders) != 3 or any(shader["stage"] != "pixel" for shader in shaders):
+    if not shaders or any(s["entry_point"] != "mainPS" for s in shaders):
         return None
-    ensure_projection_include(staging)
-    ensure_hdr_include(staging)
-    bodies = {}
+    definitions = {s["selector"]: s["defines"] for s in shaders}
+    lines = feature_header(staging, "indirect_temporal", definitions)
+    ensure_asset_include(staging, "ssgi_codec.hlsl")
+    lines.extend(['#include "include/ssgi_codec.hlsl"', "", asset("indirect_temporal.hlsl")])
     executions = {}
     for shader in shaders:
-        prefix = "".join(
-            f"#define {name} {value if separator else '1'}\n"
-            for definition in shader["defines"]
-            for name, separator, value in [definition.partition("=")]
-        )
-        bodies[shader["selector"]] = prefix + asset("indirect_temporal.hlsl")
         ssgi = "PS_SSGI" in shader["defines"]
         texture_slots = [0, 1, 3, 4, 5] if ssgi else [1, 3, 4]
         executions[shader["selector"]] = {
             "kind": "fullscreen_uv",
+            "fixture": "indirect-temporal",
+            "width": 16,
+            "height": 12,
+            "smooth_texture_slots": texture_slots,
             "vertex_harness": "fullscreen_uv",
             "texture_slots": texture_slots,
             "texture_kinds": ["2d"] * len(texture_slots),
@@ -53,7 +48,6 @@ def apply_indirect_temporal_recipe(
             ] + ([{"slot": 9, "profile": "hdr"}] if ssgi else []),
             "output": "color",
             "output_components": 4,
-            "output_targets": 3 if ssgi else 1,
         }
     return emit_validated_module(
         staging,
@@ -61,6 +55,7 @@ def apply_indirect_temporal_recipe(
         blobs,
         compiler,
         recipe_name="indirect_temporal",
-        bodies=bodies,
+        shared_source="\n".join(lines),
+        check_traces=True,
         executions=executions,
     )
