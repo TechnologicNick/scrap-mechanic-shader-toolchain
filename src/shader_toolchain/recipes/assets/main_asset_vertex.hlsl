@@ -1,5 +1,5 @@
 // Asset instances supply separate matrices for points and normals. Their
-// packed fields hold paint, two pose weights, cutoff, animation and dither.
+// packed fields hold paint, pose weights, cutoff, animation and dither.
 struct AssetVertex
 {
     float3 position : POSITION0;
@@ -21,6 +21,10 @@ struct AssetVertex
 #if VS_POSE_1_ANIM
     float3 posePosition1 : POSITION2;
     float3 poseNormal1 : NORMAL2;
+#endif
+#if VS_POSE_2_ANIM
+    float3 posePosition2 : POSITION3;
+    float3 poseNormal2 : NORMAL3;
 #endif
     float4 rowX : LTW0;
     float4 rowY : LTW1;
@@ -70,6 +74,12 @@ MaterialVaryings mainVS(AssetVertex vertex)
     float weight1 = float(vertex.instance.y >> 16) / 65535.0;
     position += (vertex.posePosition1 - vertex.position) * weight1;
     normal += (vertex.poseNormal1 * 2.0 - restNormal - 1.0) * weight1;
+#endif
+#if VS_POSE_2_ANIM
+    // The third weight shares the low half of Z with the cutoff field.
+    float weight2 = float(vertex.instance.z & 65535u) / 65535.0;
+    position += (vertex.posePosition2 - vertex.position) * weight2;
+    normal += (vertex.poseNormal2 * 2.0 - restNormal - 1.0) * weight2;
 #endif
 #if VS_LASER_DISPLACEMENT
     float laserOffset;

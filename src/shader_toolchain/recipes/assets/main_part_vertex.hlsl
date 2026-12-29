@@ -249,6 +249,9 @@ MaterialVaryings mainVS(PartVertex vertex)
 #else
     result.occlusion = vertex.color.r;
 #endif
+#if VS_INVERT_OCCLUSION
+    result.occlusion = 1.0 - result.occlusion;
+#endif
 #endif
 #if TRANSFER_COLOR && VS_LASER_DISPLACEMENT
     result.color.rgb += LaserEmission(position);

@@ -944,13 +944,37 @@ PROBES = {
 }
 
 
+# Some caches add new combinations of existing feature flags. Exercise a
+# representative vertex for each of these paths whenever the cache has one.
+VERTEX_PROBES = {
+    "main_part": [
+        ({"TRANSFER_OCCLUSION", "VS_INVERT_OCCLUSION"}, "inverted occlusion",
+         "1.0 - result.occlusion", "result.occlusion"),
+    ],
+    "main_asset": [
+        ({"TRANSFER_NORMAL", "VS_POSE_2_ANIM"}, "third pose weight",
+         "float(vertex.instance.z & 65535u) / 65535.0", "0.0"),
+    ],
+}
+
+
+def vertex_probes(module: str, records: list[dict]):
+    for features, label, original, edit in VERTEX_PROBES.get(module, []):
+        match = next((
+            s for s in records
+            if s["stage"] == "vertex" and features.issubset(s["defines"])
+        ), None)
+        if match:
+            yield label, match["selector"], original, edit
+
+
 def check(corpus: Path, manifest: dict, cases: int, warp: bool, module: str) -> list[dict]:
     # Factored modules validate their dispatch tree against every selector.
     records = [s for s in manifest["shaders"] if s["source_name"] == module]
     sources = expand_semantic_records(corpus, records)
     checked = set()
     results = []
-    for label, selector, original, edit in PROBES[module]:
+    for label, selector, original, edit in [*PROBES[module], *vertex_probes(module, records)]:
         options = dict(
             source_name=module, pixel_selector=selector, cases=cases, warp=warp,
             verify_corpus=False, manifest=manifest, expanded_sources=sources,

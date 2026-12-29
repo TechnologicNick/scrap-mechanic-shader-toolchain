@@ -56,6 +56,52 @@ def test_skinned_grid_vertex_packs_uv_sets_and_preserves_the_tangent_frame() -> 
     assert {row["bind_point"] for row in abi["constant_buffers"]} == {4, 5, 7, 12}
 
 
+def test_part_occlusion_inverts_only_the_selected_channel() -> None:
+    compiler = D3DCompiler()
+    graph = ValueGraph()
+    for channel, component in (("G", "y"), ("R", "x")):
+        for invert in (False, True):
+            source = part_vertex(
+                "VS_INPUT_COLOR", "TRANSFER_OCCLUSION", f"VS_OCCLUSION_CHANNEL_{channel}",
+                *(["VS_INVERT_OCCLUSION"] if invert else []),
+            )
+            blob = compiler.compile(source, "mainVS", "vs_5_0")
+            trace = graph.trace(compiler.to_assembly(blob, hex_literals=True).decode())
+            expected = graph.intern("COLOR0." + component)
+            if invert:
+                expected = graph.intern("add", graph.intern("0x3f800000"), graph.intern("neg", expected))
+            assert trace.outputs["OCCLUSION0.x"] == expected
+
+
+def test_asset_third_pose_uses_the_low_half_of_z_and_interleaved_attributes() -> None:
+    source = "cbuffer Camera : register(b5) { float4x4 cb_xViewToProjection, worldToView; }\n"
+    source += "\n".join(asset(name + ".hlsl") for name in (
+        "material_varyings", "material_paint", "material_vertex", "main_asset_vertex",
+    ))
+    flags = [
+        "VERTEX_SHADER", "SM_ASSET", "TRANSFER_NORMAL", "TRANSFER_VIEW_POSITION",
+        "VS_POSE_0_ANIM", "VS_POSE_1_ANIM", "VS_POSE_2_ANIM",
+    ]
+    compiler = D3DCompiler()
+    body = specialize_features(source, {"test": flags})["test"]
+    blob = compiler.compile(body, "mainVS", "vs_5_0")
+    abi = ShaderReflector().abi(blob, include_bindings=True)
+    inputs = {(row["semantic"], row["index"]): row["register"] for row in abi["inputs"]}
+    assert inputs["POSITION", 3] + 1 == inputs["NORMAL", 3] == inputs["LTW", 0] - 1
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(blob, hex_literals=True).decode())
+    weight = graph.intern("and", graph.intern("INSTANCE_DATA0.z"), graph.intern("0x0000ffff"))
+    for output, target in (("VIEW_POSITION0.x", "POSITION3.x"), ("NORMAL0.x", "NORMAL3.x")):
+        pending = [trace.outputs[output]]
+        live = set()
+        while pending:
+            node = pending.pop()
+            if node not in live:
+                live.add(node)
+                pending.extend(graph.values[node].operands)
+        assert weight in live and graph.intern(target) in live
+
+
 def test_asset_push_and_per_vertex_contact_sample_the_map_at_distinct_positions() -> None:
     declarations = """
 cbuffer CB_PROJECTION : register(b5) { float4x4 cb_xViewToProjection, worldToView; }
