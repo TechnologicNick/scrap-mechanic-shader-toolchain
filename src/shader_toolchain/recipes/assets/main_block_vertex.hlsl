@@ -57,9 +57,7 @@ MaterialVaryings mainVS(BlockVertex vertex)
 #endif
 #if TRANSFER_COLOR
 #if VS_PICKING_BUFFER
-    uint group = parent / 4;
-    uint channel = parent - (group << 2);
-    result.color = UnpackPaint(cb_arrPickingId[group][channel]);
+    result.color = PickingColor(parent);
 #else
     uint3 rgb = uint3((vertex.paint >> 8) & 255, (vertex.paint >> 16) & 255, vertex.paint >> 24);
     result.color = float4(float3(rgb) / 255.0, 1.0);

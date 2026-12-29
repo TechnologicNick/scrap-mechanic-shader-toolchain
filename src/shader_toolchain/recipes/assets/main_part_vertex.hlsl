@@ -123,13 +123,7 @@ MaterialVaryings mainVS(PartVertex vertex)
     uint parent = vertex.instance.y & 1023u;
 #if TRANSFER_COLOR
 #if VS_PICKING_BUFFER
-    uint group = parent / 4;
-#if VS_SKIP_OPTIMIZATION
-    uint channel = parent - 4u * group;
-#else
-    uint channel = parent - (group << 2);
-#endif
-    result.color = UnpackPaint(cb_arrPickingId[group][channel]);
+    result.color = PickingColor(parent);
 #else
     result.color = UnpackPaint(vertex.instance.x);
 #endif

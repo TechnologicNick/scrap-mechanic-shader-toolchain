@@ -1,3 +1,6 @@
+import math
+import re
+
 from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.features import specialize_features
 from shader_toolchain.material_fixture import material_execution
@@ -107,3 +110,19 @@ cbuffer CB_TRANSFORMS : register(b7) { float4x4 transformArray[1024]; }
     assert "COLORNORMALTILING0.x" in graph.format(trace.outputs["UV0.z"], 6)
     assert "POSITION0.w" in graph.format(trace.outputs["UV0.x"], 8)
     assert "COLORNORMALTILING" not in graph.format(trace.outputs["NORMAL0.x"], 10)
+
+
+def test_slant_tables_reconstruct_the_rounded_geometry_for_all_dimensions() -> None:
+    source = asset("main_slant_vertex.hlsl")
+
+    def table(name: str) -> list[float]:
+        values = source.split(f"{name}[64] = {{")[1].split("};")[0]
+        return [float(v) for v in re.findall(r"\d+\.\d+", values)]
+
+    sine, stretch = table("sine"), table("stretch")
+    assert (len(sine), len(stretch)) == (64, 128)
+    for i, sin_theta in enumerate(sine):
+        z, y = 1 + i // 8, 1 + i % 8
+        length = math.hypot(y, z)
+        assert sin_theta == round(y / length, 4)
+        assert stretch[i * 2:i * 2 + 2] == [round(length / y, 4), round(length / z, 4)]

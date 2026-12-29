@@ -117,9 +117,20 @@ BLOCK_PROBES = [
      "return input.uv.zzz;", "return 0.0;"),
 ]
 
+SLANT_PROBES = [
+    ("sloped edge", "SM_SHADER_4D053E19513F29EB",
+     "float extension = border * cosTheta + border;", "float extension = border;"),
+    ("slant stretch", "SM_SHADER_71699A318FA36807",
+     "cell.y * scale.x", "cell.y"),
+    ("slant tangent", "SM_SHADER_96E3074C8BD7C583",
+     "size.y >= size.z ? -tangent : tangent", "tangent"),
+    ("grid offset", "SM_SHADER_71699A318FA36807",
+     "up), grid * 0.5", "up), grid * 0.25"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
-    "main_block": BLOCK_PROBES,
+    "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES,
 }
 
 

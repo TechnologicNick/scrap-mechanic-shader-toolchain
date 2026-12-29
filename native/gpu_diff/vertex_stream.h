@@ -220,6 +220,8 @@ struct VertexStream {
                     data[(layer + 5) * 4 + 2] = -2.0f;
                     data[(layer + 5) * 4 + 3] = 0.125f;
                 }
+            } else if (name == "CB_SLANT") {
+                data.at(0) = (batch % 3 == 2 ? -1.0f : 1.0f) * random.unit() * 0.1f;
             } else if (name == "CB_PICKING" || name == "CB_PAINT_PALETTE") {
                 for (float& x : data) {
                     const uint32_t bits = static_cast<uint32_t>(random.next());
@@ -238,28 +240,59 @@ struct VertexStream {
         }
     }
 
-    std::vector<uint32_t> vertices(SplitMix64& random) const {
+    std::vector<uint32_t> vertices(SplitMix64& random, UINT batch) const {
         std::vector<uint32_t> words(batch_size * input_stride / 4);
+        const bool slant = std::any_of(layout.begin(), layout.end(), [](const auto& input) {
+            return std::string(input.SemanticName) == "ORIENT";
+        });
         for (UINT i = 0; i < batch_size; ++i) {
             for (const auto& input : layout) {
                 const std::string name = input.SemanticName;
                 auto dest = words.data() + (input_stride * i + input.AlignedByteOffset) / 4;
                 auto bits = [&]() { return static_cast<uint32_t>(random.next()); };
                 auto signed_unit = [&]() { return random.unit() * 2.0f - 1.0f; };
+                const UINT sizeY = 1 + (i % 8), sizeZ = 1 + (i / 8);
                 if (name == "POSITION" && input.Format == DXGI_FORMAT_R32G32B32A32_SINT) {
                     // Quarter-unit block grid with all six faces and four corners.
                     for (int j = 0; j < 3; ++j) dest[j] = bits() % 65u - 32u;
                     dest[3] = (bits() & 1023u) | ((i % 6) << 10) | (((i / 6) % 4) << 14);
                 } else if (name == "COLORNORMALTILING") {
                     dest[0] = (bits() & 0xffffff00u) | (i % 6);
-                } else if (name == "LTWPACKED") {
+                } else if (slant && name == "ORIENT") {
+                    // Opposite signs of the same axis may not meet at a corner.
+                    dest[0] = (i + batch) % 6;
+                    dest[1] = (i + batch + 1) % 6;
+                    if (dest[0] + dest[1] == 5) dest[1] = (dest[1] + 1) % 6;
+                    dest[2] = (i + batch) & 1;
+                } else if (slant && name == "INDICES") {
+                    // Exercise the sloped face for all 8 x 8 choices in one
+                    // batch. Other batches rotate through each flat side.
+                    dest[0] = batch % 3 == 0 ? 8u : (i + batch) % 4;
+                    dest[1] = dest[0] == 2 || dest[0] == 3 ? 5 : 3;
+                } else if (name == "TEXTURE_INDEX_SIZE_XYZ") {
+                    dest[0] = ((1 + bits() % 8) << 24) | (sizeY << 16) | (sizeZ << 8) | (i % 6);
+                } else if (name == "COLOR_SIZE_X") {
+                    dest[0] = (bits() & 0xffffff00u) | (1 + bits() % 8);
+                } else if (name == "SIZE_YZ") {
+                    dest[0] = (sizeY << 4) | sizeZ;
+                } else if (name == "TRANSFORMINDEX_SHAKE") {
+                    dest[0] = (bits() & 1023u) | (i << 10);
+                } else if (slant && name == "COLOR") {
+                    dest[0] = bits();
+                } else if (name == "POSX" || name == "POSY" || name == "POSZ") {
+                    dest[0] = bits() % 65u - 32u;
+                } else if (name == "LTWPACKED" || (slant && name == "ROTATION")) {
                     // Two perpendicular quarter-unit directions out of six.
                     const UINT right = i % 6;
                     UINT up = (i / 6) % 4;
                     if (up >= std::min(right, 5u - right)) ++up;
                     if (up >= std::max(right, 5u - right)) ++up;
-                    for (int j = 0; j < 3; ++j) dest[j] = bits() % 65u - 32u;
-                    dest[3] = right | (up << 4);
+                    if (slant) {
+                        dest[0] = right | (up << 4);
+                    } else {
+                        for (int j = 0; j < 3; ++j) dest[j] = bits() % 65u - 32u;
+                        dest[3] = right | (up << 4);
+                    }
                 } else if (name == "INSTANCE_DATA") {
                     dest[0] = bits();
                     dest[1] = (bits() & 1023u) | ((bits() % 40u) << 10)
@@ -308,7 +341,7 @@ int run_vertex_cases(const Options& options, const Runner& runner) {
     while (tested < options.cases) {
         const UINT count = std::min(options.cases - tested, VertexStream::batch_size);
         stream.constants(random, tested / VertexStream::batch_size);
-        auto input = stream.vertices(random);
+        auto input = stream.vertices(random, tested / VertexStream::batch_size);
         auto a = stream.draw(baseline, count);
         auto b = stream.draw(candidate, count);
         // Integers must always match bitwise. In particular two palette entries

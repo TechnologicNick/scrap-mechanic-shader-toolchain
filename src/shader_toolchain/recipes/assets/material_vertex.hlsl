@@ -1,8 +1,22 @@
+#if VS_PICKING_BUFFER
+// Four parent IDs share a constant register in the picking pass.
+float4 PickingColor(uint parent)
+{
+    uint group = parent / 4;
+#if VS_SKIP_OPTIMIZATION
+    uint channel = parent - 4u * group;
+#else
+    uint channel = parent - (group << 2);
+#endif
+    return UnpackPaint(cb_arrPickingId[group][channel]);
+}
+#endif
+
 #if VS_DEPTH_PUSH_BACKSIDE
-float3 PushBackFace(float3 view, float3 normal)
+float3 PushBackFace(float3 view, float3 normal, float distance = 0.0002)
 {
     float back = dot(normal, -view) < 0.0 ? 1.0 : 0.0;
-    return view - (normal * back) * 0.0002;
+    return view - (normal * back) * distance;
 }
 #endif
 
