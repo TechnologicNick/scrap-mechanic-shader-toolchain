@@ -868,6 +868,13 @@ def texture_inputs(execution: dict[str, Any], width: int, height: int) -> list[T
     return inputs
 
 
+def structured_buffers_argument(bindings: list[dict[str, Any]]) -> str:
+    """Preserve the initialization profile for both read-only and writable buffers."""
+    return ",".join(
+        f"{b['slot']}:{b['elements']}:{b['stride']}:{b['profile']}" for b in bindings
+    )
+
+
 def _invoke_harness(
     harness: Path,
     vertex: Path | None,
@@ -886,10 +893,10 @@ def _invoke_harness(
     textures: list[TextureInput],
     smooth_texture_slots: list[int],
     monochrome_texture_slots: list[int],
-    structured_inputs: list[dict[str, int]],
+    structured_inputs: list[dict[str, Any]],
     structured_output_elements: int,
     structured_output_stride: int,
-    structured_outputs: list[dict[str, int]],
+    structured_outputs: list[dict[str, Any]],
     samplers: list[dict[str, Any]],
     constant_buffers: list[dict[str, Any]],
     output_kind: str,
@@ -934,10 +941,7 @@ def _invoke_harness(
         "--textures",
         ",".join(t.argument(width, height) for t in textures),
         "--structured-inputs",
-        ",".join(
-            f"{binding['slot']}:{binding['elements']}:{binding['stride']}:{binding['profile']}"
-            for binding in structured_inputs
-        ),
+        structured_buffers_argument(structured_inputs),
         "--smooth-texture-slots",
         ",".join(str(slot) for slot in smooth_texture_slots),
         "--monochrome-texture-slots",
@@ -947,10 +951,7 @@ def _invoke_harness(
         "--structured-output-stride",
         str(structured_output_stride),
         "--structured-outputs",
-        ",".join(
-            f"{binding['slot']}:{binding['elements']}:{binding['stride']}"
-            for binding in structured_outputs
-        ),
+        structured_buffers_argument(structured_outputs),
         "--samplers",
         ",".join(
             f"{sampler['slot']}:{sampler['filter']}"

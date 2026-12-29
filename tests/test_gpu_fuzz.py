@@ -1,7 +1,8 @@
 import pytest
 
 from shader_toolchain.gpu_fuzz import (
-    select_compute_shader, select_fuzz_shader, select_shader_pair, texture_inputs,
+    select_compute_shader, select_fuzz_shader, select_shader_pair, structured_buffers_argument,
+    texture_inputs,
 )
 from shader_toolchain.reconstruct import ToolchainError
 
@@ -148,6 +149,14 @@ def test_fullscreen_vertex_supplies_the_physical_pair_read_by_the_pixel(inputs, 
         """, "test", "vs_5_0")
         with pytest.raises(ValueError, match="fixture does not supply"):
             check_stage_linkage(separate, pixel)
+
+
+def test_writable_buffers_keep_their_feedback_profiles() -> None:
+    assert structured_buffers_argument([
+        {"slot": 0, "elements": 8, "stride": 4, "profile": "hdr-feedback"},
+        {"slot": 1, "elements": 1, "stride": 112, "profile": "hdr-setting"},
+    ]) == "0:8:4:hdr-feedback,1:1:112:hdr-setting"
+    assert structured_buffers_argument([]) == ""
 
 
 def test_texture_inputs_support_independent_resolution_and_volume_mips() -> None:
