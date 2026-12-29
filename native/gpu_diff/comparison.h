@@ -31,9 +31,69 @@ OutputLocation locate_output(const Options& options, size_t index) {
     throw std::runtime_error("readback does not match the output layout");
 }
 
-uint32_t ordered_float(float value) {
+// A structured UAV can interleave floats with bit masks in the same record.
+// $Element in the original shader's reflection describes each field, including
+// the byte offsets of nested members. Unrecognized or stripped data stays raw.
+void mark_float_words(
+    ID3D11ShaderReflectionType* type, size_t base, std::vector<bool>& words) {
+    D3D11_SHADER_TYPE_DESC desc{};
+    check(type->GetDesc(&desc), "GetDesc(structured field)");
+    const size_t width = static_cast<size_t>(desc.Rows) * desc.Columns;
+    for (UINT i = 0; i < std::max(1u, desc.Elements); ++i) {
+        const size_t start = base + desc.Offset / sizeof(float) + i * width;
+        if (desc.Members != 0) {
+            for (UINT j = 0; j < desc.Members; ++j) {
+                mark_float_words(type->GetMemberTypeByIndex(j), start, words);
+            }
+        } else if (desc.Type == D3D_SVT_FLOAT && start + width <= words.size()) {
+            std::fill_n(words.begin() + start, width, false);
+        }
+    }
+}
+
+std::vector<bool> compute_integer_lanes(
+    const Options& options, const std::vector<uint8_t>& bytecode) {
+    if (options.structured_outputs.empty()) return {};
+    ComPtr<ID3D11ShaderReflection> reflection;
+    D3D11_SHADER_DESC desc{};
+    if (SUCCEEDED(D3DReflect(bytecode.data(), bytecode.size(), IID_PPV_ARGS(&reflection)))) {
+        check(reflection->GetDesc(&desc), "GetDesc(compute)");
+    }
+    std::vector<bool> lanes;
+    if (options.texture_outputs) {
+        const size_t pixels = static_cast<size_t>(options.width) * options.height;
+        for (const auto width : options.output_target_components) {
+            lanes.insert(lanes.end(), pixels * width, false);
+        }
+    }
+    for (const auto& buffer : options.structured_outputs) {
+        std::vector<bool> words(buffer.stride / sizeof(float), true);
+        for (UINT i = 0; i < desc.BoundResources; ++i) {
+            D3D11_SHADER_INPUT_BIND_DESC resource{};
+            check(reflection->GetResourceBindingDesc(i, &resource), "GetResourceBindingDesc");
+            if (resource.Type != D3D_SIT_UAV_RWSTRUCTURED || resource.BindPoint != buffer.slot)
+                continue;
+            if (resource.NumSamples != buffer.stride)
+                throw std::runtime_error("structured UAV stride differs from shader reflection");
+            auto* element = reflection->GetConstantBufferByName(resource.Name)->GetVariableByIndex(0);
+            mark_float_words(element->GetType(), 0, words);
+            break;
+        }
+        const size_t start = lanes.size();
+        lanes.resize(start + words.size() * buffer.elements);
+        for (size_t j = start; j < lanes.size(); ++j) lanes[j] = words[(j - start) % words.size()];
+    }
+    return lanes;
+}
+
+uint32_t raw_word(float value) {
     uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+uint32_t ordered_float(float value) {
+    const uint32_t bits = raw_word(value);
     if ((bits & 0x80000000u) != 0) {
         return 0x80000000u - (bits & 0x7fffffffu);
     }
@@ -57,8 +117,8 @@ Comparison compare_outputs(
             ++result.exact_values;
             continue;
         }
-        // Stream output can carry palette indices or packed colors with NaN
-        // bit patterns. They are integers even when both words look like NaNs.
+        // Stream output and structured buffers can store integer bit patterns
+        // that look like NaNs or the two representations of floating zero.
         const bool integer = !integer_lanes.empty() && integer_lanes[index % integer_lanes.size()];
         if (!integer && std::isnan(first) && std::isnan(second)) {
             ++result.exact_values;
@@ -91,8 +151,8 @@ Comparison compare_outputs(
         }
         result.passed = false;
         ++result.differing_values;
-        const size_t component = integer_lanes.empty()
-            ? locate_output(options, index).component : index % integer_lanes.size();
+        const size_t component = options.stage == ShaderStage::vertex
+            ? index % integer_lanes.size() : locate_output(options, index).component;
         if (index - component != previous_element) {
             previous_element = index - component;
             ++result.differing_pixels;

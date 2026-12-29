@@ -800,6 +800,7 @@ std::string feature_level_name(D3D_FEATURE_LEVEL level) {
 #include "indirect_fixture.h"
 #include "atmosphere_fixture.h"
 #include "volumetric_fixture.h"
+#include "comparison.h"
 
 class Runner {
 public:
@@ -831,6 +832,7 @@ public:
     ID3D11DeviceContext* context() const { return context_.Get(); }
     const std::string& adapter_name() const { return adapter_name_; }
     D3D_FEATURE_LEVEL feature_level() const { return feature_level_; }
+    const std::vector<bool>& integer_lanes() const { return integer_lanes_; }
 
     void update_input(size_t index, const std::vector<float>& values) {
         const TextureBinding& binding = options_.textures.at(index);
@@ -1564,6 +1566,7 @@ private:
         const auto baseline = read_binary(options_.baseline);
         const auto candidate = read_binary(options_.candidate);
         if (options_.stage == ShaderStage::compute) {
+            integer_lanes_ = compute_integer_lanes(options_, baseline);
             check(
                 device_->CreateComputeShader(
                     baseline.data(), baseline.size(), nullptr,
@@ -1815,6 +1818,7 @@ private:
     }
 
     const Options& options_;
+    std::vector<bool> integer_lanes_;
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
     D3D_FEATURE_LEVEL feature_level_{};
@@ -1960,8 +1964,6 @@ std::string fill_smooth_case(
     }
     return "smooth_gradient";
 }
-
-#include "comparison.h"
 
 template <typename T>
 void write_raw(const std::filesystem::path& path, const std::vector<T>& values) {
@@ -2260,7 +2262,8 @@ int main(int argc, char** argv) {
                 }
             }
             const auto [baseline, candidate] = runner.render_pair(index);
-            const Comparison comparison = compare_outputs(baseline, candidate, options);
+            const Comparison comparison = compare_outputs(
+                baseline, candidate, options, runner.integer_lanes());
             ++tested_cases;
             exact_values += comparison.exact_values;
             compared_values += comparison.compared_values;
@@ -2275,7 +2278,9 @@ int main(int argc, char** argv) {
                 failed_case = index;
                 failure = comparison;
                 const auto [again_baseline, again_candidate] = runner.render_pair(index);
-                replay = replay_report(options, baseline, candidate, again_baseline, again_candidate);
+                replay = replay_report(
+                    options, baseline, candidate, again_baseline, again_candidate,
+                    runner.integer_lanes());
                 preserve_failure(
                     options,
                     index,
@@ -2390,6 +2395,8 @@ int main(int argc, char** argv) {
                       << "  \"worst_value_index\": " << failure.worst_index << ",\n"
                       << "  \"worst_baseline\": " << readback_number(failure.worst_baseline) << ",\n"
                       << "  \"worst_candidate\": " << readback_number(failure.worst_candidate) << ",\n"
+                      << "  \"worst_baseline_bits\": " << raw_word(failure.worst_baseline) << ",\n"
+                      << "  \"worst_candidate_bits\": " << raw_word(failure.worst_candidate) << ",\n"
                       << "  \"worst_output\": \"" << location.label << "\",\n"
                       << "  \"worst_element\": " << location.element << ",\n"
                       << "  \"replay\": " << replay;

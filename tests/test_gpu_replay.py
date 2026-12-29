@@ -113,6 +113,36 @@ void main(uint3 id : SV_DispatchThreadID) {
     assert result["replay"]["pair_differing_values"] == 9
 
 
+@pytest.mark.parametrize(("before", "after"), [(0, 0x80000000), (0x7FC00001, 0x7FC00002)])
+def test_compute_preserves_integer_words_inside_mixed_records(
+    tmp_path: Path, before: int, after: int,
+) -> None:
+    shader = """
+struct Pair { float weight; uint mask; };
+struct Entry { float2 uv; Pair pair[2]; };
+RWTexture2D<float> depth : register(u0);
+RWStructuredBuffer<Entry> records : register(u2);
+[numthreads(1, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint i = id.y * 3 + id.x;
+    depth[id.xy] = 1;
+    records[i].pair[1].weight = 0.5;
+    records[i].pair[1].mask = MASK;
+}
+"""
+    result = run_failure(
+        tmp_path, "compute", shader.replace("MASK", f"{before}u"),
+        shader.replace("MASK", f"{after}u").replace("0.5", "0.625"),
+        "--output-components", "1", "--structured-outputs", "2:9:24",
+        "--thread-group", "1,1,1", "--absolute-tolerance", "0.25",
+    )
+    assert result["worst_output"] == "u2.word5"
+    assert result["worst_baseline_bits"] == before
+    assert result["worst_candidate_bits"] == after
+    assert result["differing_values"] == result["differing_pixels"] == 9
+    assert result["replay"]["pair_differing_values"] == 18  # Strict replay includes weights.
+
+
 def test_replay_keeps_packed_nan_payloads_bit_exact(tmp_path: Path) -> None:
     shader = """
 void main(float3 p : POSITION, out float4 clip : SV_Position, out uint data : DATA) {
