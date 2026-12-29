@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from shader_toolchain.hlsl import hlsl_token_sha256, load_semantic_variants, render_shared_module
 from shader_toolchain.recipes.material import apply_material_recipe, material_source
 from shader_toolchain.sbc import D3DCompiler
@@ -58,12 +60,12 @@ void commonPS() {{ unusable(); }}
     def apply():
         return apply_material_recipe(
             tmp_path, records, blobs, compiler, source_name="main_part",
-            vertex_count=1, pixel_count=1,
         )
 
     assert apply() == {"name": "main_part", "shader_count": 2, "assembly_exact_count": 2}
     assert [r["semantic_execution"]["kind"] for r in records] == ["mesh_vertex", "mesh_pixel"]
     assert all(r["semantic_module_kind"] == "shared" for r in records)
+    assert all(r["semantic_traced_outputs"] > 0 and not r["semantic_traced_loops"] for r in records)
     for record in records:
         assert record["semantic_hlsl_token_sha256"] == hlsl_token_sha256(variants[record["selector"]])
 
@@ -73,6 +75,8 @@ void commonPS() {{ unusable(); }}
     after = load_semantic_variants(module, root, definitions)
     assert after[pixel] == variants[pixel]
     assert after[vertex] != variants[vertex]
+    with pytest.raises(RuntimeError, match="changed output traces: VERTEXCOLOR0"):
+        apply()
     records[0]["entry_point"] = "unexpected"
     assert apply() is None
     assert "/ 128.0" in helper.read_text()

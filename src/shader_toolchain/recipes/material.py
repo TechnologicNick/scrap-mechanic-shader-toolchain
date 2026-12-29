@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -97,13 +96,15 @@ def apply_material_recipe(
     compiler: Any,
     *,
     source_name: str,
-    vertex_count: int,
-    pixel_count: int,
 ) -> dict[str, Any] | None:
-    """Recognize the stage pair and validate every specialized entry point."""
+    """Recognize the stage pair, then check every permutation against its DXBC.
+
+    The number of variants can change when materials are added to the cache.
+    Selector counts alone cannot establish that the generated math is valid.
+    """
     shaders = [s for s in records if s["source_name"] == source_name]
-    expected = {("vertex", "mainVS"): vertex_count, ("pixel", "commonPS"): pixel_count}
-    if Counter((s["stage"], s["entry_point"]) for s in shaders) != expected:
+    expected = {("vertex", "mainVS"), ("pixel", "commonPS")}
+    if {(s["stage"], s["entry_point"]) for s in shaders} != expected:
         return None
     definitions = {s["selector"]: s["defines"] for s in shaders}
     if len(definitions) != len(shaders) or any(
@@ -116,5 +117,5 @@ def apply_material_recipe(
     }
     return emit_validated_module(
         staging, shaders, blobs, compiler,
-        recipe_name=source_name, shared_source=source, executions=executions,
+        recipe_name=source_name, shared_source=source, executions=executions, check_traces=True,
     )

@@ -16,6 +16,5 @@ def apply_main_slant_recipe(
 ) -> dict[str, Any] | None:
     """Lift every main_slant permutation through the shared material pipeline."""
     return apply_material_recipe(
-        staging, records, blobs, compiler,
-        source_name="main_slant", vertex_count=40, pixel_count=8,
+        staging, records, blobs, compiler, source_name="main_slant",
     )

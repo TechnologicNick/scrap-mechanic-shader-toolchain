@@ -16,6 +16,5 @@ def apply_main_asset_recipe(
 ) -> dict[str, Any] | None:
     """Lift every main_asset permutation through the shared material pipeline."""
     return apply_material_recipe(
-        staging, records, blobs, compiler,
-        source_name="main_asset", vertex_count=165, pixel_count=282,
+        staging, records, blobs, compiler, source_name="main_asset",
     )

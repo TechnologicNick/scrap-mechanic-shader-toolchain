@@ -16,6 +16,5 @@ def apply_main_clutter_recipe(
 ) -> dict[str, Any] | None:
     """Lift every main_clutter permutation through the shared material pipeline."""
     return apply_material_recipe(
-        staging, records, blobs, compiler,
-        source_name="main_clutter", vertex_count=28, pixel_count=13,
+        staging, records, blobs, compiler, source_name="main_clutter",
     )

@@ -16,6 +16,5 @@ def apply_main_part_recipe(
 ) -> dict[str, Any] | None:
     """Lift every main_part permutation through the shared material pipeline."""
     return apply_material_recipe(
-        staging, records, blobs, compiler,
-        source_name="main_part", vertex_count=891, pixel_count=921,
+        staging, records, blobs, compiler, source_name="main_part",
     )
