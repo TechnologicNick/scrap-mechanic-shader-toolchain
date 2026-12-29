@@ -47,7 +47,9 @@ def test_specialize_nested_branches_and_derived_features() -> None:
 
 
 @pytest.mark.parametrize("unsupported", [
-    "#if A == 2\nvalue\n#endif",
+    "#if !A == 2\nvalue\n#endif",
+    "#if A == B\nvalue\n#endif",
+    "#if A == 02\nvalue\n#endif",
     "#define MULTIPLY(x) (x * 2)",
     "#if defined(A) && \\\nB\nvalue\n#endif",
     "/*\n#if A\n*/",
@@ -63,9 +65,45 @@ def test_leave_extensions_and_invalid_directives_for_compiler(unsupported: str) 
     assert specialize_features(source, DEFINITIONS) == dict.fromkeys(DEFINITIONS, source)
 
 
-def test_valued_definitions_retain_the_whole_source() -> None:
+@pytest.mark.parametrize("value", ["0xff", "03", "-1", "3.0", "FOO", "", "2+1"])
+def test_unsupported_values_retain_the_whole_source(value: str) -> None:
     source = "#if QUALITY\nlighting();\n#endif\n"
-    assert specialize_features(source, {"a": ["QUALITY=0"]}) == {"a": source}
+    definitions = {"a": [f"QUALITY={value}"], "b": []}
+    assert specialize_features(source, definitions) == {"a": source, "b": "\n"}
+
+
+def test_material_counts_partition_selectors_with_distinct_zero_and_undefined() -> None:
+    source = """\
+#ifdef COUNT
+layout();
+#endif
+#if COUNT == 1
+single();
+#elif COUNT >= 4 && COUNT < 7
+layered();
+#elif COUNT
+pair();
+#endif
+#if !(COUNT > 0) && COUNT <= 0
+empty();
+#endif
+#if defined(COUNT) && COUNT != 0
+blend();
+#endif
+"""
+    definitions = {
+        "none": [], "zero": ["COUNT=0"], "one": ["COUNT"], "two": ["COUNT=2"],
+        "six": ["COUNT=6"],
+    }
+    expanded = specialize_features(source, definitions)
+    assert expanded == {
+        "none": "empty();\n", "zero": "layout();\nempty();\n",
+        "one": "layout();\nsingle();\nblend();\n",
+        "two": "layout();\npair();\nblend();\n",
+        "six": "layout();\nlayered();\nblend();\n",
+    }
+    for selector, flags in definitions.items():
+        assert specialize_features(source, {selector: flags})[selector] == expanded[selector]
 
 
 def test_includes_are_specialized_before_fingerprinting(tmp_path: Path) -> None:

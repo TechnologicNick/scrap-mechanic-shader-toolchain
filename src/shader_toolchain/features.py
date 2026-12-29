@@ -1,4 +1,4 @@
-"""Specialize the boolean feature guards in a shared HLSL module.
+"""Specialize boolean and integer feature guards in a shared HLSL module.
 
 Operate on sets of selectors, not on the cross product of feature switches.
 This preserves the original comments, layout, and spelling of every active
@@ -7,6 +7,7 @@ line. Unrecognized preprocessor syntax is left to the HLSL compiler.
 
 from __future__ import annotations
 
+import operator
 import re
 from collections import defaultdict
 
@@ -16,11 +17,21 @@ class _Unsupported(Exception):
 
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
-_TOKEN = re.compile(r"\w+|&&|\|\||\S")
+_TOKEN = re.compile(r"\w+|&&|\|\||==|!=|>=|<=|\S")
+_DECIMAL = re.compile(r"0|[1-9][0-9]{0,8}")
+_COMPARISONS = {
+    "==": operator.eq, "!=": operator.ne, ">=": operator.ge,
+    "<=": operator.le, ">": operator.gt, "<": operator.lt,
+}
 
 
-def _condition(expression: str, flags: dict[str, set[str]], domain: set[str]) -> set[str]:
-    """Evaluate !, && and || over defined(NAME) and boolean feature names."""
+def _condition(
+    expression: str,
+    flags: dict[str, set[str]],
+    integers: dict[str, dict[str, int]],
+    domain: set[str],
+) -> set[str]:
+    """Evaluate logical operators, defined(NAME) and NAME compared to a decimal."""
     tokens = iter(_TOKEN.findall(expression))
     token = next(tokens, "")
 
@@ -35,9 +46,10 @@ def _condition(expression: str, flags: dict[str, set[str]], domain: set[str]) ->
         if not accept(expected):
             raise _Unsupported
 
-    def primary() -> set[str]:
+    def primary(*, comparison: bool = True) -> set[str]:
         if accept("!"):
-            return domain - primary()
+            # ! binds more tightly than ==. Leave !A == 2 to the compiler.
+            return domain - primary(comparison=False)
         if accept("("):
             value = disjunction()
             require(")")
@@ -49,9 +61,27 @@ def _condition(expression: str, flags: dict[str, set[str]], domain: set[str]) ->
         if not _NAME.fullmatch(name) or name.startswith("__"):
             raise _Unsupported
         require(name)
+        defined = flags.get(name, set()) & domain
         if wrapped:
             require(")")
-        return flags.get(name, set()) & domain
+            return defined
+        if comparison and token in _COMPARISONS:
+            compare = _COMPARISONS[token]
+            require(token)
+            if not _DECIMAL.fullmatch(token):
+                raise _Unsupported
+            right = int(token)
+            require(token)
+        elif name not in integers:
+            return defined
+        else:
+            compare, right = operator.ne, 0
+        # Undefined identifiers evaluate to zero. A macro with value zero
+        # still counts as present for defined(), #ifdef and #ifndef.
+        values = integers.get(name, {})
+        result = domain - defined if compare(0, right) else set()
+        result.update(s for s in defined if compare(values.get(s, 1), right))
+        return result
 
     def conjunction() -> set[str]:
         value = primary()
@@ -73,9 +103,13 @@ def _condition(expression: str, flags: dict[str, set[str]], domain: set[str]) ->
 
 def _specialize(source: str, definitions: dict[str, list[str]]) -> dict[str, str]:
     flags: dict[str, set[str]] = defaultdict(set)
+    integers: dict[str, dict[str, int]] = defaultdict(dict)
     for selector, tokens in definitions.items():
-        for name in tokens:
+        for token in tokens:
+            name, _, value = token.partition("=")
             flags[name].add(selector)
+            if value:
+                integers[name][selector] = int(value)
 
     # Keep multi-line comments and line splicing under the real preprocessor
     # if they could hide directives.
@@ -103,8 +137,8 @@ def _specialize(source: str, definitions: dict[str, list[str]]) -> dict[str, str
             if kind != "if":
                 if not _NAME.fullmatch(expr):
                     raise _Unsupported
-                expr = ("!" if kind == "ifndef" else "") + expr
-            branch = _condition(expr, flags, active)
+                expr = ("!" if kind == "ifndef" else "") + f"defined({expr})"
+            branch = _condition(expr, flags, integers, active)
             stack.append((active, active - branch))
             active = branch
         elif kind in ("elif", "else", "endif") and stack:
@@ -119,10 +153,13 @@ def _specialize(source: str, definitions: dict[str, list[str]]) -> dict[str, str
                 active = available
                 stack.append((parent, None))
             else:
-                active = _condition(expr, flags, available)
+                active = _condition(expr, flags, integers, available)
                 stack.append((parent, available - active))
         elif kind == "define" and re.fullmatch(r"[a-zA-Z_]\w*\s+1", expr):
-            flags[expr.split()[0]].update(active)
+            name = expr.split()[0]
+            flags[name].update(active)
+            if name in integers:
+                integers[name].update(dict.fromkeys(active, 1))
             emit(match[0])
         else:
             raise _Unsupported
@@ -136,13 +173,17 @@ def _specialize(source: str, definitions: dict[str, list[str]]) -> dict[str, str
 
 
 def specialize_features(source: str, definitions: dict[str, list[str]]) -> dict[str, str]:
-    """Keep valued permutations intact, including in a single-selector build."""
-    boolean = {
+    """Leave other value syntax, such as hex, octal and expressions, to FXC."""
+    def supported(token: str) -> bool:
+        name, sep, value = token.partition("=")
+        return bool(_NAME.fullmatch(name) and (not sep or _DECIMAL.fullmatch(value)))
+
+    supported_definitions = {
         key: tokens for key, tokens in definitions.items()
-        if all(_NAME.fullmatch(name) for name in tokens)
+        if all(supported(token) for token in tokens)
     }
     try:
-        active = _specialize(source, boolean)
+        active = _specialize(source, supported_definitions)
     except _Unsupported:
         return dict.fromkeys(definitions, source)
     return {key: active.get(key, source) for key in definitions}
