@@ -776,6 +776,7 @@ std::string feature_level_name(D3D_FEATURE_LEVEL level) {
 #include "deferred_fixture.h"
 #include "indirect_fixture.h"
 #include "atmosphere_fixture.h"
+#include "volumetric_fixture.h"
 
 class Runner {
 public:
@@ -1009,103 +1010,10 @@ public:
             cookie[4] = 0.05f;
             cookie[5] = (case_index & 2u) != 0 ? 0.2f : 0.05f;
             cookie[6] = 0.35f;
-        } else if (profile == ConstantProfile::volumetric_cluster) {
-            const uint32_t one = 1;
-            std::memcpy(&constants[1 * 4 + 0], &one, sizeof(one));
-            constants[3 * 4 + 0] = 1.0f;
-            constants[3 * 4 + 1] = 1.0f;
-            constants[3 * 4 + 2] = 1.0f;
-            constants[3 * 4 + 3] = 1.0f;
-            constants[4 * 4 + 0] = 1.0f;
-            constants[4 * 4 + 1] = 1.0f;
-            constants[4 * 4 + 2] = 1.0f;
-            constants[5 * 4 + 0] = 1.0f;
-            constants[5 * 4 + 1] = 1.0f;
-            constants[5 * 4 + 2] = 16.0f;
-            constants[5 * 4 + 3] = 16.0f;
-            constants[6 * 4 + 0] = 1.0f / 16.0f;
-            constants[6 * 4 + 1] = 1.0f / 16.0f;
-            constants[6 * 4 + 2] = 100.0f;
-            constants[6 * 4 + 3] = 1.0f;
-        } else if (profile == ConstantProfile::volumetric_lights) {
-            SplitMix64 random{
-                options_.seed ^ (static_cast<uint64_t>(case_index) << 32)};
-            const uint32_t scenario = case_index % 8;
-            const auto set_uint = [&](size_t offset, uint32_t value) {
-                std::memcpy(&constants[offset], &value, sizeof(value));
-            };
-            const auto initialize_sphere = [&](uint32_t index) {
-                float* light = constants.data() + index * 12;
-                light[0] = 0.15f * (random.unit() - 0.5f);
-                light[1] = 0.15f * (random.unit() - 0.5f);
-                light[2] = -1.0f;
-                light[3] = 0.13f;
-                set_uint(index * 12 + 4, 0xff906000u);
-                light[5] = 1.0f;
-                light[6] = 2.0f;
-                light[7] = 2.0f;
-                light[8] = 1.6f;
-                light[9] = 1.6f;
-            };
-            const auto initialize_cone = [&](uint32_t index) {
-                // Reflection reports packoffset(c765), measured in 16-byte
-                // registers; the fixture storage below is float-addressed.
-                constexpr size_t cone_float_offset = 765 * 4;
-                float* light = constants.data() + (cone_float_offset + index * 40);
-                light[0] = 0.0f;
-                light[1] = 0.0f;
-                light[2] = -0.7f;
-                light[3] = 0.1f;
-                light[4] = 0.0f;
-                light[5] = 0.0f;
-                light[6] = 1.0f;
-                light[7] = 1.0f;
-                light[8] = 20.0f;
-                light[9] = 0.1f;
-                light[10] = 1.0f;
-                light[11] = 20.0f;
-                uint32_t flags = 0xff906000u;
-                if (scenario == 5 || scenario == 6 || scenario == 7) {
-                    flags |= 0x10u;
-                }
-                set_uint(cone_float_offset + index * 40 + 12, flags);
-                light[13] = 1.0f;
-                light[14] = 0.0f;
-                light[15] = 2.0f;
-                light[16] = 2.0f;
-                light[17] = 0.25f;
-                light[18] = -1.0f;
-                light[19] = 1.0f;
-                light[20] = 1.0f;
-                light[25] = 1.0f;
-                light[30] = 1.0f;
-                light[35] = 1.0f;
-                light[36] = 0.0f;
-                light[37] = 0.0f;
-                light[38] = scenario == 6 || scenario == 7 ? 0.25f : 0.0f;
-                light[39] = 0.15f;
-            };
-            initialize_sphere(0);
-            initialize_sphere(1);
-            initialize_sphere(32);
-            initialize_cone(0);
-            initialize_cone(1);
-            initialize_cone(32);
-        } else if (profile == ConstantProfile::volumetric_frame) {
-            SplitMix64 random{
-                options_.seed ^ (static_cast<uint64_t>(case_index) << 32)};
-            constants[7 * 4 + 0] = random.unit();
-            constants[8 * 4 + 2] = 0.8f + random.unit() * 0.2f;
-            constants[51 * 4 + 3] = random.unit();
-            constants[52 * 4 + 0] = random.unit() * 0.25f;
-            constants[52 * 4 + 1] = random.unit() * 0.25f;
-            constants[52 * 4 + 2] = random.unit() * 0.25f;
-            constants[52 * 4 + 3] = 0.5f;
-            constants[53 * 4 + 0] = 0.08f;
-            constants[53 * 4 + 1] = 0.08f;
-            constants[53 * 4 + 2] = 0.08f;
-            constants[53 * 4 + 3] = 1.0f;
-            constants[54 * 4 + 0] = 1.0f;
+        } else if (profile == ConstantProfile::volumetric_cluster
+                   || profile == ConstantProfile::volumetric_lights
+                   || profile == ConstantProfile::volumetric_frame) {
+            set_volumetric_constants(constants.data(), binding, case_index, options_);
         } else if (profile == ConstantProfile::ao) {
             set_ao_settings(constants.data(), case_index, options_);
         } else if (profile == ConstantProfile::color_grade) {
@@ -1355,6 +1263,8 @@ public:
             set_sky_projection(constants.data(), case_index);
         } else if (options_.fixture == "godrays" && binding.slot == 5) {
             set_shaft_projection(constants.data(), case_index);
+        } else if (options_.fixture == "volumetric" && binding.slot == 5) {
+            set_volumetric_projection(constants.data(), case_index, options_);
         } else if (options_.fixture == "composition") {
             set_composition_constants(constants.data(), binding, case_index);
         } else if (options_.fixture == "indirect-temporal") {
@@ -1777,6 +1687,10 @@ private:
             if (options_.fixture == "probe" && (binding.slot == 2 || binding.slot == 11)) {
                 sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR;
                 sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR;
+            } else if (options_.fixture == "volumetric" && binding.slot == 3) {
+                sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+                sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+                sampler_description.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
             } else if (is_mesh_material(options_) || is_deferred_light(options_)
                        || is_sky_pass(options_) || options_.fixture == "godrays"
                        || options_.fixture == "composition") {
@@ -2179,15 +2093,10 @@ int main(int argc, char** argv) {
                     pattern = options.fixture;
                     fill_temporal_texture(inputs[resource], index, options.textures[resource].slot, options);
                 }
-                if (volumetric_fixture && options.textures[resource].slot == 0) {
-                    // The shader reads mip 2 as linear view-space depth. Keep
-                    // it beyond both cone roots so medium and high marches run.
-                    for (size_t component = 0;
-                         component < inputs[resource].size(); component += 4) {
-                        inputs[resource][component] = 4.0f
-                            + static_cast<float>((component / 4 + index) % 17)
-                                * (1.0f / 16.0f);
-                    }
+                if (volumetric_fixture) {
+                    pattern = "volumetric";
+                    fill_volumetric_texture(
+                        inputs[resource], index, options.textures[resource].slot, options);
                 }
                 if (options.fixture == "ssgi-cascade" && index % 16u == 15u) {
                     const uint32_t slot = options.textures[resource].slot;
@@ -2221,27 +2130,7 @@ int main(int argc, char** argv) {
                 if (profile == StructuredInputProfile::zero) {
                     std::fill(values.begin(), values.end(), 0u);
                 } else if (profile == StructuredInputProfile::volumetric) {
-                    std::fill(values.begin(), values.end(), 0u);
-                    if (values.size() < 17) {
-                        throw std::runtime_error(
-                            "volumetric structured input needs 17 uint elements");
-                    }
-                    switch (index % 8) {
-                    case 1: values[0] = 0x001u; values[1] = 0x2u; break;
-                    case 2: values[0] = 0x100u; values[9] = 0x1u; break;
-                    case 3:
-                        values[0] = 0x101u; values[1] = 0x1u; values[9] = 0x1u;
-                        break;
-                    case 4: values[0] = 0x002u; values[2] = 0x1u; break;
-                    case 5: values[0] = 0x200u; values[10] = 0x1u; break;
-                    case 6:
-                        values[0] = 0x202u; values[2] = 0x1u; values[10] = 0x1u;
-                        break;
-                    case 7:
-                        values[0] = 0x101u; values[1] = 0x3u; values[9] = 0x3u;
-                        break;
-                    default: break;
-                    }
+                    fill_volumetric_grid(values, index, options);
                 } else if (profile == StructuredInputProfile::main_light) {
                     std::fill(values.begin(), values.end(), 0u);
                     if (values.size() < 33) {

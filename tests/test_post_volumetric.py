@@ -1,7 +1,7 @@
 from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.gpu_fuzz import VERTEX_HARNESSES
 from shader_toolchain.recipes.common import asset
-from shader_toolchain.recipes.post_volumetric import ABI_INCLUDES
+from shader_toolchain.recipes.post_volumetric import VOLUMETRIC
 from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
 
@@ -13,7 +13,12 @@ def test_volumetric_asset_is_structural_shared_hlsl() -> None:
     assert "IntersectConeVolume" in source
     assert "float4 pixelAndClusterState" not in source
     assert "SM_SELECT" not in source
-    assert len(ABI_INCLUDES) == 5
+    assert set(VOLUMETRIC.constants) == {0, 1, 5, 9, 12}
+    assert VOLUMETRIC.mips == {"tHzb": 3, "taCookies": 6, "tTemporalHzb": 3}
+    assert VOLUMETRIC.structured == {1: (4 * 17, "volumetric")}
+    assert "uint2(cb_cluster.vVoxelDims.xy * screenUv)" in source
+    assert "uint2(float2(cb_vuViewportSize) * screenUv)" in source
+    assert source.count("MarchBounds(ray, ") == 2
     for branch in (
         "cone_mask",
         "cone_intersection",

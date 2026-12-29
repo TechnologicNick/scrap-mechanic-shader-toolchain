@@ -410,6 +410,23 @@ POST_COMPOSITION_PROBES = [
     ("depth history", "SM_SHADER_2A022B2646350723", "min(0.5, glow * 0.5)", "0.0"),
 ]
 
+POST_VOLUMETRIC_PROBES = [
+    ("history reprojection", "SM_SHADER_9D5318B536BEEB75",
+     "previousNdc * float2(0.5, -0.5)", "-previousNdc * float2(0.5, -0.5)"),
+    ("rejected history", "SM_SHADER_74E3B84C4F3956F0",
+     "(cameraWeight * depthWeight - error)", "(cameraWeight * depthWeight + error)"),
+    ("tile selection", "SM_SHADER_9D5318B536BEEB75",
+     "cb_cluster.vVoxelDims.xy * screenUv", "cb_cluster.vVoxelDims.xy * screenUv.yx"),
+    ("sphere falloff", "SM_SHADER_74E3B84C4F3956F0", "cb_arrSphere[id].fRcpMaxRadius", "0.0"),
+    ("second sphere group", "SM_SHADER_9D5318B536BEEB75", "header & 0xff;", "header & 0x01;"),
+    ("second cone group", "SM_SHADER_74E3B84C4F3956F0", "header & 0xff00", "header & 0x0100"),
+    ("cookie layer", "SM_SHADER_74E3B84C4F3956F0", "float3(uv, cookie)", "float3(uv, 0)"),
+    ("cone shadow", "SM_SHADER_9D5318B536BEEB75", "fFade + visibility", "fFade + 1.0"),
+    ("noise phase", "SM_SHADER_9D5318B536BEEB75", "cb_fTime * 20.0", "cb_fTime * 10.0"),
+    ("step length", "SM_SHADER_74E3B84C4F3956F0", "quality * 0.6", "quality * 0.3"),
+    ("HDR response", "SM_SHADER_9D5318B536BEEB75", "cb_hdr.fPow", "1.0"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -428,6 +445,7 @@ PROBES = {
     "post_clouds": POST_CLOUDS_PROBES,
     "post_godrays": POST_GODRAYS_PROBES,
     "post_composition": POST_COMPOSITION_PROBES,
+    "post_volumetric": POST_VOLUMETRIC_PROBES,
 }
 
 

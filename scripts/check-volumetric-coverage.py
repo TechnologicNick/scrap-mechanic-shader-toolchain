@@ -24,6 +24,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("corpus", type=Path)
     parser.add_argument("--cases", type=int, default=256)
+    parser.add_argument("--warp", action="store_true")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
 
@@ -48,6 +49,8 @@ def main() -> int:
                     source_name="post_volumetric",
                     pixel_selector=selector,
                     cases=args.cases,
+                    warp=args.warp,
+                    manifest=manifest,
                     verify_corpus=False,
                     failure_dir=Path(failure_root) / selector / branch,
                     source_replacements={marker: f"{marker}\n    {statement}"},
