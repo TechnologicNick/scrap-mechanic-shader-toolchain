@@ -1,10 +1,12 @@
-#include "include/compute_tile.hlsl"
-
+// SM_BINDINGS_BEGIN
 Texture2D<float2> tNormalIn : register(t0);
 RWTexture2D<float2> tOut0 : register(u0);
 RWTexture2D<float2> tOut1 : register(u1);
 RWTexture2D<float2> tOut2 : register(u2);
 RWTexture2D<float2> tOut3 : register(u3);
+// SM_BINDINGS_END
+
+#include "include/compute_tile.hlsl"
 
 groupshared float3 groupNormals[1024];
 

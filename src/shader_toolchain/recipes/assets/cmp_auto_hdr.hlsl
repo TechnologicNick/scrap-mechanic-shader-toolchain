@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 #include "include/auto_hdr_abi.hlsl"
 
 struct HDRSetting
@@ -40,6 +41,7 @@ cbuffer cb : register(b0)
 
 RWStructuredBuffer<uint> sbHDRFeedback : register(u0);
 RWStructuredBuffer<HDRSetting> sbHDRSetting : register(u1);
+// SM_BINDINGS_END
 
 static const float adaptationRate = (1.0 / 75.0);
 

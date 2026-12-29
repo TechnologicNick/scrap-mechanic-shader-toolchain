@@ -1,4 +1,4 @@
-#include "include/compute_tile.hlsl"
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 
 struct BoundsFeedbackBuffer
@@ -23,6 +23,9 @@ RWStructuredBuffer<BoundsFeedbackBuffer> bounds : register(u0);
 #if defined(CS_Y_NEG_5)
 RWStructuredBuffer<BoundsFeedbackBuffer> stagedBounds : register(u1);
 #endif
+// SM_BINDINGS_END
+
+#include "include/compute_tile.hlsl"
 
 groupshared float tileExtrema[1024];
 

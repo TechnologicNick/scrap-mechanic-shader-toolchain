@@ -107,3 +107,36 @@ def test_slicing_requires_opt_in_and_understood_layouts() -> None:
         source.replace("// SM_BINDINGS_END", "// SM_BINDINGS_BEGIN"),
     ):
         assert slice_entry_point(variant) == variant
+
+
+def test_compute_entry_keeps_the_whole_uav_record_and_live_group_storage():
+    source = """\
+// SM_ENTRY_POINTS mainCS
+// SM_BINDINGS_BEGIN
+struct Info { uint count; };
+struct Particle { float3 pos; Info state; };
+struct Unused { uint other; };
+RWStructuredBuffer<Particle> particles : register(u0);
+RWStructuredBuffer<Unused> extra : register(u1);
+RWTexture2D<float2> velocities : register(u2);
+// SM_BINDINGS_END
+groupshared uint totals[2 * SIZE];
+groupshared float stale[32];
+static uint flags[2] = {0, 0};
+void UnusedPass() { extra[0].other = 1; }
+[numthreads(SIZE, 1, 1)]
+void mainCS(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    totals[i] = particles[i].state.count;
+    GroupMemoryBarrierWithGroupSync();
+    flags[i & 1] = totals[i] + 1;
+    velocities[id.xy] = float2(flags[i & 1], 0);
+}
+"""
+    sliced = slice_entry_point(source)
+    for symbol in ("struct Info", "struct Particle", "particles", "velocities", "totals", "flags"):
+        assert symbol in sliced
+    for symbol in ("Unused", "extra", "stale"):
+        assert symbol not in sliced
+    assert D3DCompiler().compile("#define SIZE 4\n" + sliced, "mainCS", "cs_5_0")

@@ -19,13 +19,20 @@ _COMMENT = re.compile(r"//[^\n]*")
 _IDENTIFIER = re.compile(r"\b[A-Za-z_]\w*")
 _BOUNDARY = re.compile(r"#.*|[{};]")
 _RESOURCE = re.compile(
-    r"(?:Sampler\w*|Texture\w*|StructuredBuffer)(?:<\w+>)?\s+(\w+)"
-    r"\s*:\s*register\([st]\d+\)\s*;"
+    r"(?:Sampler\w*|(?:RW)?(?:Texture\w*|StructuredBuffer))(?:<\w+>)?\s+(\w+)"
+    r"\s*:\s*register\([stu]\d+\)\s*;"
 )
-_FIELD = re.compile(r"\w+\s+(\w+)(?:\[\d+\])?\s*:\s*packoffset\(c\d+(?:\.\w+)?\)")
-_CONSTANT = re.compile(
-    r"static\s+const\s+\w+\s+(\w+)(?:\[\w+\])?\s*=\s*(?:[^,;{}]+|\{[^{}]*\})\s*;"
+_FIELD = re.compile(
+    r"(?:struct\s+)?\w+\s+(\w+)(?:\[\d+\])?\s*:\s*packoffset\(c\d+(?:\.\w+)?\)"
 )
+_FUNCTION = re.compile(
+    r"(?:\[numthreads\(\s*\w+\s*,\s*\w+\s*,\s*\w+\s*\)\]\s*)?\w+\s+(\w+)\s*\("
+)
+_STATIC = re.compile(
+    r"static\s+(?:const\s+)?\w+\s+(\w+)(?:\[\w+\])?\s*=\s*(?:[^,;{}]+|\{[^{}]*\})\s*;"
+)
+_GROUP = re.compile(r"groupshared\s+\w+\s+(\w+)(?:\[[\w *+]+\])?\s*;")
+_RECORD = re.compile(r"struct\s+(\w+)\s*\{.+\}\s*;", re.DOTALL)
 
 
 class _Unsupported(Exception):
@@ -65,6 +72,8 @@ def _exports(declaration: str) -> frozenset[str]:
     resource = _RESOURCE.fullmatch(declaration)
     if resource:
         return frozenset([resource[1]])
+    if record := _RECORD.fullmatch(declaration):
+        return frozenset([record[1]])
     buffer = re.fullmatch(
         r"cbuffer\s+(\w+)\s*(?::\s*register\(b\d+\))?\s*\{(.*)\}", declaration, re.S
     )
@@ -72,6 +81,7 @@ def _exports(declaration: str) -> frozenset[str]:
         raise _Unsupported
     names = {buffer[1]}
     fields = buffer[2]
+    names.update(re.findall(r"\bstruct\s+(\w+)\s*\{", fields))
     # Anonymous nested struct members are scoped to their containing object.
     while "{" in fields:
         fields = re.sub(r"\{[^{}]*\}", "", fields)
@@ -88,15 +98,15 @@ def _reachable(body: str, entries: set[str]) -> tuple[str, set[str]]:
     dependencies: dict[str, set[str]] = {}
     functions = set()
     for source, code in _declarations(body):
-        if function := re.match(r"\w+\s+(\w+)\s*\(", code):
+        if function := _FUNCTION.match(code):
             name = function[1]
             functions.add(name)
         elif other := re.match(r"(?:struct|#define)\s+(\w+)\b", code):
             name = other[1]
         elif alias := re.fullmatch(r"typedef\s+\w+\s+(\w+)\s*;", code):
             name = alias[1]
-        elif constant := _CONSTANT.fullmatch(code):
-            name = constant[1]
+        elif variable := _STATIC.fullmatch(code) or _GROUP.fullmatch(code):
+            name = variable[1]
         else:
             raise _Unsupported
         declarations.append((name, source))
@@ -128,10 +138,16 @@ def slice_entry_point(source: str) -> str:
         if any(not code.startswith("#define") for _, code in _declarations(before)):
             return source
         body, live = _reachable(body, set(entries[0].split()))
-        bindings = [
-            text for text, code in _declarations(header) if not _exports(code).isdisjoint(live)
-        ]
+        # A structured UAV can reference a record type which itself contains
+        # other records. HLSL declares each type before use, so a backwards
+        # walk finds the transitive layout even when mainCS names only the UAV.
+        bindings = []
+        for text, code in reversed(list(_declarations(header))):
+            if not _exports(code).isdisjoint(live):
+                bindings.append(text)
+                if code.startswith(("struct ", "StructuredBuffer", "RWStructuredBuffer")):
+                    live.update(_IDENTIFIER.findall(code))
     except _Unsupported:
         return source
-    header = "\n\n".join(bindings)
+    header = "\n\n".join(reversed(bindings))
     return f"{before}{BINDINGS_BEGIN}\n{header}\n{BINDINGS_END}\n\n{body}\n"

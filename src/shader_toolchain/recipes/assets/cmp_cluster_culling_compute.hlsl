@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 cbuffer Cluster : register(b0)
 {
     struct
@@ -35,6 +36,7 @@ cbuffer ClusterCulling : register(b1)
 }
 
 RWStructuredBuffer<uint> clusteredLightIds : register(u0);
+// SM_BINDINGS_END
 
 static const uint CLUSTER_RECORD_WORDS = 33;
 static const uint MASK_WORDS = 8;

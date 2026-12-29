@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 #if defined(EASU)
 #include "include/post_fxaa_abi.hlsl"
 #endif
@@ -24,6 +25,7 @@ Texture2D<AH4> inputTexture : register(t0);
 Texture2D<float4> inputTexture : register(t0);
 #endif
 RWTexture2D<float4> outputTexture : register(u0);
+// SM_BINDINGS_END
 
 #if defined(EASU)
 #if defined(HALF)

@@ -1,4 +1,4 @@
-#include "include/compute_tile.hlsl"
+// SM_BINDINGS_BEGIN
 #include "include/post_fxaa_abi.hlsl"
 
 cbuffer cb : register(b0)
@@ -77,6 +77,9 @@ RWTexture2D<float> tAoDepth2 : register(u6);
 #if HDR || SHADOW_FEEDBACK
 RWStructuredBuffer<uint> sbFeedback : register(u7);
 #endif
+// SM_BINDINGS_END
+
+#include "include/compute_tile.hlsl"
 
 groupshared float sharedDepth[256];
 #if HDR

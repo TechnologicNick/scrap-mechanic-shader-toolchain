@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 #include "include/reflection_info_abi.hlsl"
 
 struct Bounds
@@ -36,6 +37,7 @@ struct ReflectionProps
 
 StructuredBuffer<Bounds> sbBounds : register(t0);
 RWStructuredBuffer<ReflectionProps> sbProps : register(u0);
+// SM_BINDINGS_END
 
 float LargestExtent(float3 extent)
 {

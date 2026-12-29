@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 cbuffer Cluster : register(b0)
 {
     struct
@@ -30,6 +31,7 @@ cbuffer Cluster : register(b0)
 
 StructuredBuffer<uint> voxelLightIds : register(t0);
 RWStructuredBuffer<uint> volumetricIds : register(u0);
+// SM_BINDINGS_END
 
 [numthreads(64, 1, 1)]
 void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)

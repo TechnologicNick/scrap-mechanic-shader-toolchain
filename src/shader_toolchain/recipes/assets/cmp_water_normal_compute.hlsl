@@ -1,7 +1,9 @@
+// SM_BINDINGS_BEGIN
 #include "include/water_params.hlsl"
 
 Texture2D<float> heightField : register(t0);
 RWTexture2D<float2> encodedNormals : register(u0);
+// SM_BINDINGS_END
 
 static const uint wrapMask = SIZE - 1;
 

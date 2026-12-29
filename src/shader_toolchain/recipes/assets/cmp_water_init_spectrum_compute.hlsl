@@ -1,6 +1,8 @@
+// SM_BINDINGS_BEGIN
 #include "include/water_params.hlsl"
 
 RWTexture2D<float2> initialSpectrum : register(u0);
+// SM_BINDINGS_END
 
 uint PermuteRandom(uint state)
 {

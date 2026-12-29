@@ -1,3 +1,4 @@
+// SM_BINDINGS_BEGIN
 #if HORIZONTAL
 #include "include/water_params.hlsl"
 #endif
@@ -8,6 +9,7 @@ RWTexture2D<float2> transformedSpectrum : register(u0);
 #else
 RWTexture2D<float> heightField : register(u0);
 #endif
+// SM_BINDINGS_END
 
 groupshared float2 fftValues[2 * SIZE];
 
