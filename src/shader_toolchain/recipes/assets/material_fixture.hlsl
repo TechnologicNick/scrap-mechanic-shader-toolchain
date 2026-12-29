@@ -1,6 +1,6 @@
 // Feed the exact varying layout of the tested pixel permutation.
-// b13 belongs to this test vertex shader alone.
-cbuffer Fixture : register(b13) { float4 probe; }
+// b3 belongs to this test vertex shader alone.
+cbuffer Fixture : register(b3) { float4 probe; }
 
 MaterialVaryings harnessVS(uint vertexId : SV_VertexID)
 {

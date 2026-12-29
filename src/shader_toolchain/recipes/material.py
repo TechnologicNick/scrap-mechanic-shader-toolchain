@@ -47,14 +47,16 @@ def material_source(staging: Path, source_name: str, definitions: dict[str, list
         ensure_asset_include(staging, name + ".hlsl")
         return f'#include "include/{name}.hlsl"'
 
-    lines = [
-        FEATURE_MARKER,
+    lines = [FEATURE_MARKER]
+    if source_name != "main_part":
+        lines.append(f"#define SM_{source_name.removeprefix('main_').upper()} 1")
+    lines.extend([
         f'#include "include/{header}"',
         include("material_varyings"),
         "",
         "#if VERTEX_SHADER",
         include("material_vertex"),
-    ]
+    ])
     if any("VS_LASER_DISPLACEMENT" in flags for flags in definitions.values()):
         lines.extend([
             "#if VS_LASER_DISPLACEMENT",

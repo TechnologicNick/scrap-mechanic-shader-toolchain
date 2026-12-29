@@ -1,4 +1,4 @@
-#if PS_PERM_PREVIEW || (SM_SURFACE && (PS_GLASS || PS_GLASS_OPAQUE))
+#if PS_PERM_PREVIEW || (SM_SURFACE && !PS_PERM_CHARACTER_ICON && (PS_GLASS || PS_GLASS_OPAQUE))
 float3 DirectionalColor(float nDotL, float distance, float occlusion, float visibility)
 {
     float angle = nDotL * 0.5 + 0.5;
@@ -92,7 +92,7 @@ float SurfaceHighlight(MaterialSurface surface, float3 view, float3 light, float
 
 #endif
 
-#if (PS_PERM_PREVIEW && PS_ASG_TEX && !PS_GLASS_OPAQUE) || PS_REFLECTION_SINGLE || PS_REFLECTION_MULTI || SM_SIMPLE_OPAQUE_GLASS
+#if (PS_PERM_PREVIEW && PS_ASG_TEX && !PS_GLASS_OPAQUE) || (PS_PERM_CHARACTER_ICON && (PS_ASG_TEX || PS_AGS_TEX)) || PS_REFLECTION_SINGLE || PS_REFLECTION_MULTI || SM_SIMPLE_OPAQUE_GLASS
 float2 ProbeUv(float3 direction)
 {
     float l1 = abs(direction.x) + abs(direction.y) + abs(direction.z);

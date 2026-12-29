@@ -11,7 +11,7 @@ void commonPS(MaterialVaryings input)
 float4 commonPS(MaterialVaryings input) : SV_Target0
 {
     TestCoverage(input);
-    return input.color;
+    return MaterialTint(input);
 }
 #elif PS_PERM_WIREFRAME
 float4 commonPS(MaterialVaryings input) : SV_Target0
@@ -41,6 +41,11 @@ float4 commonPS(MaterialVaryings input) : SV_Target0
 float4 commonPS(MaterialVaryings input) : SV_Target0
 {
     return VisualizeMaterial(input);
+}
+#elif PS_PERM_CHARACTER_ICON
+float4 commonPS(MaterialVaryings input) : SV_Target0
+{
+    return CharacterIcon(input);
 }
 #elif PS_PERM_PREVIEW
 float4 commonPS(MaterialVaryings input) : SV_Target0

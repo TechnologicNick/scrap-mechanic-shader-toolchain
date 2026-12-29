@@ -1136,7 +1136,7 @@ def fuzz_semantic_shader(
             "bloom", "ao", "fsr-easu", "fsr-rcas", "index", "auto-hdr",
             "cloud", "cluster-culling",
             "hzb", "godrays", "volumetric-cluster", "volumetric-lights",
-            "volumetric-frame", "material", "material-laser",
+            "volumetric-frame", "material", "material-laser", "material-color",
         )
         for binding in constant_buffers
     ):

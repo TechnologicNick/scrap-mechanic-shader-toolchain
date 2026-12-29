@@ -15,7 +15,7 @@ from shader_toolchain.reconstruct import ToolchainError, verify_output
 WATER = "SM_SHADER_8ABE50753A1BB4A9"
 GLASS = "SM_SHADER_B54EBA9AC12E4101"
 REFRACTING_GLASS = "SM_SHADER_BBB9C071B5F3E290"
-PROBES = [
+PART_PROBES = [
     ("third pose", "SM_SHADER_353C0AD07B4CB6C0",
      "(vertex.posePosition2 - vertex.position) * weights.z", "float3(0, 0, 0)"),
     ("skin weights", "SM_SHADER_1442067643B60FA6",
@@ -61,13 +61,30 @@ PROBES = [
      "reflection += IndirectLight(input.screen.xy)", "reflection += 0.0 * IndirectLight(input.screen.xy)"),
 ]
 
+ICON = "SM_SHADER_AF4DBB990F9F4BC9"
+CHARACTER_PROBES = [
+    ("skinned pose", "SM_SHADER_504CC0271B230977",
+     "float blend = cb_vInstancePoseWeights.x;", "float blend = 0.0;"),
+    ("icon diffuse", ICON, "return float4(surface.albedo, alpha);", "return 0.0;"),
+    ("icon normal", ICON, "return float4(surface.normal, alpha);", "return 0.0;"),
+    ("icon lighting", ICON, "return float4(PreviewColor(color), alpha);", "return 0.0;"),
+    ("skin palette", "SM_SHADER_3934BE01075C47B9",
+     "cb_profiles.arrSkin[vPaletteIndices.x].vSkinColor.rgb", "cb_profiles.arrSkin[0].vSkinColor.rgb"),
+    ("subdermal light", "SM_SHADER_C949815EBCCAA5E1",
+     "vSubdermalColor.rgb * thickness", "vSubdermalColor.rgb * 0.0"),
+    ("hair gradient", "SM_SHADER_92F36897D01F79CF",
+     "lerp(vGradientBegin.rgb, vGradientEnd.rgb, diffuse.r)", "vGradientBegin.rgb"),
+]
 
-def check(corpus: Path, manifest: dict, cases: int, warp: bool) -> list[dict]:
+PROBES = {"main_part": PART_PROBES, "main_character": CHARACTER_PROBES}
+
+
+def check(corpus: Path, manifest: dict, cases: int, warp: bool, module: str) -> list[dict]:
     checked = set()
     results = []
-    for label, selector, original, edit in PROBES:
+    for label, selector, original, edit in PROBES[module]:
         options = dict(
-            source_name="main_part", pixel_selector=selector, cases=cases, warp=warp,
+            source_name=module, pixel_selector=selector, cases=cases, warp=warp,
             verify_corpus=False, manifest=manifest,
         )
         if selector not in checked:
@@ -79,7 +96,7 @@ def check(corpus: Path, manifest: dict, cases: int, warp: bool) -> list[dict]:
         comparison = report["comparison"]
         reached = not comparison["passed"]
         results.append({
-            "selector": selector, "path": label, "reached": reached,
+            "module": module, "selector": selector, "path": label, "reached": reached,
             "first_case": comparison.get("failed_case"),
             "max_absolute_error": comparison["max_absolute_error"],
         })
@@ -91,12 +108,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path)
     parser.add_argument("--cases", type=int, default=64)
+    parser.add_argument("--module", choices=PROBES, action="append")
     parser.add_argument("--warp", action="store_true")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     verify_output(args.corpus, verify_hlsl_fingerprints=False)
     manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
-    results = check(args.corpus, manifest, args.cases, args.warp)
+    results = [
+        row for module in (args.module or PROBES)
+        for row in check(args.corpus, manifest, args.cases, args.warp, module)
+    ]
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")

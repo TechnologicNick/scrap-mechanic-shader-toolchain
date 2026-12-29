@@ -40,7 +40,7 @@ ForwardOutput LightCone(MaterialVaryings input, float3 albedo)
     float emission = cb_lightCone.fEmission * (color.r + color.g + color.b);
     float dark = 1.0 - (emission * farFade) * nearFade;
     float glow = 0.5 * max(0.0, 1.0 - dark * dark);
-    return WriteForward(color, glow, input.color.a);
+    return WriteForward(color, glow, MaterialTint(input).a);
 }
 #endif
 
@@ -53,7 +53,7 @@ ForwardOutput ShadeEffect(MaterialVaryings input)
 #if PS_HOLOGRAM
     return Hologram(input, diffuse);
 #else
-    float3 albedo = lerp(input.color.rgb, diffuse.rgb, diffuse.a);
+    float3 albedo = lerp(MaterialTint(input).rgb, diffuse.rgb, diffuse.a);
 #if LIGHT_CONE
     return LightCone(input, albedo);
 #else

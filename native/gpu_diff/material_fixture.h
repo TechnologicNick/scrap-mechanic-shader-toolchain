@@ -65,11 +65,14 @@ void set_material_constants(
         return;
     }
     if (binding.profile != ConstantProfile::material
-        && binding.profile != ConstantProfile::material_laser) return;
+        && binding.profile != ConstantProfile::material_laser
+        && binding.profile != ConstantProfile::material_color) return;
 
     const size_t count = binding.slot == 12 ? 574 * 4 : 128;
     for (size_t i = 0; i < count; ++i) values[i] = 0.05f + random.unit() * 0.9f;
-    if (binding.profile == ConstantProfile::material_laser) {
+    if (binding.profile == ConstantProfile::material_color) {
+        for (size_t i = 0; i < 4; ++i) set_uint(12 + i, (index + i) % 32);
+    } else if (binding.profile == ConstantProfile::material_laser) {
         values[10] = 0.25f + random.unit() * 2.0f;
         values[19] = 1.0f + random.unit() * 3.0f;
         values[28] = 1.0f + random.unit();
@@ -113,8 +116,10 @@ void set_material_constants(
             matrix[15] = 1.0f;
             values[43 * 4 + i] = float(i + 1);
         }
-    } else if (binding.slot == 13) {
+    } else if (binding.slot == 3) {
         values[0] = index % 2 ? 0.75f : 0.25f;
+    } else if (binding.slot == 13) {
+        set_uint(0, index % 3);  // Icon albedo, normal, combined lighting.
     }
 }
 

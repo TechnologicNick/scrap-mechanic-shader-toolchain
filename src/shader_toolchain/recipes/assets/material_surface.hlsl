@@ -153,7 +153,7 @@ float4 ReadDiffuse(MaterialVaryings input, float3 normal, float3 view)
 float4 ApplyLightCap(MaterialVaryings input, float3 normal, float3 view, float4 color)
 {
     float4 cap = tLightCap.Sample(LinearClampClamp_s, MaterialCapUv(normal, view));
-#if PS_LIGHT_CAP_MASKED
+#if PS_LIGHT_CAP_MASKED && !PS_GLOW_NEAR_FADE
     return lerp(float4(color.rgb, 0), cap, cap.a * color.a);
 #elif PS_GLOW_NEAR_FADE
     float distanceFade = saturate((2.0 - input.viewPosition.z) / 12.0);
@@ -182,7 +182,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     float4 asg = ReadAsg(input);
     surface.coverage = asg.r;
     surface.gloss = asg.g;
-    surface.glow = asg.b * input.color.a;
+    surface.glow = asg.b * MaterialTint(input).a;
     surface.specular = asg.a;
 #if PS_ALPHA_CUTOFF
     if (surface.coverage < 0.5)
@@ -192,7 +192,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     float4 ags = tAgs.SampleBias(LinearWrapWrap_s, input.uv.xy, cb_fMipBias);
     surface.specular = ags.b;
     surface.gloss = ags.g;
-    surface.glow = ags.a * input.color.a;
+    surface.glow = ags.a * MaterialTint(input).a;
 #else
     surface.specular = 0.0;
     surface.gloss = 0.0;
@@ -238,10 +238,19 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     surface.glow = 0.0;
 #endif
 #endif
-#if PS_NO_COLOR_BLEND
+#if PS_GRADIENT_MAP
+    surface.albedo = lerp(vGradientBegin.rgb, vGradientEnd.rgb, diffuse.r);
+#elif PS_NO_COLOR_BLEND
     surface.albedo = diffuse.rgb;
 #else
-    surface.albedo = lerp(input.color.rgb, diffuse.rgb, diffuse.a);
+    surface.albedo = lerp(MaterialTint(input).rgb, diffuse.rgb, diffuse.a);
+#endif
+#if PS_MATERIAL_SKIN
+    surface.albedo *= cb_profiles.arrSkin[vPaletteIndices.x].vSkinColor.rgb;
+#if PS_SHADER_QUALITY_LOW && PS_PERM_GBUFFER
+    float thickness = tThickness.Sample(LinearWrapWrap_s, input.uv.xy).r;
+    surface.albedo += (cb_profiles.arrSkin[vPaletteIndices.x].vSubdermalColor.rgb * thickness) * 1.2;
+#endif
 #endif
 #if PS_AGS_TEX
     surface.albedo *= 1.0 + ags.r;

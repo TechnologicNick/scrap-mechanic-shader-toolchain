@@ -91,8 +91,37 @@ def test_fixture_preserves_volume_textures_and_exercises_clustered_lights() -> N
     ]
     assert fixture["constant_buffers"] == [
         {"slot": 8, "profile": "main-light-lights"},
-        {"slot": 13, "profile": "material"},
+        {"slot": 3, "profile": "material"},
     ]
+
+
+def test_character_icon_keeps_all_three_passes_and_its_own_constant_slot() -> None:
+    declarations = """
+Texture2D<float4> tDif : register(t0);
+SamplerState LinearWrapWrap_s : register(s3);
+cbuffer CB_COLOR : register(b0) { float4 cb_vObjectColor; }
+cbuffer CB_PERFRAME : register(b12) { float cb_fMipBias; }
+cbuffer CB_PASS : register(b13) { uint4 vPass; float3 vLight0Color, vLight1Color; }
+"""
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
+    )
+    flags = [
+        "PIXEL_SHADER", "SM_CHARACTER", "PS_PERM_CHARACTER_ICON",
+        "TRANSFER_VIEW_POSITION", "TRANSFER_UV0", "TRANSFER_NORMAL",
+    ]
+    body = specialize_features(source, {"test": flags})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(body, "commonPS", "ps_5_0")
+    check_material_linkage(material_vertex(compiler, flags), code)
+    execution = material_execution({"stage": "pixel", "defines": flags}, code)
+    profiles = {b["slot"]: b["profile"] for b in execution["constant_buffers"]}
+    assert profiles == {0: "material-color", 3: "material", 12: "material", 13: "material"}
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    color = graph.format(trace.outputs["SV_TARGET0.x"], 7)
+    assert "cb13[0].x" in color and "cb0[0].x" in color
+    assert "NORMAL0.x" in color and "cb13[1].x" in color
 
 
 def test_reflection_prepass_writes_specular_and_gloss_from_different_lanes() -> None:

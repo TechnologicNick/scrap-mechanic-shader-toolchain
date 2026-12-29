@@ -73,7 +73,7 @@ float3 TangentNormal(MaterialVaryings input)
 
 float3 MaterialNormal(MaterialVaryings input)
 {
-#if PS_BEND_GBUFFER_NORMAL
+#if PS_BEND_GBUFFER_NORMAL && !PS_PERM_CHARACTER_ICON
     // Rebuild the decal basis from the normal already in the G-buffer.
     float2 xy = tGbufferNormal.Sample(PointClampClamp_s, input.screen.xy).xy * 2.0 - 1.0;
     float z = 1.0 - abs(xy.x) - abs(xy.y);

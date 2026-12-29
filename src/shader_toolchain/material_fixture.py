@@ -13,7 +13,7 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
     if shader["stage"] == "vertex":
         return {
             "kind": "mesh_vertex",
-            "fixture": "part-vertex",
+            "fixture": "mesh-vertex",
             "texture_slots": [], "constant_buffers": [], "samplers": [],
             "width": 1, "height": 1,
         }
@@ -28,14 +28,16 @@ def material_execution(shader: dict[str, Any], bytecode: bytes) -> dict[str, Any
         "Cluster": "main-light-cluster",
         "LightProps": "main-light-lights",
         "CB_LASER": "material-laser",
+        "CB_COLOR": "material-color",
     }
     buffers = [
         {"slot": r["bind_point"], "profile": profiles.get(r["name"], "material")}
         for r in resources if r["type"] == 0
     ]
-    if any(b["slot"] == 13 for b in buffers):
-        raise ValueError("material fixture b13 collides with pixel constants")
-    buffers.append({"slot": 13, "profile": "material"})
+    # CB_PASS occupies b13 during character portrait rendering.
+    if any(b["slot"] == 3 for b in buffers):
+        raise ValueError("material fixture b3 collides with pixel constants")
+    buffers.append({"slot": 3, "profile": "material"})
 
     outputs = sorted(abi["outputs"], key=lambda row: row["index"])
     depth = "PS_PERM_DEPTH" in shader["defines"]

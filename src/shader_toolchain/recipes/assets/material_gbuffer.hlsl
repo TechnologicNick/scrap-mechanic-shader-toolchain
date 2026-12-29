@@ -62,6 +62,10 @@ float4 PackMaterial(MaterialVaryings input, MaterialSurface surface)
     float2 direction = cb_profiles.arrHair[profile].vAnisotropicDirection;
     float orientation = AnisotropyAngle(input, surface.normal, direction);
     return float4(response, orientation, float(((profile & 31u) << 3) | 4u) / 255.0);
+#elif PS_MATERIAL_SKIN
+    float thickness = tThickness.Sample(LinearWrapWrap_s, input.uv.xy).r;
+    uint profile = vPaletteIndices.x;
+    return float4(response, thickness, float(((profile & 31u) << 3) | 3u) / 255.0);
 #elif PS_MATERIAL_FOILAGED
     return float4(response, input.occlusion, 1.0 / 255.0);
 #elif PS_MATERIAL_TRANSLUCENT

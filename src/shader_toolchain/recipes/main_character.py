@@ -9,6 +9,7 @@ from typing import Any
 from ..hlsl import module_variants
 from ..reflect import ShaderReflector
 from .common import emit_validated_module, rename_register_state
+from .material import apply_material_recipe
 
 
 SEMANTIC_PHASE_MAP = """
@@ -48,18 +49,6 @@ REGISTER_NAMES_BY_MODULE = {
         18: "transmissionState", 19: "directLightAccumulator",
         20: "forwardAndBehindState", 21: "gbufferAndPreviewState",
         22: "effectOutputState", 23: "assetScratch",
-    },
-    "main_character": {
-        0: "characterPositionState", 1: "skinWeightState",
-        2: "boneTransformState", 3: "viewProjectionState",
-        4: "normalAndTangentState", 5: "effectAnimationState",
-        6: "materialSampleState", 7: "profileMaterialState",
-        8: "clusterMaskState", 9: "lightIteratorState",
-        10: "lightGeometryState", 11: "attenuationAndCookieState",
-        12: "shadowState", 13: "reflectionAndRefractionState",
-        14: "forwardLightAccumulator", 15: "transmissionState",
-        16: "gbufferAndPreviewState", 17: "effectOutputState",
-        18: "characterScratch",
     },
 }
 
@@ -284,7 +273,7 @@ def apply_main_character_recipe(
     blobs: list[bytes],
     compiler: Any,
 ) -> dict[str, Any] | None:
-    return apply_character_material_recipe(
+    return apply_material_recipe(
         staging, records, blobs, compiler,
-        source_name="main_character", shader_count=177, pixel_count=138,
+        source_name="main_character", vertex_count=39, pixel_count=138,
     )
