@@ -1,4 +1,4 @@
-"""Run semantic pixel shaders against exact DXBC on a D3D11 device."""
+"""Run semantic shaders against exact DXBC on a D3D11 device."""
 
 from __future__ import annotations
 
@@ -767,6 +767,22 @@ def select_compute_shader(
     return shaders[0]
 
 
+def select_fuzz_shader(
+    manifest: dict[str, Any], source_name: str, selector: str | None
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Keep pixel selection as the default. Mesh capture requires a VS selector."""
+    for shader in manifest["shaders"]:
+        if shader["source_name"] != source_name or not shader.get("semantic_hlsl_path"):
+            continue
+        if shader["stage"] == "compute":
+            return None, select_compute_shader(manifest, source_name, selector)
+        if shader["stage"] == "vertex" and shader["selector"] == selector:
+            if shader.get("semantic_execution", {}).get("kind") != "mesh_vertex":
+                raise ToolchainError(f"{selector} has no vertex execution fixture")
+            return None, shader
+    return select_shader_pair(manifest, source_name, selector)
+
+
 def compile_semantic_shader(
     corpus: Path,
     manifest: dict[str, Any],
@@ -946,7 +962,7 @@ def fuzz_semantic_shader(
     verify_corpus: bool = True,
     source_replacements: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Compile a semantic pixel or compute shader and compare exact GPU output."""
+    """Compile a semantic shader and compare its output with the recovered DXBC."""
     if cases < 1 or width < 1 or height < 1:
         raise ToolchainError("cases, width, and height must be positive")
     if absolute_tolerance < 0 or relative_tolerance < 0:
@@ -956,20 +972,8 @@ def fuzz_semantic_shader(
     if verify_corpus:
         verify_output(corpus, verify_hlsl_fingerprints=False)
     manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
-    semantic_compute = [
-        shader
-        for shader in manifest["shaders"]
-        if shader["source_name"] == source_name
-        and shader["stage"] == "compute"
-        and shader.get("semantic_hlsl_path")
-    ]
-    if semantic_compute:
-        shader = select_compute_shader(manifest, source_name, pixel_selector)
-        vertex = None
-        shader_stage = "compute"
-    else:
-        vertex, shader = select_shader_pair(manifest, source_name, pixel_selector)
-        shader_stage = "pixel"
+    vertex, shader = select_fuzz_shader(manifest, source_name, pixel_selector)
+    shader_stage = shader["stage"]
     execution = shader.get("semantic_execution", {})
     fixture = str(execution.get("fixture", ""))
     absolute_tolerance = float(
@@ -1175,7 +1179,7 @@ def fuzz_semantic_shader(
         temporary_path = Path(temporary)
         candidate_path = Path(temporary) / "semantic.dxbc"
         candidate_path.write_bytes(candidate)
-        if shader_stage == "compute":
+        if shader_stage in ("compute", "vertex"):
             vertex_path = None
             vertex_selector = None
         elif vertex is None:
@@ -1202,7 +1206,7 @@ def fuzz_semantic_shader(
             dispatch_height=dispatch_height,
             absolute_tolerance=0.0,
             relative_tolerance=0.0,
-            ulp_tolerance=ulp_tolerance,
+            ulp_tolerance=0,
             texture_slots=texture_slots,
             texture_kinds=texture_kinds,
             texture_mips=texture_mips,
@@ -1308,6 +1312,15 @@ def fuzz_semantic_shader(
             else None
         ),
     }
+    if shader_stage == "vertex":
+        report["semantic_execution"] = {
+            "kind": "mesh_vertex",
+            "fixture": fixture,
+            "output": "stream",
+            "ulp_tolerance": ulp_tolerance,
+            "absolute_tolerance": absolute_tolerance,
+            "relative_tolerance": relative_tolerance,
+        }
     if failure_dir is not None and not comparison["passed"]:
         failure_dir.mkdir(parents=True, exist_ok=True)
         (failure_dir / "candidate.hlsl").write_text(

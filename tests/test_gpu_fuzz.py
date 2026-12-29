@@ -1,6 +1,6 @@
 import pytest
 
-from shader_toolchain.gpu_fuzz import select_compute_shader, select_shader_pair
+from shader_toolchain.gpu_fuzz import select_compute_shader, select_fuzz_shader, select_shader_pair
 from shader_toolchain.reconstruct import ToolchainError
 
 
@@ -32,6 +32,17 @@ def test_select_shader_pair_finds_semantic_pixel_and_vertex() -> None:
 
     assert vertex["selector"] == "SM_SHADER_VERTEX"
     assert pixel["selector"] == "SM_SHADER_PIXEL"
+
+
+def test_stream_output_is_opt_in_and_does_not_replace_the_pixel_fixture() -> None:
+    manifest = manifest_with_fxaa()
+    vertex, pixel = manifest["shaders"][:2]
+    vertex["semantic_hlsl_path"] = "semantic/post_fxaa.hlsl"
+    with pytest.raises(ToolchainError, match="no vertex execution fixture"):
+        select_fuzz_shader(manifest, "post_fxaa", vertex["selector"])
+    vertex["semantic_execution"] = {"kind": "mesh_vertex"}
+    assert select_fuzz_shader(manifest, "post_fxaa", vertex["selector"]) == (None, vertex)
+    assert select_fuzz_shader(manifest, "post_fxaa", None) == (vertex, pixel)
 
 
 def test_select_shader_pair_rejects_missing_semantic_pixel() -> None:

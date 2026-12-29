@@ -1,4 +1,5 @@
 #include <d3d11.h>
+#include <d3dcompiler.h>
 #include <dxgi.h>
 #include <wrl/client.h>
 
@@ -67,6 +68,7 @@ enum class TextureKind {
 };
 
 enum class ShaderStage {
+    vertex,
     pixel,
     compute,
 };
@@ -340,8 +342,10 @@ Options parse_options(int argc, char** argv) {
             const std::string stage = value();
             if (stage == "compute") {
                 options.stage = ShaderStage::compute;
+            } else if (stage == "vertex") {
+                options.stage = ShaderStage::vertex;
             } else if (stage != "pixel") {
-                throw std::runtime_error("stage must be pixel or compute");
+                throw std::runtime_error("stage must be vertex, pixel or compute");
             }
         } else if (name == "--fixture") {
             options.fixture = value();
@@ -758,9 +762,11 @@ public:
                 &context_),
             "D3D11CreateDevice");
         discover_adapter();
-        create_pipeline();
+        if (options.stage != ShaderStage::vertex) create_pipeline();
     }
 
+    ID3D11Device* device() const { return device_.Get(); }
+    ID3D11DeviceContext* context() const { return context_.Get(); }
     const std::string& adapter_name() const { return adapter_name_; }
     D3D_FEATURE_LEVEL feature_level() const { return feature_level_; }
 
@@ -2065,12 +2071,15 @@ void preserve_failure(
            << "}\n";
 }
 
+#include "vertex_stream.h"
+
 } // namespace
 
 int main(int argc, char** argv) {
     try {
         const Options options = parse_options(argc, argv);
         Runner runner(options);
+        if (options.stage == ShaderStage::vertex) return run_vertex_cases(options, runner);
         SplitMix64 random{options.seed};
         std::vector<std::vector<float>> inputs(
             options.textures.size());

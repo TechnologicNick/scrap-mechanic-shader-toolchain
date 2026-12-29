@@ -1,0 +1,300 @@
+// D3D11 stream output captures the actual VS results, including vertices that
+// clipping, interpolation, depth tests or pixel shader discard would hide.
+// Included inside gpu_diff's private namespace alongside the comparison helpers.
+
+struct VertexStream {
+    struct Field {
+        std::string label;
+        bool integer;
+    };
+
+    ID3D11Device* device;
+    ID3D11DeviceContext* context;
+    ComPtr<ID3D11ShaderReflection> reflection;
+    ComPtr<ID3D11Buffer> inputs, stream, staging;
+    std::vector<D3D11_INPUT_ELEMENT_DESC> layout;
+    std::vector<D3D11_SO_DECLARATION_ENTRY> outputs;
+    std::vector<Field> fields;
+    std::array<std::vector<float>, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT> blocks;
+    UINT input_stride = 0;
+    UINT output_stride = 0;
+    static constexpr UINT batch_size = 64;
+
+    ComPtr<ID3D11Buffer> buffer(UINT bytes, UINT bind) const {
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = bytes;
+        desc.BindFlags = bind;
+        desc.Usage = bind ? D3D11_USAGE_DEFAULT : D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = bind ? 0 : D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Buffer> result;
+        check(device->CreateBuffer(&desc, nullptr, &result), "CreateBuffer(vertex)");
+        return result;
+    }
+
+    VertexStream(const Runner& runner, const std::vector<uint8_t>& original)
+        : device(runner.device()), context(runner.context()) {
+        check(D3DReflect(original.data(), original.size(),
+                         IID_PPV_ARGS(&reflection)), "D3DReflect(vertex)");
+        D3D11_SHADER_DESC desc{};
+        check(reflection->GetDesc(&desc), "GetDesc(vertex)");
+        for (UINT i = 0; i < desc.InputParameters; ++i) {
+            D3D11_SIGNATURE_PARAMETER_DESC param{};
+            check(reflection->GetInputParameterDesc(i, &param), "GetInputParameterDesc");
+            if (param.SystemValueType != D3D_NAME_UNDEFINED) continue;
+            const auto format = param.ComponentType == D3D_REGISTER_COMPONENT_UINT32
+                ? DXGI_FORMAT_R32G32B32A32_UINT
+                : param.ComponentType == D3D_REGISTER_COMPONENT_SINT32
+                ? DXGI_FORMAT_R32G32B32A32_SINT : DXGI_FORMAT_R32G32B32A32_FLOAT;
+            layout.push_back({param.SemanticName, param.SemanticIndex, format,
+                0, input_stride, D3D11_INPUT_PER_VERTEX_DATA, 0});
+            input_stride += 16;
+        }
+        for (UINT i = 0; i < desc.OutputParameters; ++i) {
+            D3D11_SIGNATURE_PARAMETER_DESC param{};
+            check(reflection->GetOutputParameterDesc(i, &param), "GetOutputParameterDesc");
+            // StartComponent is relative to each semantic, even if it occupies
+            // the upper lanes of a shared output register in the DXBC.
+            BYTE count = 0;
+            for (BYTE mask = param.Mask; mask; mask >>= 1) count += mask & 1;
+            outputs.push_back({0, param.SemanticName, param.SemanticIndex, 0, count, 0});
+            for (BYTE lane = 0; lane < count; ++lane) {
+                fields.push_back({param.SemanticName + std::to_string(param.SemanticIndex)
+                    + "." + "xyzw"[lane], param.ComponentType != D3D_REGISTER_COMPONENT_FLOAT32});
+            }
+            output_stride += count * 4;
+        }
+        if (!input_stride || !output_stride) {
+            throw std::runtime_error("expected a mesh vertex shader");
+        }
+        inputs = buffer(input_stride * batch_size, D3D11_BIND_VERTEX_BUFFER);
+        stream = buffer(output_stride * batch_size, D3D11_BIND_STREAM_OUTPUT);
+        staging = buffer(output_stride * batch_size, 0);
+    }
+
+    struct Program {
+        ComPtr<ID3D11InputLayout> layout;
+        ComPtr<ID3D11VertexShader> vertex;
+        ComPtr<ID3D11GeometryShader> capture;
+    };
+
+    Program program(const std::vector<uint8_t>& code) const {
+        Program p;
+        check(device->CreateInputLayout(layout.data(), static_cast<UINT>(layout.size()),
+              code.data(), code.size(), &p.layout), "CreateInputLayout(vertex)");
+        check(device->CreateVertexShader(code.data(), code.size(), nullptr,
+              &p.vertex), "CreateVertexShader(vertex)");
+        // The VS blob itself supplies the stream signature. No generated GS or PS.
+        check(device->CreateGeometryShaderWithStreamOutput(
+            code.data(), code.size(), outputs.data(), static_cast<UINT>(outputs.size()),
+            &output_stride, 1, D3D11_SO_NO_RASTERIZED_STREAM, nullptr, &p.capture),
+            "CreateGeometryShaderWithStreamOutput(vertex)");
+        return p;
+    }
+
+    std::vector<float> draw(const Program& program, UINT count) const {
+        const UINT offset = 0;
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+        context->IASetInputLayout(program.layout.Get());
+        context->IASetVertexBuffers(0, 1, inputs.GetAddressOf(), &input_stride, &offset);
+        context->VSSetShader(program.vertex.Get(), nullptr, 0);
+        context->GSSetShader(program.capture.Get(), nullptr, 0);
+        context->SOSetTargets(1, stream.GetAddressOf(), &offset);
+        ComPtr<ID3D11Query> query;
+        const D3D11_QUERY_DESC query_desc{D3D11_QUERY_SO_STATISTICS, 0};
+        check(device->CreateQuery(&query_desc, &query), "CreateQuery(stream output)");
+        context->Begin(query.Get());
+        context->Draw(count, 0);
+        context->End(query.Get());
+        context->SOSetTargets(0, nullptr, nullptr);
+        context->CopyResource(staging.Get(), stream.Get());
+
+        std::vector<float> result(fields.size() * count);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), "Map(stream output)");
+        std::memcpy(result.data(), mapped.pData, result.size() * sizeof(float));
+        context->Unmap(staging.Get(), 0);
+        D3D11_QUERY_DATA_SO_STATISTICS stats{};
+        HRESULT status;
+        do {
+            status = context->GetData(query.Get(), &stats, sizeof(stats), 0);
+        } while (status == S_FALSE);
+        check(status, "GetData(stream output)");
+        if (stats.NumPrimitivesWritten != count || stats.PrimitivesStorageNeeded != count) {
+            throw std::runtime_error("incomplete vertex stream capture");
+        }
+        return result;
+    }
+
+    // One coherent constant set per batch. Only the original binding names
+    // determine the fixture, independent of how the lift spells the resources.
+    void constants(SplitMix64& random, UINT batch) {
+        D3D11_SHADER_DESC desc{};
+        check(reflection->GetDesc(&desc), "GetDesc(constants)");
+        for (UINT i = 0; i < desc.BoundResources; ++i) {
+            D3D11_SHADER_INPUT_BIND_DESC resource{};
+            check(reflection->GetResourceBindingDesc(i, &resource), "GetResourceBindingDesc");
+            if (resource.Type != D3D_SIT_CBUFFER) {
+                throw std::runtime_error("vertex fixture requires constant-buffer-only inputs");
+            }
+            D3D11_SHADER_BUFFER_DESC cb{};
+            check(reflection->GetConstantBufferByName(resource.Name)->GetDesc(&cb), "GetDesc(buffer)");
+            auto& data = blocks.at(resource.BindPoint);
+            data.resize(cb.Size / 4);
+            for (float& x : data) x = 0.125f + random.unit() * 0.75f;
+            const std::string name = resource.Name;
+            if (name == "CB_TRANSFORMS" || name == "CB_BONES" || name == "CB_PROJECTION") {
+                if (name == "CB_PROJECTION" && data.size() < 12 * 16)
+                    throw std::runtime_error("short mesh projection buffer");
+                const size_t matrices = name == "CB_PROJECTION" ? 12 : data.size() / 16;
+                for (size_t j = 0; j < matrices; ++j) {
+                    float* m = data.data() + j * 16;
+                    for (size_t k = 0; k < 16; ++k) {
+                        m[k] = (k % 5 == 0 ? 1.0f : 0.0f) + (random.unit() - 0.5f) * 0.2f;
+                    }
+                    m[3] = m[7] = m[11] = 0.0f;
+                    m[15] = 1.0f;
+                    for (size_t k = 12; k < 15; ++k) m[k] = random.unit() * 2.0f - 1.0f;
+                }
+                if (name == "CB_PROJECTION") {
+                    data[11] = -1.0f;
+                    data[11 * 4 + 2] = -12.0f;
+                }
+            } else if (name == "CB_PERFRAME") {
+                if (data.size() < 77 * 4) throw std::runtime_error("short mesh frame buffer");
+                data[7 * 4] = batch % 2 ? 2.0f + random.unit() * 12.0f : 3.14159265f;
+                data[9 * 4 + 3] = 0.0f;
+                for (size_t layer = 64; layer <= 71; layer += 7) {
+                    data[(layer + 2) * 4] = 4.0f;
+                    data[(layer + 2) * 4 + 1] = 0.0625f;
+                    data[(layer + 5) * 4 + 2] = -2.0f;
+                    data[(layer + 5) * 4 + 3] = 0.125f;
+                }
+            } else if (name == "CB_PICKING" || name == "CB_PAINT_PALETTE") {
+                for (float& x : data) {
+                    const uint32_t bits = static_cast<uint32_t>(random.next());
+                    std::memcpy(&x, &bits, sizeof(bits));
+                }
+            } else if (name == "CB_LASER_DISPLACEMENT") {
+                // Both flicker gates open when frequency * time is near -pi/2.
+                if (data.size() < 16) throw std::runtime_error("short laser displacement buffer");
+                data[8] = batch % 2 ? 0.0f : -0.5f;
+                data[9] = 0.0f;
+                data[11] = 5.0f;
+            }
+            auto binding = buffer(cb.Size, D3D11_BIND_CONSTANT_BUFFER);
+            context->UpdateSubresource(binding.Get(), 0, nullptr, data.data(), 0, 0);
+            context->VSSetConstantBuffers(resource.BindPoint, 1, binding.GetAddressOf());
+        }
+    }
+
+    std::vector<uint32_t> vertices(SplitMix64& random) const {
+        std::vector<uint32_t> words(batch_size * input_stride / 4);
+        for (UINT i = 0; i < batch_size; ++i) {
+            for (const auto& input : layout) {
+                const std::string name = input.SemanticName;
+                auto dest = words.data() + (input_stride * i + input.AlignedByteOffset) / 4;
+                auto bits = [&]() { return static_cast<uint32_t>(random.next()); };
+                auto signed_unit = [&]() { return random.unit() * 2.0f - 1.0f; };
+                if (name == "LTWPACKED") {
+                    // Two perpendicular quarter-unit directions out of six.
+                    const UINT right = i % 6;
+                    UINT up = (i / 6) % 4;
+                    if (up >= std::min(right, 5u - right)) ++up;
+                    if (up >= std::max(right, 5u - right)) ++up;
+                    for (int j = 0; j < 3; ++j) dest[j] = bits() % 65u - 32u;
+                    dest[3] = right | (up << 4);
+                } else if (name == "INSTANCE_DATA") {
+                    dest[0] = bits();
+                    dest[1] = (bits() & 1023u) | ((bits() % 40u) << 10)
+                        | ((bits() % 1000u) << 16) | ((i & 63u) << 26);
+                    dest[2] = bits();
+                    dest[3] = (bits() & 65535u) | ((i % 16) << 16);
+                } else if (name == "INDICES") {
+                    for (int j = 0; j < 4; ++j) dest[j] = bits() % 24u;
+                } else if (input.Format != DXGI_FORMAT_R32G32B32A32_FLOAT) {
+                    for (int j = 0; j < 4; ++j) dest[j] = bits() % 8u;
+                } else {
+                    std::array<float, 4> v{random.unit(), random.unit(), random.unit(), random.unit()};
+                    if (name == "POSITION") {
+                        v = {signed_unit() * 3, signed_unit() * 2, signed_unit() * 2, 1};
+                    } else if (name == "LTW") {
+                        v = {signed_unit() * 0.1f, signed_unit() * 0.1f,
+                             signed_unit() * 0.1f, signed_unit() * 4};
+                        v.at(input.SemanticIndex) += 1.0f;
+                    } else if (name == "WEIGHTS") {
+                        const float sum = v[0] + v[1] + v[2] + v[3];
+                        for (float& x : v) x /= sum;
+                    } else if (name == "TANGENT") {
+                        v[3] = static_cast<float>(i & 1);
+                    }
+                    std::memcpy(dest, v.data(), sizeof(v));
+                }
+            }
+        }
+        context->UpdateSubresource(inputs.Get(), 0, nullptr, words.data(), 0, 0);
+        return words;
+    }
+};
+
+int run_vertex_cases(const Options& options, const Runner& runner) {
+    const auto original = read_binary(options.baseline);
+    VertexStream stream(runner, original);
+    const auto baseline = stream.program(original);
+    const auto candidate = stream.program(read_binary(options.candidate));
+    SplitMix64 random{options.seed};
+    const size_t width = stream.fields.size();
+    uint64_t exact = 0;
+    UINT tested = 0;
+    std::string failed;
+    double max_error = 0;
+    uint32_t max_ulp = 0;
+    while (tested < options.cases) {
+        const UINT count = std::min(options.cases - tested, VertexStream::batch_size);
+        stream.constants(random, tested / VertexStream::batch_size);
+        auto input = stream.vertices(random);
+        auto a = stream.draw(baseline, count);
+        auto b = stream.draw(candidate, count);
+        // Integers must always match bitwise. In particular two palette entries
+        // with NaN bit patterns must never be treated as equal floats.
+        for (size_t j = 0; j < a.size(); ++j) {
+            if (stream.fields[j % width].integer && std::memcmp(&a[j], &b[j], 4) != 0) {
+                failed = stream.fields[j % width].label;
+                break;
+            }
+        }
+        auto comparison = compare_outputs(a, b, options.absolute_tolerance,
+            options.relative_tolerance, options.ulp_tolerance, width);
+        max_error = std::max(max_error, comparison.max_absolute_error);
+        max_ulp = std::max(max_ulp, comparison.max_ulp_error);
+        exact += comparison.exact_values;
+        if (!comparison.passed || !failed.empty()) {
+            if (failed.empty()) failed = stream.fields[comparison.worst_index % width].label;
+            if (!options.failure_dir.empty()) {
+                std::filesystem::create_directories(options.failure_dir);
+                for (size_t slot = 0; slot < stream.blocks.size(); ++slot) {
+                    if (stream.blocks[slot].empty()) continue;
+                    write_raw(options.failure_dir / ("b" + std::to_string(slot) + ".bin"),
+                              stream.blocks[slot]);
+                }
+                write_raw(options.failure_dir / "vertices.bin", input);
+                write_raw(options.failure_dir / "baseline.stream", a);
+                write_raw(options.failure_dir / "candidate.stream", b);
+                write_raw(options.failure_dir / "baseline.dxbc", original);
+                write_raw(options.failure_dir / "candidate.dxbc", read_binary(options.candidate));
+            }
+        }
+        tested += count;
+        if (!failed.empty()) break;
+    }
+    std::cout << std::setprecision(17)
+              << "{\"stage\":\"vertex\",\"passed\":" << (failed.empty() ? "true" : "false")
+              << ",\"adapter\":\"" << json_escape(runner.adapter_name()) << "\""
+              << ",\"driver\":\"" << (options.warp ? "warp" : "hardware") << "\""
+              << ",\"seed\":" << options.seed << ",\"requested_cases\":" << options.cases
+              << ",\"tested_cases\":" << tested << ",\"compared_values\":" << tested * width
+              << ",\"components_per_vertex\":" << width
+              << ",\"exact_values\":" << exact << ",\"max_ulp_error\":" << max_ulp
+              << ",\"max_absolute_error\":" << (std::isfinite(max_error) ? max_error : -1.0)
+              << ",\"failed_semantic\":\"" << json_escape(failed) << "\"}\n";
+    return failed.empty() ? 0 : 2;
+}

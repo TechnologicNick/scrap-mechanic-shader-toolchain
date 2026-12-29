@@ -17,12 +17,15 @@ def main() -> int:
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--count", type=int, default=10)
     parser.add_argument("--cases", type=int, default=256)
+    parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
+    parser.add_argument("--warp", action="store_true")
     args = parser.parse_args()
     manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
     selectors = [
         shader
         for shader in manifest["shaders"]
-        if shader["source_name"] == args.module and shader["stage"] != "vertex"
+        if shader["source_name"] == args.module
+        and (shader["stage"] == args.stage if args.stage else shader["stage"] != "vertex")
     ]
     selected = selectors[args.start : args.start + args.count]
     compared = 0
@@ -32,6 +35,7 @@ def main() -> int:
             source_name=args.module,
             pixel_selector=shader["selector"],
             cases=args.cases,
+            warp=args.warp,
             verify_corpus=False,
         )
         comparison = report["comparison"]
