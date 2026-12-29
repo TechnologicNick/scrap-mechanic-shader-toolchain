@@ -37,5 +37,6 @@ def apply_gui_texture_box_array_recipe(
         compiler,
         recipe_name="gui_texture_box_array",
         bodies={shader["selector"]: asset("gui_texture_box_array_pixel.hlsl")},
+        check_traces=True,
         executions={shader["selector"]: execution},
     )

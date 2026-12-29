@@ -104,6 +104,23 @@ def test_select_compute_shader_finds_semantic_compute_variant() -> None:
     assert shader["selector"] == "SM_SHADER_COMPUTE"
 
 
+@pytest.mark.parametrize("signature", [
+    "float2 uv : TEXCOORD0, float4 tint : TEXCOORD1",
+    "float4 tint : TEXCOORD0, float2 uv : TEXCOORD1",
+])
+def test_gui_fixture_matches_both_tint_and_uv_orderings(signature: str) -> None:
+    from shader_toolchain.gpu_fuzz import fullscreen_gui_vertex
+    from shader_toolchain.reflect import check_stage_linkage
+    from shader_toolchain.sbc import D3DCompiler
+
+    compiler = D3DCompiler()
+    pixel = compiler.compile(
+        f"float4 ps(float4 p : SV_Position, {signature}) : SV_Target {{ return tint * uv.xyxy; }}",
+        "ps", "ps_5_0",
+    )
+    check_stage_linkage(fullscreen_gui_vertex(compiler, pixel), pixel)
+
+
 @pytest.mark.parametrize(("inputs", "lookup"), [
     ("float2 uv : UV0, float2 unscaled : UNSCALED_UV0", "uv + unscaled"),
     ("float2 uv : UV0, float2 unscaled : UNSCALED_UV0", "unscaled"),

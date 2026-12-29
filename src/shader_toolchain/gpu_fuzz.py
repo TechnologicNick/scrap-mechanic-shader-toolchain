@@ -129,8 +129,13 @@ FULLSCREEN_GUI_VERTEX = """
 struct HarnessVertexOutput
 {
     float4 position : SV_Position0;
-    float4 texcoord0 : TEXCOORD0;
-    float4 texcoord1 : TEXCOORD1;
+#if GUI_UV_FIRST
+    float2 uv : TEXCOORD0;
+    float4 color : TEXCOORD1;
+#else
+    float4 color : TEXCOORD0;
+    float2 uv : TEXCOORD1;
+#endif
 };
 
 HarnessVertexOutput harnessVS(uint vertexId : SV_VertexID0)
@@ -149,8 +154,8 @@ HarnessVertexOutput harnessVS(uint vertexId : SV_VertexID0)
     };
     HarnessVertexOutput output;
     output.position = float4(positions[vertexId], 0.0, 1.0);
-    output.texcoord0 = float4(coordinates[vertexId], 0.625, 0.875);
-    output.texcoord1 = float4(coordinates[vertexId], 0.375, 0.125);
+    output.uv = coordinates[vertexId];
+    output.color = float4(coordinates[vertexId], 0.625, 0.875);
     return output;
 }
 """
@@ -698,6 +703,17 @@ def fullscreen_uv_vertex(compiler: D3DCompiler, pixel: bytes) -> bytes:
     return compiler.compile(source, "harnessVS", "vs_5_0")
 
 
+def fullscreen_gui_vertex(compiler: D3DCompiler, pixel: bytes) -> bytes:
+    """Silhouettes put UV before tint, other GUI passes put tint first."""
+    inputs = ShaderReflector().abi(pixel, include_bindings=True)["inputs"]
+    uv_first = any(
+        row["semantic"] == "TEXCOORD" and row["index"] == 0 and row["mask"] == 3
+        for row in inputs
+    )
+    source = f"#define GUI_UV_FIRST {int(uv_first)}\n" + FULLSCREEN_GUI_VERTEX
+    return compiler.compile(source, "harnessVS", "vs_5_0")
+
+
 def select_shader_pair(
     manifest: dict[str, Any], source_name: str, pixel_selector: str | None = None
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
@@ -1190,22 +1206,23 @@ def fuzz_semantic_shader(
             vertex_path = temporary_path / f"{harness_name}.dxbc"
             if harness_name == "mesh_material":
                 vertex_bytecode = material_vertex(compiler, shader["defines"], source_name)
+            elif harness_name == "fullscreen_gui":
+                vertex_bytecode = fullscreen_gui_vertex(compiler, baseline_path.read_bytes())
             elif harness_name in ("fullscreen_uv", "fullscreen_packed_uv", "fullscreen_unscaled"):
                 vertex_bytecode = fullscreen_uv_vertex(compiler, baseline_path.read_bytes())
             else:
                 vertex_bytecode = compiler.compile(
                     VERTEX_HARNESSES[harness_name], "harnessVS", "vs_5_0"
                 )
-            if harness_name in (
-                "mesh_material", "fullscreen_uv", "fullscreen_packed_uv", "fullscreen_unscaled",
-            ):
-                check_stage_linkage(vertex_bytecode, baseline_path.read_bytes())
-                check_stage_linkage(vertex_bytecode, candidate)
             vertex_path.write_bytes(vertex_bytecode)
             vertex_selector = f"harness:{harness_name}"
         else:
             vertex_path = corpus / vertex["dxbc_path"]
             vertex_selector = vertex["selector"]
+            vertex_bytecode = vertex_path.read_bytes()
+        if shader_stage == "pixel":
+            check_stage_linkage(vertex_bytecode, baseline_path.read_bytes())
+            check_stage_linkage(vertex_bytecode, candidate)
         control = _invoke_harness(
             harness_path,
             vertex_path,

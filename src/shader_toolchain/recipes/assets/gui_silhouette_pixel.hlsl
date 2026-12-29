@@ -13,6 +13,5 @@ float4 mainPS(
 ) : SV_Target0
 {
     float4 sampled = guiTexture.SampleLevel(guiSampler, textureCoordinates, 0.0);
-    float4 colorDelta = float4(silhouetteColor.rgb - sampled.rgb, 0.0);
-    return silhouetteColor.a * colorDelta + sampled;
+    return lerp(sampled, float4(silhouetteColor.rgb, sampled.a), silhouetteColor.a);
 }
