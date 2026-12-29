@@ -232,7 +232,7 @@ def test_integer_load_preserves_mip_lane_slice_and_result_swizzle() -> None:
     assert g.format(precise.outputs["o0.y"]).startswith("precise(.x(ld:t20(")
 
 
-def test_mask_loop_is_explicitly_a_first_iteration_trace() -> None:
+def test_mask_loop_retests_the_updated_value_and_preserves_early_exits() -> None:
     g = ValueGraph()
     a = g.trace("""\
 mov r0.x, v0.x
@@ -243,7 +243,45 @@ endloop
 mov o0.x, r0.x
 """)
     assert a.loops == 1
-    assert g.format(a.outputs["o0.x"]) == "iteration(v0.x, iadd(v0.x, 0xffffffff), v0.x)"
+    first = "iadd(v0.x, 0xffffffff)"
+    second = f"iadd(0xffffffff, {first})"
+    assert g.format(a.outputs["o0.x"], depth=5) == (
+        f"iteration(v0.x, iteration({first}, {second}, {first}), v0.x)"
+    )
+
+
+def test_both_inner_and_outer_mask_updates_reach_the_output() -> None:
+    g = ValueGraph()
+    program = """\
+mov r0.x, v0.x
+mov r1.x, v1.x
+loop
+  breakc_z r0.x
+  firstbit_lo r2.x, r0.x
+  ishl r3.x, l(1), r2.x
+  xor r0.x, r0.x, r3.x
+  mov r4.x, cb1[r2.x + 0].x
+  loop
+    breakc_z r4.x
+    firstbit_lo r5.x, r4.x
+    ishl r6.x, l(1), r5.x
+    xor r4.x, r4.x, r6.x
+    add r1.x, r1.x, cb2[r5.x + 0].x
+  endloop
+endloop
+mov o0.x, r1.x
+"""
+    expected = g.trace(program)
+    assert expected.loops == 2
+    assert expected == g.trace(program.replace("r3.", "r9.").replace("r4.", "r8."))
+    # Each mutation leaves the first contribution unchanged.
+    assert expected != g.trace(program.replace("xor r0.x", "or r0.x"))
+    assert expected != g.trace(program.replace("xor r4.x", "or r4.x"))
+
+
+def test_excessive_loop_nesting_stops_before_expansion() -> None:
+    with pytest.raises(ValueError, match="nesting"):
+        ValueGraph().trace("loop\nbreakc_z v0.x\n" * 20 + "endloop\n" * 20)
 
 
 @pytest.mark.parametrize("line", ["store_uav_typed u0.xy, v0.xyxx, r2.xyxx",

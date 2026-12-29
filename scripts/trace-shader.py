@@ -73,7 +73,7 @@ def batch(args: argparse.Namespace) -> int:
             failures = [r for r in results if not r["passed"]]
             loops = sum(bool(r.get("original_loops") or r.get("candidate_loops")) for r in results)
             print(f"{name} matched {len(results) - len(failures)}/{len(results)}, "
-                  f"{loops} with first-iteration loop traces", flush=True)
+                  f"{loops} with two-iteration loop traces", flush=True)
             for row in failures[:args.limit]:
                 print("  ", row["selector"], row.get("error") or {
                     field: row[field] for field in (
@@ -103,7 +103,7 @@ def inspect_one(args: argparse.Namespace) -> int:
         print("Changed ABI fields", ", ".join(fields))
     if before.loops or after.loops:
         print(f"Mask loops (original {before.loops}, recompiled {after.loops}). "
-              "Only the first iteration is traced.")
+              "Traced up to two iterations per loop.")
     if args.lane and args.lane not in traces.lanes:
         raise ToolchainError("available lanes " + ", ".join(traces.lanes))
     producers = {}

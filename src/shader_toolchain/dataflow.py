@@ -5,9 +5,9 @@ of each channel lets us compare two slices independently of register packing,
 instruction scheduling, copies and unused calculations. Use hexadecimal
 D3DDisassemble listings so adjacent float constants stay distinguishable.
 
-This is diagnostic, not an equivalence oracle. A branch gets a select at its
-join. For the common head-tested light mask loops we expose the first iteration
-and the incoming accumulator. Later iterations still require execution tests.
+This diagnostic inserts a select at each branch join. For the common head-tested
+light mask loops it traces two iterations to expose loop-carried dependencies.
+Further iterations and the behavior of texture hardware require execution tests.
 """
 
 from __future__ import annotations
@@ -105,6 +105,33 @@ class _Scope:
     before: dict[str, int]
     taken: dict[str, int] | None = None
     then_returned: bool = False
+
+
+def _replay_mask_loops(lines: list[str]) -> list[str]:
+    """Trace the next mask test and body using the first pass's outgoing values.
+
+    The repeated test is nested inside the first one so the normal merge logic
+    still represents all three paths (zero, one or two passes). Expand from the
+    innermost loop outwards so both the next bit and next word are observable.
+    """
+    program: list[str] = []
+    starts: list[int] = []
+    for line in lines:
+        if line == "loop":
+            # Each additional level doubles the size of its body. The cluster
+            # programs currently need two levels (words and bits).
+            if len(starts) >= 4:
+                raise ValueError("mask loop nesting exceeds the trace budget")
+            starts.append(len(program))
+        elif line == "endloop":
+            if not starts:
+                raise ValueError("unmatched endloop")
+            program.extend(program[starts.pop():])
+            program.append("endloop")
+        program.append(line)
+    if starts:
+        raise ValueError("unclosed mask loop")
+    return program
 
 
 class ValueGraph:
@@ -210,7 +237,6 @@ class _Trace:
         self.registers: dict[str, int] = {}
         self.outputs: dict[str, str] = {}
         self.tables: dict[str, int] = {}
-        self.loops = 0
 
     def _signature(self, line: str, file: str) -> None:
         match = _SIGNATURE.match(line)
@@ -368,8 +394,9 @@ class _Trace:
         exits: list[tuple[list[tuple[int, bool]], dict[str, int]]] = []
         returned = False
         discarded = 0
-        for line in assembly.strip("\0").splitlines():
-            line = line.strip()
+        lines = [line.strip() for line in assembly.strip("\0").splitlines()]
+        loops = lines.count("loop")
+        for line in _replay_mask_loops(lines) if loops else lines:
             if not line:
                 continue
             if line.startswith("//"):
@@ -406,7 +433,6 @@ class _Trace:
                     exits.append((path, self._results()))
                 returned = True
             elif line == "loop":
-                self.loops += 1
                 stack.append(_Scope("loop", None, self.registers.copy()))
             elif line.startswith(("breakc_", "if_", "discard_")):
                 op, condition = line.split()
@@ -464,4 +490,4 @@ class _Trace:
                 yes, no = (values, outputs) if taken else (outputs, values)
                 values = self._merge(predicate, yes, no)
             outputs = values
-        return Slice(outputs, self.loops)
+        return Slice(outputs, loops)
