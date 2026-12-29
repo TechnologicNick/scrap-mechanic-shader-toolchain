@@ -38,6 +38,10 @@ def build_parser() -> argparse.ArgumentParser:
     materialize_parser.add_argument("output", type=Path, nargs="?")
     materialize_parser.add_argument("--selector")
     materialize_parser.add_argument(
+        "--split-bindings", action="store_true",
+        help="write the material resource layouts to a neighboring .bindings.hlsl include",
+    )
+    materialize_parser.add_argument(
         "--define",
         dest="defines",
         action="append",
@@ -150,6 +154,7 @@ def main() -> int:
                 args.output,
                 selector=args.selector,
                 required_defines=args.defines,
+                split_bindings=args.split_bindings,
             )
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0

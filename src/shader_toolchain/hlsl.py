@@ -18,6 +18,8 @@ END_MODULE = re.compile(r"(?m)^#endif\r?$")
 FACTORED_MARKER = "// SM_FACTORED_MODULE 1"
 SHARED_MARKER = "// SM_SHARED_MODULE 1"
 FEATURE_MARKER = "// SM_FEATURE_MODULE 1"
+BINDINGS_BEGIN = "// SM_BINDINGS_BEGIN"
+BINDINGS_END = "// SM_BINDINGS_END"
 VARIANT_MARKER = re.compile(r"^// SM_VARIANT (SM_SHADER_[0-9A-F]{16}):")
 SELECT_MARKER = re.compile(
     r"^#(if|elif|else)(?: (.*?))? // SM_SELECT: "

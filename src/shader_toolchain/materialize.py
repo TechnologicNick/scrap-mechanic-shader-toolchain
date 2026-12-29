@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .hlsl import load_semantic_variants
+from .hlsl import BINDINGS_BEGIN, BINDINGS_END, load_semantic_variants
 from .reconstruct import ToolchainError
 
 
@@ -66,23 +66,15 @@ def materialize_semantic_variant(
     *,
     selector: str | None = None,
     required_defines: list[str] | None = None,
+    split_bindings: bool = False,
 ) -> dict[str, Any]:
     records = semantic_records(corpus, source_name)
     record = select_semantic_record(
         records, selector=selector, required_defines=required_defines
     )
     variants = expand_semantic_records(corpus, records, selector=record["selector"])
-    if output.exists():
-        raise ToolchainError(f"output path already exists: {output}")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(
-        f"// Materialized {source_name} {record['selector']}\n"
-        f"// Stage: {record['stage']}; entry point: {record['entry_point']}\n"
-        + variants[record["selector"]],
-        encoding="utf-8",
-        newline="\n",
-    )
-    return {
+    body = variants[record["selector"]]
+    result = {
         "source_name": source_name,
         "selector": record["selector"],
         "stage": record["stage"],
@@ -90,3 +82,28 @@ def materialize_semantic_variant(
         "defines": record["defines"],
         "output": str(output),
     }
+    files = {}
+    if split_bindings:
+        if body.count(BINDINGS_BEGIN) != 1 or body.count(BINDINGS_END) != 1:
+            raise ToolchainError(f"{source_name} does not have a separate binding section")
+        before, _, rest = body.partition(BINDINGS_BEGIN)
+        bindings, marker, after = rest.partition(BINDINGS_END)
+        if not marker:
+            raise ToolchainError(f"{source_name} has an invalid binding section")
+        include = output.with_name(output.stem + ".bindings.hlsl")
+        files[include] = bindings.strip() + "\n"
+        result["bindings"] = str(include)
+        body = before + f'#include "{include.name}"\n\n' + after.lstrip()
+    files[output] = (
+        f"// Materialized {source_name} {record['selector']}\n"
+        f"// Stage: {record['stage']}; entry point: {record['entry_point']}\n"
+        + body
+    )
+    for path in files:
+        if path.exists():
+            raise ToolchainError(f"output path already exists: {path}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    for path, source in files.items():
+        with path.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write(source)
+    return result

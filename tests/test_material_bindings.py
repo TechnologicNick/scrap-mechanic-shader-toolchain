@@ -1,0 +1,106 @@
+from pathlib import Path
+
+import pytest
+
+from shader_toolchain.features import specialize_features
+from shader_toolchain.hlsl import (
+    FEATURE_MARKER,
+    hlsl_token_sha256,
+    render_shared_module,
+    resolve_local_includes,
+)
+from shader_toolchain.materialize import materialize_semantic_variant
+from shader_toolchain.recipes.material_bindings import material_bindings, stage_bindings
+from shader_toolchain.reconstruct import ToolchainError
+
+
+def _buffer(name, slot):
+    return f"""cbuffer {name} : register(b{slot})
+{{
+  struct
+  {{
+    float3 offset;
+    float scale;
+  }} {name}_params[32] : packoffset(c0);
+}}
+"""
+
+
+def test_binding_order_is_derived_across_permutations() -> None:
+    sources = [
+        _buffer("B", 0) + _buffer("A", 1) + _buffer("Frame", 12),
+        _buffer("C", 0) + _buffer("B", 1) + _buffer("Frame", 12),
+    ]
+    header = stage_bindings(sources)
+    assert header == stage_bindings(reversed(sources))
+    assert header.count("cbuffer B") == header.count("cbuffer Frame") == 1
+    assert header.index("cbuffer C") < header.index("cbuffer B") < header.index("cbuffer A")
+    assert "register(b0)" not in header and "register(b1)" not in header
+    assert _buffer("Frame", 12).strip() in header
+    assert "B_params[32] : packoffset(c0);" in header
+
+
+def test_recover_declarations_only_and_choose_the_right_cutoff_dimension() -> None:
+    definitions = {
+        "SM_SHADER_0000000000000001": ["PIXEL_SHADER", "PS_DISSOLVE_UV1"],
+        "SM_SHADER_0000000000000002": ["PIXEL_SHADER", "PS_DISSOLVE_3D"],
+        "SM_SHADER_0000000000000003": ["VERTEX_SHADER"],
+    }
+    header = material_bindings("""\
+#if defined(SM_SHADER_0000000000000001)
+Texture2D<float> tCutoff : register(t5);
+// 3Dmigoto declarations
+void commonPS() { discard; }
+#elif defined(SM_SHADER_0000000000000002)
+Texture3D<float> tCutoff : register(t5);
+#elif defined(SM_SHADER_0000000000000003)
+cbuffer Frame : register(b12)
+{
+  float time;
+}
+#endif
+""", definitions)
+    assert "SM_SHADER_" not in header
+    assert "commonPS" not in header
+    flat, volume, vertex = specialize_features(header, definitions).values()
+    assert "Texture2D" in flat and "Texture3D" not in flat
+    assert "Texture3D" in volume and "Texture2D" not in volume
+    assert "Frame" in vertex and "Texture" not in vertex and "Frame" not in volume
+
+
+def test_layout_collisions_are_not_silently_discarded() -> None:
+    with pytest.raises(ValueError, match="alternative declaration"):
+        stage_bindings([_buffer("A", 0), _buffer("A", 0).replace("float3", "float4")])
+
+
+def test_separate_materialization_is_token_equivalent_and_never_overwrites(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    semantic = corpus / "semantic"
+    semantic.mkdir(parents=True)
+    (corpus / "manifest.json").write_text("""\
+{"shaders": [{"source_name": "demo", "stage": "pixel", "entry_point": "shade",
+  "selector": "SM_SHADER_0000000000000001", "defines": ["PIXEL_SHADER"],
+  "semantic_hlsl_path": "semantic/demo.hlsl"}]}""")
+    (semantic / "demo.hlsl").write_text(render_shared_module("demo", FEATURE_MARKER + """
+// SM_BINDINGS_BEGIN
+#if PIXEL_SHADER
+Texture2D<float4> paint : register(t0);
+#endif
+// SM_BINDINGS_END
+float4 shade() : SV_Target0 { return paint.Load(int3(0, 0, 0)); }
+"""))
+    whole = tmp_path / "whole.hlsl"
+    split = tmp_path / "split.hlsl"
+    header = tmp_path / "split.bindings.hlsl"
+    materialize_semantic_variant(corpus, "demo", whole)
+    header.write_text("user change")
+    with pytest.raises(ToolchainError, match="already exists"):
+        materialize_semantic_variant(corpus, "demo", split, split_bindings=True)
+    assert not split.exists() and header.read_text() == "user change"
+    header.unlink()
+    info = materialize_semantic_variant(corpus, "demo", split, split_bindings=True)
+    assert info["bindings"] == str(header)
+    assert "Texture2D" in header.read_text() and "shade(" not in header.read_text()
+    assert '#include "split.bindings.hlsl"' in split.read_text()
+    flattened = resolve_local_includes(split.read_text(), split, tmp_path)
+    assert hlsl_token_sha256(flattened) == hlsl_token_sha256(whole.read_text())
