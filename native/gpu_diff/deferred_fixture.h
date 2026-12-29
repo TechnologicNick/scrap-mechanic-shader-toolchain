@@ -103,15 +103,16 @@ void fill_deferred_clusters(std::vector<uint32_t>& words, uint32_t index) {
 }
 
 void fill_deferred_texture(std::vector<float>& pixels, uint32_t index,
-                           uint32_t slot, const Options& options, SplitMix64& random) {
+                           const TextureBinding& texture, const std::string& fixture, SplitMix64& random) {
+    const uint32_t slot = texture.slot;
     // Cross both spot filter thresholds and the far-light cutoff. Keep
     // adjacent pixels coherent enough for the cookie derivative estimate.
     constexpr float distances[] = {
         1.0f, 1.6f, 2.5f, 3.1f, 5.0f, 9.0f, 11.8f, 12.2f,
         20.0f, 23.8f, 24.2f, 35.0f, 75.0f, 96.0f, 230.0f, 340.0f};
     for (size_t i = 0; i < pixels.size(); i += 4) {
-        const uint32_t x = uint32_t(i / 4) % options.width;
-        const uint32_t y = uint32_t(i / 4) / options.width;
+        const uint32_t x = uint32_t(i / 4) % texture.width;
+        const uint32_t y = uint32_t(i / 4) / texture.width;
         for (size_t c = 0; c < 4; ++c) pixels[i + c] = random.unit();
         if (slot == 0) {
             if (index % 3 == 0) pixels[i + 3] = 0.0f;
@@ -124,7 +125,7 @@ void fill_deferred_texture(std::vector<float>& pixels, uint32_t index,
             pixels[i + 3] = float(model | (profile << 3)) / 255.0f;
         } else if (slot == 3) {
             const float depth = distances[(index + (y / 2) * 3u) % 16];
-            pixels[i] = options.fixture == "deferred-light-ortho"
+            pixels[i] = fixture == "deferred-light-ortho"
                 ? 1.0f - (depth - 0.5f) / 499.5f
                 : (500.0f / depth - 1.0f) * (0.5f / 499.5f);
         }

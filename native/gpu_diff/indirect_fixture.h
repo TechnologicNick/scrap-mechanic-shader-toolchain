@@ -14,14 +14,14 @@ void set_ao_settings(float* values, uint32_t index, const Options& options) {
     values[6 * 4] = values[6 * 4 + 1] = 1.0f / scale;
 }
 
-void fill_denoise_texture(std::vector<float>& pixels, uint32_t index, uint32_t slot,
-                          const Options& options) {
+void fill_denoise_texture(std::vector<float>& pixels, uint32_t index, const TextureBinding& texture) {
+    const uint32_t slot = texture.slot;
     if (slot != 1 && slot != 3) return;
     for (size_t i = 0; i < pixels.size() / 4; ++i) {
-        const uint32_t x = uint32_t(i % options.width), y = uint32_t(i / options.width);
+        const uint32_t x = uint32_t(i % texture.width), y = uint32_t(i / texture.width);
         if (slot == 1) {
             // A shallow ramp, a discontinuity and a strip at the far plane.
-            const float edge = index % 3 && x >= options.width / 2 ? 0.15f : 0.0f;
+            const float edge = index % 3 && x >= texture.width / 2 ? 0.15f : 0.0f;
             const float slope = index % 2 ? 0.00015f : 0.002f;
             pixels[i * 4] = y == 0 && index % 4 == 0
                 ? 1.0f : 0.10f + edge + slope * float(x + 2 * y);
@@ -61,20 +61,20 @@ void set_temporal_constants(float* values, ConstantBinding binding, uint32_t ind
     values[59 * 4 + 3] = float(index % 7) / 6.0f;
 }
 
-void fill_temporal_texture(std::vector<float>& pixels, uint32_t index, uint32_t slot,
-                           const Options& options) {
+void fill_temporal_texture(std::vector<float>& pixels, uint32_t index, const TextureBinding& texture) {
+    const uint32_t slot = texture.slot;
     const float depth = index % 16 == 15 ? 1024.0f : 2.0f + 0.25f * float(index % 7);
     for (size_t i = 0; i < pixels.size() / 4; ++i) {
         float* pixel = pixels.data() + i * 4;
-        const uint32_t x = uint32_t(i % options.width), y = uint32_t(i / options.width);
+        const uint32_t x = uint32_t(i % texture.width), y = uint32_t(i / texture.width);
         if (slot == 0) {
-            const float history = depth + (x >= options.width / 2 ? 2.0f : 0.0f);
+            const float history = depth + (x >= texture.width / 2 ? 2.0f : 0.0f);
             pixel[1] = std::sqrt((history - 0.1f) / (previous_depth_range(index) - 0.1f));
         } else if (slot == 1 || slot == 4) {
             pixel[0] = depth;
             if (index % 5 == 1) pixel[0] += 0.02f * float(x + y);
-            if (slot == 4 && index % 5 == 2) pixel[0] += x < options.width / 2 ? 0.2f : 2.0f;
-        } else if (slot == 3 && x < options.width / 4) {
+            if (slot == 4 && index % 5 == 2) pixel[0] += x < texture.width / 2 ? 0.2f : 2.0f;
+        } else if (slot == 3 && x < texture.width / 4) {
             pixel[0] = -1.0f;
         }
     }
@@ -82,11 +82,11 @@ void fill_temporal_texture(std::vector<float>& pixels, uint32_t index, uint32_t 
 
 // The cross filter reads linear view depth and compares it to four squared
 // depth samples. Use plateaus with shallow slopes, edges, and a background.
-float upscale_depth(uint32_t x, uint32_t y, uint32_t index, const Options& options) {
+float upscale_depth(uint32_t x, uint32_t y, uint32_t index, const TextureBinding& texture) {
     constexpr float depths[] = {0.6f, 0.9f, 1.2f, 1.7f, 2.4f, 3.2f, 5.0f, 10.0f};
     const float base = depths[(index / 2) % 8];
     if (y == 0 && index % 4 == 3) return 500.0f;
-    if (x >= options.width / 2 && index % 3 == 2) return base + 3.0f;
+    if (x >= texture.width / 2 && index % 3 == 2) return base + 3.0f;
     return base + float(x + 2 * y) * (index % 2 ? 0.002f : 0.0001f);
 }
 
@@ -120,20 +120,21 @@ void set_upscale_constants(float* values, ConstantBinding binding, uint32_t inde
     }
 }
 
-void fill_upscale_texture(std::vector<float>& pixels, uint32_t index, uint32_t slot,
-                          const Options& options, SplitMix64& random) {
+void fill_upscale_texture(std::vector<float>& pixels, uint32_t index,
+                          const TextureBinding& texture, SplitMix64& random) {
+    const uint32_t slot = texture.slot;
     for (size_t i = 0; i < pixels.size() / 4; ++i) {
         float* pixel = pixels.data() + i * 4;
-        const uint32_t x = uint32_t(i % options.width);
-        const uint32_t y = uint32_t(i / options.width) % options.height;
+        const uint32_t x = uint32_t(i % texture.width);
+        const uint32_t y = uint32_t(i / texture.width) % texture.height;
         if (slot == 2 || slot == 7 || slot == 12) {
-            float depth = upscale_depth(x, y, index, options);
+            float depth = upscale_depth(x, y, index, texture);
             if (slot == 7) {
                 if (index % 5 == 4) depth += 0.25f;
                 depth = std::sqrt((depth - 0.1f) / 499.9f);
             } else if (slot == 12) {
                 // Both sides of the comparison between HZB and device depth.
-                depth *= x < options.width / 2 ? 0.9f : 1.25f;
+                depth *= x < texture.width / 2 ? 0.9f : 1.25f;
                 depth = (500.0f / depth - 1.0f) * (0.5f / 499.5f);
             }
             pixel[0] = depth;
@@ -142,7 +143,7 @@ void fill_upscale_texture(std::vector<float>& pixels, uint32_t index, uint32_t s
             pixel[1] = random.unit();
         } else if (slot == 9) {
             // A valid center can still border a disocclusion in the gathered quad.
-            const bool moving = x < options.width / 4 || (x + 3 * y + index) % 11 == 0;
+            const bool moving = x < texture.width / 4 || (x + 3 * y + index) % 11 == 0;
             pixel[0] = moving ? -1.0f : 0.7f * random.unit();
         } else if (slot != 5) {
             // Decorrelate payloads from their histories and from one another.

@@ -23,12 +23,14 @@ float mainPS(float2 uv : UV0) : SV_Target0 {
 """, "mainPS", "ps_5_0")
     draw = FullscreenPass(
         "test", {5: "projection"}, mips={"volume": 3}, structured={7: (16, "zero")},
+        texture_sizes={"shadow": (32, 32)},
     )
     execution = draw.execution(code)
     assert execution["vertex_harness"] == "fullscreen_uv"
     assert execution["texture_slots"] == [1, 4]
     assert execution["texture_kinds"] == ["2darray", "3d"]
     assert execution["texture_mips"] == [1, 3]
+    assert execution["texture_sizes"] == [[32, 32], [16, 12]]
     assert execution["smooth_texture_slots"] == [1, 4]
     assert execution["samplers"] == [
         {"slot": 3, "filter": "linear", "comparison": False},

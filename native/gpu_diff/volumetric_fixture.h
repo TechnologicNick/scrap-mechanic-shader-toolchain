@@ -111,17 +111,17 @@ void fill_volumetric_grid(std::vector<uint32_t>& values, uint32_t index, const O
     }
 }
 
-void fill_volumetric_texture(std::vector<float>& pixels, uint32_t index, uint32_t slot,
-                             const Options& options) {
+void fill_volumetric_texture(std::vector<float>& pixels, uint32_t index, const TextureBinding& texture) {
+    const uint32_t slot = texture.slot;
     for (size_t i = 0; i < pixels.size() / 4; ++i) {
         float* pixel = pixels.data() + i * 4;
-        const size_t x = i % options.width;
-        const size_t y = (i / options.width) % options.height;
+        const size_t x = i % texture.width;
+        const size_t y = (i / texture.width) % texture.height;
         if (slot == 0 || slot == 5) {
             pixel[0] = index % 11 == 0 ? 0.75f : 4.0f + float(index % 7) * 0.4f;
             if (slot == 5 && index % 4 == 2) pixel[0] *= 0.5f;
         } else if (slot == 2 || slot == 3 || slot == 4 || slot == 7) {
-            const size_t slice = i / (options.width * options.height);
+            const size_t slice = i / (texture.width * texture.height);
             pixel[0] = float((x * 19 + y * 11 + slice * 37 + index * 3) % 113) / 112.0f;
             if (slot == 3) pixel[0] *= float(slice + 1) / 6.0f;
         } else if (slot == 8) {

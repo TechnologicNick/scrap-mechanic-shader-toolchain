@@ -89,6 +89,8 @@ struct TextureBinding {
     TextureKind kind;
     uint32_t mip_levels;
     uint32_t slices = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
 };
 
 enum class StructuredInputProfile {
@@ -352,6 +354,44 @@ uint32_t texture_slices(const TextureBinding& binding) {
     return binding.slices == 0 ? texture_slices(binding.kind) : binding.slices;
 }
 
+TextureBinding parse_texture_binding(const std::string& binding) {
+    std::istringstream input(binding);
+    std::vector<std::string> fields;
+    std::string field;
+    while (std::getline(input, field, ':')) fields.push_back(field);
+    if (fields.size() < 2 || fields.size() > 5 || binding.back() == ':') {
+        throw std::runtime_error("textures must use slot:kind[:mips[:slices[:widthxheight]]]");
+    }
+    TextureBinding result{
+        static_cast<uint32_t>(parse_u64(fields[0])), parse_texture_kind(fields[1]), 1u};
+    if (fields.size() >= 3) result.mip_levels = static_cast<uint32_t>(parse_u64(fields[2]));
+    if (fields.size() >= 4) result.slices = static_cast<uint32_t>(parse_u64(fields[3]));
+    if (fields.size() == 5) {
+        const auto split = fields[4].find('x');
+        if (split == std::string::npos) throw std::runtime_error("expected widthxheight");
+        const auto width = parse_u64(fields[4].substr(0, split));
+        const auto height = parse_u64(fields[4].substr(split + 1));
+        if (!width || !height || width > 4096 || height > 4096) {
+            throw std::runtime_error("expected texture dimensions in 1..4096");
+        }
+        result.width = static_cast<uint32_t>(width);
+        result.height = static_cast<uint32_t>(height);
+    }
+    return result;
+}
+
+std::string texture_sizes_json(const Options& options) {
+    std::ostringstream sizes;
+    sizes << "[";
+    for (size_t i = 0; i < options.textures.size(); ++i) {
+        const auto& binding = options.textures[i];
+        if (i != 0) sizes << ", ";
+        sizes << "[" << binding.width << ", " << binding.height << "]";
+    }
+    sizes << "]";
+    return sizes.str();
+}
+
 Options parse_options(int argc, char** argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
@@ -415,33 +455,7 @@ Options parse_options(int argc, char** argv) {
             std::stringstream bindings(value());
             std::string binding;
             while (std::getline(bindings, binding, ',')) {
-                const size_t first = binding.find(':');
-                if (first == std::string::npos) {
-                    throw std::runtime_error("textures must use slot:kind");
-                }
-                const size_t second = binding.find(':', first + 1);
-                const size_t third = second == std::string::npos
-                    ? std::string::npos
-                    : binding.find(':', second + 1);
-                const std::string kind = binding.substr(
-                    first + 1,
-                    second == std::string::npos
-                        ? std::string::npos
-                        : second - first - 1);
-                options.textures.push_back({
-                    static_cast<uint32_t>(parse_u64(binding.substr(0, first))),
-                    parse_texture_kind(kind),
-                    second == std::string::npos
-                        ? 1u
-                        : static_cast<uint32_t>(parse_u64(binding.substr(
-                            second + 1,
-                            third == std::string::npos
-                                ? std::string::npos
-                                : third - second - 1))),
-                    third == std::string::npos
-                        ? 0u
-                        : static_cast<uint32_t>(parse_u64(binding.substr(third + 1))),
-                });
+                options.textures.push_back(parse_texture_binding(binding));
             }
         } else if (name == "--structured-inputs") {
             options.structured_inputs.clear();
@@ -676,18 +690,27 @@ Options parse_options(int argc, char** argv) {
     if (options.width > 4096 || options.height > 4096) {
         throw std::runtime_error("texture dimensions must not exceed 4096");
     }
+    for (auto& texture : options.textures) {
+        if (!texture.width) texture.width = options.width;
+        if (!texture.height) texture.height = options.height;
+    }
     if (std::any_of(
             options.textures.begin(), options.textures.end(),
             [](const TextureBinding& texture) {
                 const uint32_t slices = texture_slices(texture);
+                uint32_t size = std::max(texture.width, texture.height);
+                if (texture.kind == TextureKind::three_d) size = std::max(size, slices);
                 return texture.mip_levels == 0 || texture.mip_levels > 13
+                    || size < (1u << (texture.mip_levels - 1))
+                    || ((texture.kind == TextureKind::cube || texture.kind == TextureKind::cube_array)
+                        && texture.width != texture.height)
                     || slices == 0 || slices > 2048
                     || (texture.kind == TextureKind::two_d && slices != 1)
                     || (texture.kind == TextureKind::cube && slices != 6)
                     || (texture.kind == TextureKind::cube_array
                         && (slices < 6 || slices % 6 != 0));
             })) {
-        throw std::runtime_error("invalid texture mip count or slice count");
+        throw std::runtime_error("invalid texture dimensions, mip count or slice count");
     }
     if (std::any_of(
             options.textures.begin(),
@@ -814,10 +837,10 @@ public:
         const TextureKind kind = binding.kind;
         const uint32_t mip_levels = binding.mip_levels;
         const bool shadow = is_shadow_map(options_, binding.slot);
-        const UINT row_pitch = options_.width * (shadow ? 1 : 4) * sizeof(float);
-        const UINT slice_pitch = row_pitch * options_.height;
+        const UINT row_pitch = binding.width * (shadow ? 1 : 4) * sizeof(float);
+        const UINT slice_pitch = row_pitch * binding.height;
         if (shadow) {
-            std::vector<float> depth(options_.width * options_.height);
+            std::vector<float> depth(binding.width * binding.height);
             for (uint32_t slice = 0; slice < texture_slices(binding); ++slice) {
                 for (size_t i = 0; i < depth.size(); ++i) {
                     depth[i] = values[(slice * depth.size() + i) * 4];
@@ -838,8 +861,7 @@ public:
                     D3D11CalcSubresource(0, slice, mip_levels),
                     nullptr,
                     values.data()
-                        + static_cast<size_t>(slice) * options_.width
-                            * options_.height * 4,
+                        + static_cast<size_t>(slice) * binding.width * binding.height * 4,
                     row_pitch,
                     0);
             }
@@ -1485,8 +1507,8 @@ private:
             : 0;
         if (kind == TextureKind::three_d) {
             D3D11_TEXTURE3D_DESC description{};
-            description.Width = options_.width;
-            description.Height = options_.height;
+            description.Width = binding.width;
+            description.Height = binding.height;
             description.Depth = texture_slices(binding);
             description.MipLevels = binding.mip_levels;
             description.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
@@ -1501,8 +1523,8 @@ private:
         }
 
         D3D11_TEXTURE2D_DESC description{};
-        description.Width = options_.width;
-        description.Height = options_.height;
+        description.Width = binding.width;
+        description.Height = binding.height;
         description.MipLevels = binding.mip_levels;
         description.ArraySize = texture_slices(binding);
         description.Format = is_shadow_map(options_, binding.slot)
@@ -1994,6 +2016,7 @@ void preserve_failure(
            << "  \"seed\": " << options.seed << ",\n"
            << "  \"width\": " << options.width << ",\n"
            << "  \"height\": " << options.height << ",\n"
+           << "  \"texture_sizes\": " << texture_sizes_json(options) << ",\n"
            << "  \"absolute_tolerance\": " << options.absolute_tolerance << ",\n"
            << "  \"relative_tolerance\": " << options.relative_tolerance << ",\n"
            << "  \"ulp_tolerance\": " << options.ulp_tolerance << ",\n"
@@ -2020,9 +2043,9 @@ int main(int argc, char** argv) {
         std::vector<std::vector<float>> inputs(
             options.textures.size());
         for (size_t index = 0; index < inputs.size(); ++index) {
+            const auto& binding = options.textures[index];
             inputs[index].resize(
-                static_cast<size_t>(options.width) * options.height * 4
-                * texture_slices(options.textures[index]));
+                static_cast<size_t>(binding.width) * binding.height * 4 * texture_slices(binding));
         }
         std::vector<std::vector<uint32_t>> structured_inputs;
         for (const StructuredInputBinding& binding : options.structured_inputs) {
@@ -2050,22 +2073,23 @@ int main(int argc, char** argv) {
         for (uint32_t index = 0; index < options.cases; ++index) {
             std::string pattern;
             for (size_t resource = 0; resource < inputs.size(); ++resource) {
+                const auto& texture = options.textures[resource];
                 const bool smooth = std::find(
                     options.smooth_texture_slots.begin(),
                     options.smooth_texture_slots.end(),
-                    options.textures[resource].slot)
+                    texture.slot)
                     != options.smooth_texture_slots.end();
                 const std::string resource_pattern = smooth
                     ? fill_smooth_case(
                         inputs[resource], is_mesh_material(options)
-                            ? index + options.textures[resource].slot * 3 : index,
-                        options.width, options.height,
-                        texture_slices(options.textures[resource]))
+                            ? index + texture.slot * 3 : index,
+                        texture.width, texture.height,
+                        texture_slices(texture))
                     : fill_case(
                         inputs[resource],
                         index + static_cast<uint32_t>(resource * 3),
-                        options.width,
-                        options.height * texture_slices(options.textures[resource]),
+                        texture.width,
+                        texture.height * texture_slices(texture),
                         random);
                 if (resource == 0) {
                     pattern = resource_pattern;
@@ -2073,39 +2097,39 @@ int main(int argc, char** argv) {
                 if (is_mesh_material(options)) {
                     pattern = "material";
                     fill_material_texture(
-                        inputs[resource], index, options.textures[resource].slot, random, options);
+                        inputs[resource], index, texture.slot, random, options);
                 } else if (is_deferred_light(options)) {
                     pattern = options.fixture;
                     fill_deferred_texture(
-                        inputs[resource], index, options.textures[resource].slot, options, random);
+                        inputs[resource], index, texture, options.fixture, random);
                 } else if (options.fixture == "clouds") {
                     pattern = options.fixture;
-                    fill_cloud_texture(inputs[resource], index, options.textures[resource].slot);
+                    fill_cloud_texture(inputs[resource], index, texture.slot);
                 } else if (options.fixture == "godrays") {
                     pattern = options.fixture;
-                    fill_shaft_texture(inputs[resource], index, options.textures[resource].slot, options);
+                    fill_shaft_texture(inputs[resource], index, texture);
                 } else if (options.fixture == "composition") {
                     pattern = options.fixture;
                     fill_composition_texture(
-                        inputs[resource], index, options.textures[resource].slot, options);
+                        inputs[resource], index, texture);
                 } else if (options.fixture == "ssgi-denoise") {
                     pattern = options.fixture;
-                    fill_denoise_texture(inputs[resource], index, options.textures[resource].slot, options);
+                    fill_denoise_texture(inputs[resource], index, texture);
                 } else if (options.fixture == "indirect-temporal") {
                     pattern = options.fixture;
-                    fill_temporal_texture(inputs[resource], index, options.textures[resource].slot, options);
+                    fill_temporal_texture(inputs[resource], index, texture);
                 } else if (options.fixture == "indirect-upscale") {
                     pattern = options.fixture;
                     fill_upscale_texture(
-                        inputs[resource], index, options.textures[resource].slot, options, random);
+                        inputs[resource], index, texture, random);
                 }
                 if (volumetric_fixture) {
                     pattern = "volumetric";
                     fill_volumetric_texture(
-                        inputs[resource], index, options.textures[resource].slot, options);
+                        inputs[resource], index, texture);
                 }
                 if (options.fixture == "ssgi-cascade" && index % 16u == 15u) {
-                    const uint32_t slot = options.textures[resource].slot;
+                    const uint32_t slot = texture.slot;
                     const size_t depth_component = slot == 2 ? 0u : 1u;
                     if (slot == 0 || slot == 2 || slot == 3) {
                         for (size_t component = 0;
@@ -2118,7 +2142,7 @@ int main(int argc, char** argv) {
                 const bool monochrome = std::find(
                     options.monochrome_texture_slots.begin(),
                     options.monochrome_texture_slots.end(),
-                    options.textures[resource].slot)
+                    texture.slot)
                     != options.monochrome_texture_slots.end();
                 if (monochrome) {
                     for (size_t component = 0; component < inputs[resource].size();
@@ -2306,6 +2330,7 @@ int main(int argc, char** argv) {
             std::cout << options.textures[index].mip_levels;
         }
         std::cout << "],\n"
+                  << "  \"texture_sizes\": " << texture_sizes_json(options) << ",\n"
                   << "  \"samplers\": [";
         for (size_t index = 0; index < options.samplers.size(); ++index) {
             if (index != 0) {

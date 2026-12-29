@@ -95,15 +95,15 @@ void set_shaft_projection(float* values, uint32_t index) {
     values[56 * 4] = values[56 * 4 + 1] = index % 3 ? 1.0f : 0.75f;
 }
 
-void fill_shaft_texture(std::vector<float>& pixels, uint32_t index, uint32_t slot,
-                       const Options& options) {
+void fill_shaft_texture(std::vector<float>& pixels, uint32_t index, const TextureBinding& texture) {
+    const uint32_t slot = texture.slot;
     if (slot != 0 && slot != 1 && slot != 5) return;
     for (size_t i = 0; i < pixels.size() / 4; ++i) {
         float* pixel = pixels.data() + i * 4;
         if (slot == 0) {
             pixel[0] = 0.25f + 32.0f * pixel[0];
         } else if (slot == 1) {
-            const uint32_t x = uint32_t(i % options.width), y = uint32_t(i / options.width);
+            const uint32_t x = uint32_t(i % texture.width), y = uint32_t(i / texture.width);
             pixel[0] = float((7 * x + 3 * y + index) % 17) / 16.0f;
         } else if (slot == 5) {
             pixel[0] = 0.3f + 0.4f * pixel[0];
@@ -134,10 +134,10 @@ void set_composition_constants(float* values, ConstantBinding binding, uint32_t 
     }
 }
 
-void fill_composition_texture(std::vector<float>& pixels, uint32_t index, uint32_t slot,
-                              const Options& options) {
+void fill_composition_texture(std::vector<float>& pixels, uint32_t index, const TextureBinding& texture) {
+    const uint32_t slot = texture.slot;
     for (size_t i = 0; i < pixels.size() / 4; ++i) {
-        const uint32_t x = uint32_t(i % options.width), y = uint32_t(i / options.width);
+        const uint32_t x = uint32_t(i % texture.width), y = uint32_t(i / texture.width);
         float* pixel = pixels.data() + i * 4;
         if (slot == 2) {
             // Low three bits select a material. The top profiles suppress reflections.

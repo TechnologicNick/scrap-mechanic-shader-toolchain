@@ -1,6 +1,8 @@
 import pytest
 
-from shader_toolchain.gpu_fuzz import select_compute_shader, select_fuzz_shader, select_shader_pair
+from shader_toolchain.gpu_fuzz import (
+    select_compute_shader, select_fuzz_shader, select_shader_pair, texture_inputs,
+)
 from shader_toolchain.reconstruct import ToolchainError
 
 
@@ -146,3 +148,23 @@ def test_fullscreen_vertex_supplies_the_physical_pair_read_by_the_pixel(inputs, 
         """, "test", "vs_5_0")
         with pytest.raises(ValueError, match="fixture does not supply"):
             check_stage_linkage(separate, pixel)
+
+
+def test_texture_inputs_support_independent_resolution_and_volume_mips() -> None:
+    textures = texture_inputs({
+        "texture_slots": [3, 5, 6], "texture_kinds": ["2d", "3d", "2darray"],
+        "texture_mips": [4, 3, 1], "texture_sizes": [[12, 8], [2, 1], [3, 3]],
+    }, 3, 3)
+    assert [t.argument(3, 3) for t in textures] == [
+        "3:2d:4:1:12x8", "5:3d:3:4:2x1", "6:2darray:1:6",
+    ]
+
+
+@pytest.mark.parametrize("layout", [
+    {"texture_sizes": []}, {"texture_sizes": [[-1, 3]]}, {"texture_sizes": [[2, 4097]]},
+    {"texture_sizes": [[2]]}, {"texture_sizes": [[2, 2]], "texture_mips": [3]},
+    {"texture_sizes": [[2, 3]], "texture_kinds": ["cube"]},
+])
+def test_invalid_input_layouts_are_rejected_before_drawing(layout: dict) -> None:
+    with pytest.raises(ToolchainError, match="texture"):
+        texture_inputs(layout, 3, 3)

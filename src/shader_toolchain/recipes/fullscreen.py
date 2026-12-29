@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ class FullscreenPass:
     mips: dict[str, int] = field(default_factory=dict)
     smooth: bool = True
     structured: dict[int, tuple[int, str]] = field(default_factory=dict)
+    texture_sizes: dict[str, tuple[int, int]] = field(default_factory=dict)
 
     def execution(self, blob: bytes, *, triangle: bool = False) -> dict[str, Any]:
         resources = ShaderReflector().abi(blob, include_bindings=True)["resources"]
@@ -49,7 +51,7 @@ class FullscreenPass:
                 })
             elif resource["type"] != 2:
                 raise ValueError(f"{self.fixture}: unsupported resource {resource['name']}")
-        return {
+        execution = {
             "kind": "fullscreen_uv",
             "fixture": self.fixture,
             **({} if triangle else {"vertex_harness": "fullscreen_uv"}),
@@ -62,6 +64,11 @@ class FullscreenPass:
             "samplers": samplers,
             "constant_buffers": constants,
         }
+        if self.texture_sizes:
+            execution["texture_sizes"] = [
+                list(self.texture_sizes.get(r["name"], self.size)) for r in textures
+            ]
+        return execution
 
 
 def selector_wrappers(
@@ -93,7 +100,7 @@ def apply_fullscreen_recipe(
     compiler: Any,
     *,
     name: str,
-    draw: FullscreenPass,
+    draw: FullscreenPass | Callable[[list[str]], FullscreenPass],
     includes: tuple[str, ...] = (),
     triangle: bool = False,
     pixel_asset: str = "",
@@ -134,7 +141,9 @@ def apply_fullscreen_recipe(
         if triangle:
             lines.append("#endif")
     executions = {
-        s["selector"]: draw.execution(blobs[s["bundle_index"]], triangle=triangle)
+        s["selector"]: (draw(s["defines"]) if callable(draw) else draw).execution(
+            blobs[s["bundle_index"]], triangle=triangle,
+        )
         for s in shaders if s["stage"] == "pixel"
     }
     return emit_validated_module(

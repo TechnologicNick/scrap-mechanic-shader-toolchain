@@ -6,6 +6,7 @@ import hashlib
 import json
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -817,6 +818,56 @@ def compile_semantic_shader(
     return compiler.compile_variant(source, shader), source
 
 
+@dataclass(frozen=True)
+class TextureInput:
+    slot: int
+    kind: str
+    mips: int
+    slices: int
+    size: tuple[int, int]
+
+    def argument(self, width: int, height: int) -> str:
+        value = f"{self.slot}:{self.kind}:{self.mips}:{self.slices}"
+        if self.size != (width, height):
+            value += f":{self.size[0]}x{self.size[1]}"
+        return value
+
+
+def texture_inputs(execution: dict[str, Any], width: int, height: int) -> list[TextureInput]:
+    """Resolve the manifest's parallel lists to one validated layout per input slot."""
+    default_slices = {"2d": 1, "3d": 4, "2darray": 6, "cube": 6, "cubearray": 12}
+    slots = execution.get("texture_slots", [execution.get("texture_slot", 0)])
+    count = len(slots)
+    kinds = execution.get("texture_kinds", ["2d"] * count)
+    mips = execution.get("texture_mips", [1] * count)
+    slices = execution.get("texture_slices", [default_slices.get(k) for k in kinds])
+    sizes = execution.get("texture_sizes", [(width, height)] * count)
+    if any(len(values) != count for values in (kinds, mips, slices, sizes)):
+        raise ToolchainError("texture slots, kinds, mips, slices and sizes must have equal lengths")
+
+    inputs = []
+    for slot, kind, levels, layers, size in zip(slots, kinds, mips, slices, sizes, strict=True):
+        if kind not in default_slices:
+            raise ToolchainError("unsupported texture kind")
+        if (
+            not isinstance(size, (list, tuple)) or len(size) != 2
+            or any(type(n) is not int or not 1 <= n <= 4096 for n in size)
+            or kind.startswith("cube") and size[0] != size[1]
+        ):
+            raise ToolchainError(f"invalid texture dimensions at t{slot}")
+        layers, levels = int(layers), int(levels)
+        if (
+            not 1 <= layers <= 2048 or kind == "2d" and layers != 1
+            or kind == "cube" and layers != 6 or kind == "cubearray" and layers % 6
+        ):
+            raise ToolchainError(f"invalid texture slice count at t{slot}")
+        largest = max(size[0], size[1], layers if kind == "3d" else 1)
+        if not 1 <= levels <= largest.bit_length():
+            raise ToolchainError(f"invalid texture mip count at t{slot}")
+        inputs.append(TextureInput(int(slot), kind, levels, layers, (size[0], size[1])))
+    return inputs
+
+
 def _invoke_harness(
     harness: Path,
     vertex: Path | None,
@@ -832,10 +883,7 @@ def _invoke_harness(
     absolute_tolerance: float,
     relative_tolerance: float,
     ulp_tolerance: int,
-    texture_slots: list[int],
-    texture_kinds: list[str],
-    texture_mips: list[int],
-    texture_slices: list[int],
+    textures: list[TextureInput],
     smooth_texture_slots: list[int],
     monochrome_texture_slots: list[int],
     structured_inputs: list[dict[str, int]],
@@ -884,13 +932,7 @@ def _invoke_harness(
         "--ulp-tolerance",
         str(ulp_tolerance),
         "--textures",
-        ",".join(
-            f"{slot}:{kind}:{mips}:{slices}"
-            for slot, kind, mips, slices in zip(
-                texture_slots, texture_kinds, texture_mips, texture_slices,
-                strict=True
-            )
-        ),
+        ",".join(t.argument(width, height) for t in textures),
         "--structured-inputs",
         ",".join(
             f"{binding['slot']}:{binding['elements']}:{binding['stride']}:{binding['profile']}"
@@ -1006,49 +1048,13 @@ def fuzz_semantic_shader(
     dispatch_height = int(execution.get("dispatch_height", height))
     if dispatch_width < 1 or dispatch_height < 1:
         raise ToolchainError("dispatch dimensions must be positive")
-    texture_slots = [
-        int(slot)
-        for slot in execution.get(
-            "texture_slots", [execution.get("texture_slot", 0)]
-        )
-    ]
-    texture_kinds = [
-        str(kind)
-        for kind in execution.get("texture_kinds", ["2d"] * len(texture_slots))
-    ]
-    if len(texture_kinds) != len(texture_slots):
-        raise ToolchainError("texture slots and kinds must have equal lengths")
-    if any(kind not in ("2d", "3d", "2darray", "cube", "cubearray") for kind in texture_kinds):
-        raise ToolchainError("unsupported texture kind")
-    texture_mips = [
-        int(mips)
-        for mips in execution.get("texture_mips", [1] * len(texture_slots))
-    ]
-    if len(texture_mips) != len(texture_slots) or any(
-        mips < 1 or mips > 13 for mips in texture_mips
-    ):
-        raise ToolchainError("invalid texture mip counts")
-    default_slices = {"2d": 1, "3d": 4, "2darray": 6, "cube": 6, "cubearray": 12}
-    texture_slices = [
-        int(slices)
-        for slices in execution.get(
-            "texture_slices", [default_slices[kind] for kind in texture_kinds]
-        )
-    ]
+    textures = texture_inputs(execution, width, height)
     smooth_texture_slots = [
         int(slot) for slot in execution.get("smooth_texture_slots", [])
     ]
     monochrome_texture_slots = [
         int(slot) for slot in execution.get("monochrome_texture_slots", [])
     ]
-    if len(texture_slices) != len(texture_slots) or any(
-        slices < 1 or slices > 2048 for slices in texture_slices
-    ) or any(
-        kind == "2d" and slices != 1 or kind == "cube" and slices != 6
-        or kind == "cubearray" and (slices < 6 or slices % 6)
-        for kind, slices in zip(texture_kinds, texture_slices, strict=True)
-    ):
-        raise ToolchainError("invalid texture slice counts")
     structured_inputs = [
         {
             "slot": int(binding["slot"]),
@@ -1245,10 +1251,7 @@ def fuzz_semantic_shader(
             absolute_tolerance=0.0,
             relative_tolerance=0.0,
             ulp_tolerance=0,
-            texture_slots=texture_slots,
-            texture_kinds=texture_kinds,
-            texture_mips=texture_mips,
-            texture_slices=texture_slices,
+            textures=textures,
             smooth_texture_slots=smooth_texture_slots,
             monochrome_texture_slots=monochrome_texture_slots,
             structured_inputs=structured_inputs,
@@ -1287,10 +1290,7 @@ def fuzz_semantic_shader(
             absolute_tolerance=absolute_tolerance,
             relative_tolerance=relative_tolerance,
             ulp_tolerance=ulp_tolerance,
-            texture_slots=texture_slots,
-            texture_kinds=texture_kinds,
-            texture_mips=texture_mips,
-            texture_slices=texture_slices,
+            textures=textures,
             smooth_texture_slots=smooth_texture_slots,
             monochrome_texture_slots=monochrome_texture_slots,
             structured_inputs=structured_inputs,
@@ -1319,10 +1319,11 @@ def fuzz_semantic_shader(
         "source_probe_markers": applied_replacements,
         "semantic_execution": {
             "fixture": fixture,
-            "texture_slots": texture_slots,
-            "texture_kinds": texture_kinds,
-            "texture_mips": texture_mips,
-            "texture_slices": texture_slices,
+            "texture_slots": [t.slot for t in textures],
+            "texture_kinds": [t.kind for t in textures],
+            "texture_mips": [t.mips for t in textures],
+            "texture_slices": [t.slices for t in textures],
+            "texture_sizes": [list(t.size) for t in textures],
             "smooth_texture_slots": smooth_texture_slots,
             "monochrome_texture_slots": monochrome_texture_slots,
             "structured_inputs": structured_inputs,
@@ -1357,7 +1358,7 @@ def fuzz_semantic_shader(
         report["semantic_execution"] = {
             "kind": "mesh_vertex",
             "fixture": fixture,
-            "texture_slots": texture_slots,
+            "texture_slots": [t.slot for t in textures],
             "output": "stream",
             "ulp_tolerance": ulp_tolerance,
             "absolute_tolerance": absolute_tolerance,

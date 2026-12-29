@@ -162,3 +162,26 @@ void main(uint id : SV_VertexID, out float4 clip : SV_Position, out float2 uv : 
         width=19, height=13, cases=24,
     )
     assert result["worst_output"] == "SV_Target0.x"
+
+
+def test_mixed_resolutions_allocate_and_capture_the_whole_input(tmp_path: Path) -> None:
+    shader = """
+Texture2D<float4> data : register(t3);
+float main() : SV_Target0 {
+    uint w, h, levels;
+    data.GetDimensions(2, w, h, levels);
+    return w * 10 + h;
+}
+"""
+    failure = tmp_path / "failure"
+    result = run_failure(
+        tmp_path, "pixel", shader, shader.replace("+ h;", "+ h + 1;"),
+        "--textures", "3:2d:3:1:12x8,7:2darray:1:2:5x6,2:2d",
+        "--vertex", str(triangle(tmp_path)), "--output-components", "1",
+        "--failure-dir", str(failure),
+    )
+    assert result["texture_sizes"] == [[12, 8], [5, 6], [3, 3]]
+    assert result["worst_baseline"] == 32 and result["worst_candidate"] == 33
+    assert (failure / "input1.rgba32f").stat().st_size == 5 * 6 * 2 * 16
+    saved = json.loads((failure / "failure.json").read_text())
+    assert saved["texture_sizes"] == result["texture_sizes"]
