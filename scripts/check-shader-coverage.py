@@ -428,7 +428,19 @@ POST_VOLUMETRIC_PROBES = [
     ("HDR response", "SM_SHADER_9D5318B536BEEB75", "cb_hdr.fPow", "1.0"),
 ]
 
+def indirect_shared_probes(selector: str):
+    # Each helper is used on both sides of the half/full-resolution boundary.
+    # Mutate it in isolation in a real consumer of each resolution.
+    return [
+        ("AO depth range", selector, "AO_DEPTH_RANGE = 499.9", "AO_DEPTH_RANGE = 49.9"),
+        ("gloss response", selector, "pow(abs(1.0 - material.y), 0.75)", "0.5"),
+        ("camera stability", selector, "cameraMotion / tolerance", "1.0"),
+        ("near history", selector, "saturate((depth - 0.8) * 4.0) * 0.2 + 0.8", "0.2"),
+    ]
+
+
 INDIRECT_CASCADE_UPSCALE_PROBES = [
+    *indirect_shared_probes("SM_SHADER_AEDE88DF42CB8FB5"),
     ("cross radius", "SM_SHADER_921E3F4DAF84D21E", "CrossRadius(depth, filter.edge)", "1"),
     ("center footprint", "SM_SHADER_E6D6654979A716B3",
      "AccumulateTap(center, ", "AccumulateTap(center + int2(1, 0), "),
@@ -456,6 +468,7 @@ INDIRECT_CASCADE_UPSCALE_PROBES = [
 ]
 
 INDIRECT_LIGHT_PROBES = [
+    *indirect_shared_probes("SM_SHADER_4BBC2E1DE2D126E1"),
     ("point shadow", "SM_SHADER_50F4E7C9B6AB67B7",
      "visibility[i] = TraceScreenShadow", "visibility[i] = 0.6 * TraceScreenShadow"),
     ("fourth point", "SM_SHADER_42264E462628CD0E",

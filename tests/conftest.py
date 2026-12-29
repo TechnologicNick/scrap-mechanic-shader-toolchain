@@ -2,8 +2,14 @@
 
 import pytest
 
-from shader_toolchain.hlsl import FEATURE_MARKER, load_semantic_variants, render_shared_module
+from shader_toolchain.hlsl import (
+    FEATURE_MARKER,
+    SharedModule,
+    load_semantic_variants,
+    render_shared_module,
+)
 from shader_toolchain.recipes.fullscreen import pixel_source
+from shader_toolchain.sbc import D3DCompiler
 from shader_toolchain.specialize_calls import SPECIALIZE_MARKER
 
 
@@ -26,10 +32,23 @@ def shared_pixels(tmp_path_factory: pytest.TempPathFactory):
         assert shared.count("#include") == len(helpers) + 1
         assert "SM_SHADER_" not in shared and not (root / "include" / name).exists()
         sources = load_semantic_variants(module, root, definitions)
-        for key in (next(iter(definitions)), next(reversed(definitions))):
+        # A standalone consumer only needs the include tree and the original
+        # defines. Exercise both ends of the feature matrix through FXC alone,
+        # including the upscaler with no bound render targets.
+        portable = SharedModule.read(root, name)
+        compiler = D3DCompiler()
+        examples = dict.fromkeys((
+            next(iter(definitions)), next(reversed(definitions)),
+            max(definitions, key=lambda k: len(definitions[k])),
+        ))
+        for key in examples:
             assert load_semantic_variants(module, root, definitions, selector=key) == {
                 key: sources[key]
             }
+            original = portable.compiler_source(definitions[key])
+            assert compiler.compile(original, "mainPS", "ps_5_0") == compiler.compile(
+                sources[key], "mainPS", "ps_5_0",
+            ), definitions[key]
         return {frozenset(flags): sources[key] for key, flags in definitions.items()}
 
     return build
