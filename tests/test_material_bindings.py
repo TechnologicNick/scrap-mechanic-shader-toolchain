@@ -131,9 +131,13 @@ def test_fixed_and_feature_passes_have_to_agree_on_the_buffer(tmp_path: Path) ->
     assert frame in (tmp_path / "semantic/include/perframe_abi.hlsl").read_text()
 
 
-def test_generated_layout_must_match_the_fixed_pass_asset_even_when_emitted_first(tmp_path):
-    with pytest.raises(RuntimeError, match="shared asset projection_abi"):
-        share_binding_layouts(tmp_path, _buffer("CB_PROJECTION", 5))
+def test_shorter_projection_layout_stays_local_regardless_of_recipe_order(tmp_path):
+    local = _buffer("CB_PROJECTION", 5)
+    assert share_binding_layouts(tmp_path, local) == local
+    full = asset("projection_abi.hlsl").partition("\n")[2]
+    assert share_binding_layouts(tmp_path, full).strip() == '#include "projection_abi.hlsl"'
+    assert share_binding_layouts(tmp_path, local) == local
+    assert (tmp_path / "semantic/include/projection_abi.hlsl").read_text() == asset("projection_abi.hlsl")
 
 
 def test_separate_materialization_is_token_equivalent_and_never_overwrites(tmp_path: Path) -> None:

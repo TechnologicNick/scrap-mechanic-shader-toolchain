@@ -14,10 +14,10 @@ from collections.abc import Iterable
 from graphlib import TopologicalSorter
 from pathlib import Path
 
-from ..hlsl import BINDINGS_BEGIN, BINDINGS_END, FEATURE_MARKER, module_variants
+from ..hlsl import BINDINGS_BEGIN, BINDINGS_END, FEATURE_MARKER, hlsl_tokens, module_variants
 from ..specialize_calls import SPECIALIZE_MARKER
 from ..slice_hlsl import ENTRY_MARKER
-from .common import write_recovered_cbuffer
+from .common import asset, ensure_asset_include, write_recovered_cbuffer
 
 _DECLARATION = re.compile(
     r"^(?:cbuffer\s+(\w+)\s*:\s*register\(b(\d+)\)\s*\{.*?^\}"
@@ -146,7 +146,14 @@ def share_binding_layouts(staging: Path, header: str) -> str:
         filename = _SHARED_BUFFERS.get((match[1], match[2]))
         if not filename:
             return match[0]
-        write_recovered_cbuffer(staging, filename, match[0])
+        if filename == "projection_abi.hlsl":
+            # Some passes declare a shorter projection buffer at the same
+            # slot. Leave it local, regardless of which pass was seen first.
+            if hlsl_tokens(match[0]) != hlsl_tokens(asset(filename)):
+                return match[0]
+            ensure_asset_include(staging, filename)
+        else:
+            write_recovered_cbuffer(staging, filename, match[0])
         return f'#include "{filename}"'
 
     return _DECLARATION.sub(replace, header)

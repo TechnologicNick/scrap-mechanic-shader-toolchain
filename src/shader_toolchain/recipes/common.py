@@ -45,11 +45,6 @@ def write_recovered_cbuffer(staging: Path, filename: str, declaration: str) -> N
     include_dir.mkdir(parents=True, exist_ok=True)
     path = include_dir / filename
     contents = f"// Exact declaration recovered from DXBC reflection.\n{declaration}\n"
-    # A pass with the buffer optimized away can still include its declaration
-    # from the checked-in assets. Generation order must not select the layout.
-    template = Path(__file__).parent / "assets" / filename
-    if template.is_file() and template.read_text(encoding="utf-8") != contents:
-        raise RuntimeError(f"recovered cbuffer differs from the shared asset {filename}")
     if path.exists():
         if path.read_text(encoding="utf-8") != contents:
             raise RuntimeError(f"conflicting recovered cbuffer declarations for {filename}")
