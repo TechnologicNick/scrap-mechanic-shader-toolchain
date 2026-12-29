@@ -28,7 +28,7 @@ def light_source(staging: Path, definitions: dict[str, list[str]]) -> str:
     return "\n".join([*lines, "", asset("main_light_pixel.hlsl").rstrip()])
 
 
-def _execution(blob: bytes) -> dict[str, Any]:
+def _execution(blob: bytes, *, orthographic: bool = False) -> dict[str, Any]:
     abi = ShaderReflector().abi(blob)
     textures = [resource for resource in abi["resources"] if resource["type"] == 2]
     samplers = [resource for resource in abi["resources"] if resource["type"] == 3]
@@ -37,23 +37,29 @@ def _execution(blob: bytes) -> dict[str, Any]:
         0: "main-light-cluster",
         1: "main-light-lights",
         5: "projection",
-        12: "index",
+        12: "material",
     }
     return {
         "kind": "fullscreen_main_light",
+        "fixture": "deferred-light-ortho" if orthographic else "deferred-light",
         "vertex_harness": "fullscreen_unscaled",
-        "width": 1,
-        "height": 1,
+        "width": 8,
+        "height": 8,
         "texture_slots": [resource["bind_point"] for resource in textures],
         "texture_kinds": [
             "2darray" if resource["dimension"] == 5 else "2d"
             for resource in textures
         ],
         "smooth_texture_slots": [resource["bind_point"] for resource in textures],
+        "texture_mips": [4 if r["bind_point"] in (8, 9) else 1 for r in textures],
+        "texture_slices": [
+            4 if r["bind_point"] == 5 else 15 if r["dimension"] == 5 else 1
+            for r in textures
+        ],
         "structured_inputs": [
             {
                 "slot": resource["bind_point"],
-                "elements": 4096,
+                "elements": 2 * 2 * 4 * 33,
                 "stride": 4,
                 "profile": "main-light",
             }
@@ -99,7 +105,9 @@ def apply_main_light_recipe(
         recipe_name="main_light",
         shared_source=light_source(staging, definitions),
         executions={
-            shader["selector"]: _execution(blobs[shader["bundle_index"]])
+            shader["selector"]: _execution(
+                blobs[shader["bundle_index"]], orthographic="ORTHO" in shader["defines"]
+            )
             for shader in shaders
         },
         check_traces=True,

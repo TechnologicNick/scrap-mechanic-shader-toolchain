@@ -81,6 +81,9 @@ def test_main_light_fuzz_fixture_activates_clustered_lights(
         "shader_toolchain.recipes.main_light.ShaderReflector.abi",
         lambda self, blob: {
             "resources": [
+                {"type": 2, "bind_point": 5, "dimension": 5},
+                {"type": 2, "bind_point": 6, "dimension": 4},
+                {"type": 2, "bind_point": 8, "dimension": 5},
                 {"type": 5, "bind_point": 13, "dimension": 1},
             ],
             "constant_buffers": [
@@ -91,6 +94,11 @@ def test_main_light_fuzz_fixture_activates_clustered_lights(
 
     execution = _execution(b"fixture")
 
+    assert execution["fixture"] == "deferred-light"
+    assert _execution(b"fixture", orthographic=True)["fixture"] == "deferred-light-ortho"
+    assert execution["texture_slices"] == [4, 1, 15]
+    assert execution["texture_mips"] == [1, 1, 4]
+    assert execution["structured_inputs"][0]["elements"] == 16 * 33
     assert execution["structured_inputs"][0]["profile"] == "main-light"
     assert {
         binding["slot"]: binding["profile"]
@@ -99,5 +107,5 @@ def test_main_light_fuzz_fixture_activates_clustered_lights(
         0: "main-light-cluster",
         1: "main-light-lights",
         5: "projection",
-        12: "index",
+        12: "material",
     }

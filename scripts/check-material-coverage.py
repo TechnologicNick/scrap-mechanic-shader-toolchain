@@ -143,9 +143,43 @@ CLUTTER_PROBES = [
      "cap.a * color.a", "cap.a"),
 ]
 
+PROFILE_LIGHT = "SM_SHADER_0017B895232950AE"
+FILTERED_LIGHT = "SM_SHADER_A70624A69E806B6C"
+TEMPORAL_LIGHT = "SM_SHADER_B06A700AACA0FEEC"
+LIGHT_PROBES = [
+    ("light tile and depth slice", PROFILE_LIGHT,
+     "cluster.header = sbVoxelLightIds[voxel * 33];", "cluster.header = sbVoxelLightIds[0];"),
+    ("second point word", PROFILE_LIGHT,
+     "uint id = word * 32 + TakeBit(bits) - 256;",
+     "uint id = word * 32 + TakeBit(bits) - 256; if (id == 32) lights.additive += 4.0;"),
+    ("foliage transmission", PROFILE_LIGHT, " * 0.645 - 0.3", " * 0.0 - 0.3"),
+    ("skin thickness", PROFILE_LIGHT, "transmission * cb_profiles.arrSkin[index].vSubdermalColor",
+     "0.0 * cb_profiles.arrSkin[index].vSubdermalColor"),
+    ("strand tangent", PROFILE_LIGHT, "HairLobe(surface, light, index) *", "2.0 *"),
+    ("translucent wrap", PROFILE_LIGHT,
+     "response = response * light.intensity * 0.75;", "response = 8.0;"),
+    ("metal anisotropy", PROFILE_LIGHT,
+     "cb_profiles.arrMetal[index].vAnisotropy", "float2(8.0, 8.0)"),
+    ("model seven", PROFILE_LIGHT,
+     "AnisotropicLobe(surface, halfVector, axes, specular) *", "4.0 *"),
+    ("low cascade filter", "SM_SHADER_F6D3B2B31DD0506D", " * (1.0 / 7.0)", " * 0.0"),
+    ("spot near filter", FILTERED_LIGHT,
+     "float2 texel = atlasUv * cb_cluster.vShadowAtlasDims", "return 0.0; float2 texel = atlasUv * cb_cluster.vShadowAtlasDims"),
+    ("spot far filter", FILTERED_LIGHT,
+     "return tShadowAtlas.SampleCmpLevelZero(sShadowSamplerLinear_s, atlasUv, reference);",
+     "return 0.0;"),
+    ("cookie animation", FILTERED_LIGHT, "cone *= lerp(first, second,", "cone *= 0.0 * lerp(first, second,"),
+    ("subsurface mask", TEMPORAL_LIGHT, "subsurface = tSSS.Load(surface.pixel);", "subsurface = 0.0;"),
+    ("temporal shadow", TEMPORAL_LIGHT,
+     "saturate(ao.y - surface.cloudShadow)", "saturate(0.0 - surface.cloudShadow)"),
+    ("horizon light", FILTERED_LIGHT, "lighting = AddHorizonLight(surface, lighting);", ""),
+    ("orthographic translation", "SM_SHADER_4F6D00B4C380182B", " + cb_vViewTranslate;", ";"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
+    "main_light": LIGHT_PROBES,
 }
 
 

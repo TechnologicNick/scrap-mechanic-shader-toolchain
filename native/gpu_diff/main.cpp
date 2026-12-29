@@ -756,6 +756,7 @@ std::string feature_level_name(D3D_FEATURE_LEVEL level) {
 }
 
 #include "material_fixture.h"
+#include "deferred_fixture.h"
 
 class Runner {
 public:
@@ -792,7 +793,7 @@ public:
         const TextureBinding& binding = options_.textures.at(index);
         const TextureKind kind = binding.kind;
         const uint32_t mip_levels = binding.mip_levels;
-        const bool shadow = options_.fixture == "mesh-material" && binding.slot == 12;
+        const bool shadow = is_shadow_map(options_, binding.slot);
         const UINT row_pitch = options_.width * (shadow ? 1 : 4) * sizeof(float);
         const UINT slice_pitch = row_pitch * options_.height;
         if (shadow) {
@@ -1339,6 +1340,8 @@ public:
         }
         if (options_.fixture == "mesh-material") {
             set_material_constants(constants.data(), binding, case_index, options_);
+        } else if (is_deferred_light(options_)) {
+            set_deferred_constants(constants.data(), binding, case_index, options_);
         }
         return constants;
     }
@@ -1567,7 +1570,7 @@ private:
         description.Height = options_.height;
         description.MipLevels = binding.mip_levels;
         description.ArraySize = texture_slices(binding);
-        description.Format = options_.fixture == "mesh-material" && binding.slot == 12
+        description.Format = is_shadow_map(options_, binding.slot)
             ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT;
         description.SampleDesc.Count = 1;
         description.Usage = D3D11_USAGE_DEFAULT;
@@ -1739,7 +1742,7 @@ private:
             sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
             sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
             sampler_description.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-            if (options_.fixture == "mesh-material") {
+            if (options_.fixture == "mesh-material" || is_deferred_light(options_)) {
                 if (binding.slot == 0 || binding.slot == 3 || binding.slot == 4) {
                     sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
                     if (binding.slot != 4) {
@@ -2182,6 +2185,10 @@ int main(int argc, char** argv) {
                     pattern = "material";
                     fill_material_texture(
                         inputs[resource], index, options.textures[resource].slot, random);
+                } else if (is_deferred_light(options)) {
+                    pattern = options.fixture;
+                    fill_deferred_texture(
+                        inputs[resource], index, options.textures[resource].slot, options, random);
                 }
                 if (volumetric_fixture && options.textures[resource].slot == 0) {
                     // The shader reads mip 2 as linear view-space depth. Keep
@@ -2277,6 +2284,8 @@ int main(int argc, char** argv) {
                     }
                     if (options.fixture == "mesh-material") {
                         add_material_lights(values, index);
+                    } else if (is_deferred_light(options)) {
+                        fill_deferred_clusters(values, index);
                     }
                 } else if (index == 0) {
                     std::fill(values.begin(), values.end(), 0u);
@@ -2318,14 +2327,15 @@ int main(int argc, char** argv) {
                 runner.update_structured_input(resource, values);
             }
             runner.update_constants(index);
-            if (index == 0 && options.fixture == "mesh-material" && !options.warp
+            if (index == 0 && (options.fixture == "mesh-material" || is_deferred_light(options)) && !options.warp
                 && options.stage == ShaderStage::pixel) {
                 // Prime both pipelines before collecting measurements. Some
                 // drivers switch code paths during the first few draws, even
                 // when the control binds the same shader on both sides.
                 const bool terrain_water = std::any_of(options.textures.begin(),
                     options.textures.end(), [](const TextureBinding& t) { return t.slot == 20; });
-                const int warmup = terrain_water ? 1024 : options.output_targets >= 2 ? 256 : 32;
+                const int warmup = terrain_water ? 1024
+                    : options.output_targets >= 2 || is_deferred_light(options) ? 256 : 32;
                 for (int draw = 0; draw < warmup; ++draw) {
                     runner.render(false);
                     runner.render(true);
