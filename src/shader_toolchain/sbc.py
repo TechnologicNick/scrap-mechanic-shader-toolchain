@@ -16,6 +16,7 @@ import json
 import re
 import struct
 import sys
+import threading
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -204,6 +205,11 @@ def parse_payload(payload: bytes) -> tuple[dict[str, Any], bytes]:
 
 PROFILES = {"vertex": "vs_5_0", "pixel": "ps_5_0", "compute": "cs_5_0"}
 
+# d3dcompiler_47 can mix hexadecimal and decimal literals in a single
+# listing when D3DDisassemble calls overlap. The formatting state is shared
+# across DLL handles. Only serialize the native disassembly call.
+_DISASSEMBLY_LOCK = threading.Lock()
+
 
 class D3DCompiler:
     def __init__(self) -> None:
@@ -297,7 +303,8 @@ class D3DCompiler:
         flags = 0x80 if hex_literals else 0
         source = ctypes.create_string_buffer(bytecode)
         blob = ctypes.c_void_p()
-        result = self.disassemble(source, len(bytecode), flags, None, ctypes.byref(blob))
+        with _DISASSEMBLY_LOCK:
+            result = self.disassemble(source, len(bytecode), flags, None, ctypes.byref(blob))
         if result < 0:
             raise RuntimeError(f"D3DDisassemble failed with HRESULT 0x{result & 0xffffffff:08x}")
         try:
