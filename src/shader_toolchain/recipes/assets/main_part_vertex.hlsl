@@ -211,9 +211,10 @@ MaterialVaryings mainVS(PartVertex vertex)
 #if PARALLAX_PLANE || DISCARD_BEHIND_CENTER
     float3 origin = placement._m03_m13_m23;
 #if VS_SKIP_OPTIMIZATION
+    // Preserve all four products of the homogeneous transform in /Od.
     float3 plane = origin.y * worldToView._m01_m11_m21 + origin.x * worldToView._m00_m10_m20;
     plane += origin.z * worldToView._m02_m12_m22;
-    result.planeOrigin = float4(plane + worldToView._m03_m13_m23, 0.0);
+    result.planeOrigin = float4(plane + 1.0 * worldToView._m03_m13_m23, 0.0);
 #else
     result.planeOrigin = float4(mul(worldToView, float4(origin, 1.0)).xyz, 0.0);
 #endif
