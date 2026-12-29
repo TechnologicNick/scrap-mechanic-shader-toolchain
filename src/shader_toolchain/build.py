@@ -16,8 +16,8 @@ from typing import Any, Callable
 from .compare import compare_bytecodes, normalized_assembly
 from .hlsl import (
     hlsl_token_sha256,
+    load_semantic_records,
     module_variants,
-    load_semantic_variants,
 )
 from .library import SourceLibrary
 from .reconstruct import ToolchainError, verify_output
@@ -190,13 +190,9 @@ def build_cache(
     semantic_root = corpus / "semantic"
     for relative_path in semantic_paths:
         path = corpus / relative_path
-        semantic_modules[relative_path] = load_semantic_variants(
+        semantic_modules[relative_path] = load_semantic_records(
             path, semantic_root,
-            {
-                shader["selector"]: shader["defines"]
-                for shader in shaders
-                if shader.get("semantic_hlsl_path") == relative_path
-            },
+            (s for s in shaders if s.get("semantic_hlsl_path") == relative_path),
         )
 
     requested_workers = jobs if jobs is not None else (os.cpu_count() or 1)

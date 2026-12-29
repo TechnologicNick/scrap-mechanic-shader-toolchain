@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .hlsl import load_semantic_variants
+from .hlsl import load_semantic_records
 from .material_fixture import material_vertex, pixel_output_layout
 from .reconstruct import ToolchainError, repository_root, verify_output
 from .reflect import ShaderReflector, check_stage_linkage
@@ -801,14 +801,10 @@ def compile_semantic_shader(
     relative = shader["semantic_hlsl_path"]
     module_path = corpus / relative
     semantic_root = corpus / "semantic"
-    definitions = {
-        record["selector"]: record["defines"]
-        for record in manifest["shaders"]
-        if record.get("semantic_hlsl_path") == relative
-    }
+    records = (s for s in manifest["shaders"] if s.get("semantic_hlsl_path") == relative)
     try:
-        variants = load_semantic_variants(
-            module_path, semantic_root, definitions, selector=shader["selector"]
+        variants = load_semantic_records(
+            module_path, semantic_root, records, selector=shader["selector"]
         )
         source = variants[shader["selector"]]
     except KeyError as error:

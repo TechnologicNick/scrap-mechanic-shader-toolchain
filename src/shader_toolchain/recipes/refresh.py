@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ..hlsl import (
     FACTORED_MARKER, FEATURE_MARKER, LOCAL_INCLUDE, SHARED_MARKER, hlsl_token_sha256,
-    load_semantic_variants,
+    load_semantic_records,
 )
 from ..reconstruct import ToolchainError
 from ..sbc import D3DCompiler
@@ -57,8 +57,7 @@ def _check_fingerprints(root: Path, name: str, shaders: list[dict]) -> None:
     records = [s for s in shaders if s.get("semantic_hlsl_path")]
     if not records:
         return
-    definitions = {s["selector"]: s["defines"] for s in records}
-    bodies = load_semantic_variants(root / f"{name}.hlsl", root, definitions)
+    bodies = load_semantic_records(root / f"{name}.hlsl", root, records)
     for record in records:
         selector = record["selector"]
         if hlsl_token_sha256(bodies[selector]) != record["semantic_hlsl_token_sha256"]:

@@ -133,7 +133,7 @@ def _reachable(body: str, entries: set[str], *, specialize: str = "") -> tuple[s
     return source, live
 
 
-def slice_entry_point(source: str) -> str:
+def slice_entry_point(source: str, entry_point: str | None = None) -> str:
     """Follow transitive name references after feature selection, before hashing."""
     if ENTRY_MARKER not in source or source.count(BINDINGS_BEGIN) != 1:
         return source
@@ -145,12 +145,19 @@ def slice_entry_point(source: str) -> str:
     entries = _ENTRIES.findall(before)
     if len(entries) != 1 or not body or source.count(BINDINGS_END) != 1:
         return source
+    roots = set(entries[0].split())
+    if entry_point is not None:
+        # A filter may have two axes with the very same compiler definitions.
+        # The cache names the function FXC will use in that case.
+        if entry_point not in roots:
+            return source
+        roots = {entry_point}
     try:
         # The preamble can contain only comments and the recipe's feature flag.
         if any(not code.startswith("#define") for _, code in _declarations(before)):
             return source
         policy = next((m for m in (SPECIALIZE_MARKER, LEGACY_MARKER) if m in before.splitlines()), "")
-        body, live = _reachable(body, set(entries[0].split()), specialize=policy)
+        body, live = _reachable(body, roots, specialize=policy)
         # A structured UAV can reference a record type which itself contains
         # other records. HLSL declares each type before use, so a backwards
         # walk finds the transitive layout even when mainCS names only the UAV.

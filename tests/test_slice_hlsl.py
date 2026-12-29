@@ -1,6 +1,6 @@
 import pytest
 
-from shader_toolchain.hlsl import hlsl_token_sha256, semantic_module_variants
+from shader_toolchain.hlsl import hlsl_token_sha256, load_semantic_records, semantic_module_variants
 from shader_toolchain.sbc import D3DCompiler
 from shader_toolchain.slice_hlsl import slice_entry_point
 
@@ -74,6 +74,39 @@ def test_changes_only_affect_the_permutations_reaching_the_edited_symbol() -> No
     assert changed(MODULE.replace("uv *= 0.5", "uv *= 0.25")) == {"ps"}
     assert changed(MODULE.replace("register(b6)", "register(b7)")) == {"vs"}
     assert changed(MODULE.replace("float4 position", "float3 position")) == {"ps", "vs"}
+
+
+def test_manifest_entry_selects_a_call_graph_when_flags_are_identical(tmp_path):
+    module = tmp_path / "filter.hlsl"
+    records = [
+        {"selector": name, "entry_point": name, "defines": ["PIXEL_SHADER"]}
+        for name in ("left", "right")
+    ]
+    source = """\
+// SM_SHARED_MODULE 1
+// SM_FEATURE_MODULE 1
+// SM_ENTRY_POINTS left right
+// SM_BINDINGS_BEGIN
+Texture2D<float4> image : register(t0);
+// SM_BINDINGS_END
+float Scale(float x) { return x * 2.0; }
+float4 left() : SV_Target0 { return Scale(image.Load(int3(0, 0, 0)).x); }
+float4 right() : SV_Target0 { return Scale(1.0); }
+"""
+    module.write_text(source)
+    before = load_semantic_records(module, tmp_path, iter(records))
+    for key, body in before.items():
+        assert ("float4 left()" in body) == ("Texture2D" in body) == (key == "left")
+        assert ("float4 right()" in body) == (key == "right")
+        assert "float Scale(" in body
+        assert load_semantic_records(module, tmp_path, records, selector=key) == {key: body}
+        assert D3DCompiler().compile(body, key, "ps_5_0")
+    module.write_text(source.replace("Scale(1.0)", "Scale(0.5)"))
+    after = load_semantic_records(module, tmp_path, records)
+    assert before["left"] == after["left"]
+    assert before["right"] != after["right"]
+    assert slice_entry_point(source, "unlisted") == source
+    assert slice_entry_point(source) == source
 
 
 def test_simple_type_aliases_retain_their_definition_and_underlying_type() -> None:

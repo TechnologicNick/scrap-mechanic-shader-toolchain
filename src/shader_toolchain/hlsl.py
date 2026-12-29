@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -63,15 +64,17 @@ def render_shared_module(source_name: str, source: str) -> str:
 
 
 def semantic_module_variants(
-    source: str, definitions: dict[str, list[str]]
+    source: str, definitions: dict[str, list[str]], *, entry_points: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Expand a shared semantic source or parse a factored semantic module."""
     if SHARED_MARKER not in source:
         return module_variants(source, definitions)
     if FEATURE_MARKER in source:
         specialized = specialize_features(source, definitions)
+        entries = entry_points or {}
         return {
-            selector: _definition_preamble(tokens) + slice_entry_point(specialized[selector])
+            selector: _definition_preamble(tokens)
+            + slice_entry_point(specialized[selector], entries.get(selector))
             for selector, tokens in definitions.items()
         }
     return {
@@ -80,12 +83,27 @@ def semantic_module_variants(
     }
 
 
+def load_semantic_records(
+    path: Path, root: Path, records: Iterable[dict[str, Any]], *, selector: str | None = None,
+) -> dict[str, str]:
+    """Use both the recovered definitions and the original compiler entry point."""
+    definitions = {}
+    entries = {}
+    for record in records:
+        key = record["selector"]
+        definitions[key] = record["defines"]
+        if "entry_point" in record:
+            entries[key] = record["entry_point"]
+    return load_semantic_variants(path, root, definitions, selector=selector, entry_points=entries)
+
+
 def load_semantic_variants(
     path: Path,
     root: Path,
     definitions: dict[str, list[str]],
     *,
     selector: str | None = None,
+    entry_points: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Resolve shared includes once before specializing their feature guards.
 
@@ -97,7 +115,9 @@ def load_semantic_variants(
     if SHARED_MARKER in source:
         if selector is not None:
             definitions = {selector: definitions[selector]}
-        return semantic_module_variants(includes.expand(source), definitions)
+        return semantic_module_variants(
+            includes.expand(source), definitions, entry_points=entry_points,
+        )
     variants = module_variants(source, definitions)
     if selector is not None:
         variants = {selector: variants[selector]}

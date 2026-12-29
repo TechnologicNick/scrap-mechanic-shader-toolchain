@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..hlsl import (
-    load_semantic_variants,
+    load_semantic_records,
     render_factored_module,
     render_shared_module,
 )
@@ -137,8 +137,7 @@ def emit_validated_module(
         ]
         module = render_factored_module(recipe_name, variants)
     module_path.write_text(module, encoding="utf-8", newline="\n")
-    definitions = {shader["selector"]: shader["defines"] for shader in shaders}
-    expanded = load_semantic_variants(module_path, semantic_root, definitions)
+    expanded = load_semantic_records(module_path, semantic_root, shaders)
     metadata_dir = staging / "metadata" / "semantic-variants"
     metadata_dir.mkdir(parents=True, exist_ok=True)
     (metadata_dir / f"{recipe_name}.json").write_text(

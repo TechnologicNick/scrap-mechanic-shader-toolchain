@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .features import LIBRARY_BLOCK
-from .hlsl import FEATURE_MARKER, load_semantic_variants, render_shared_module
+from .hlsl import FEATURE_MARKER, load_semantic_records, render_shared_module
 from .reconstruct import ToolchainError
 from .sbc import PROFILES, skip_variant_optimization
 from .slice_hlsl import BINDINGS_BEGIN, BINDINGS_END, ENTRY_MARKER
@@ -77,11 +77,7 @@ def expand_semantic_records(
     if len(relative_paths) != 1:
         raise ToolchainError("semantic records do not share one source module")
     module_path = corpus / next(iter(relative_paths))
-    return load_semantic_variants(
-        module_path, corpus / "semantic",
-        {record["selector"]: record["defines"] for record in records},
-        selector=selector,
-    )
+    return load_semantic_records(module_path, corpus / "semantic", records, selector=selector)
 
 
 def materialize_semantic_variant(
