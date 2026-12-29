@@ -5,21 +5,25 @@ of each channel lets us compare two slices independently of register packing,
 instruction scheduling, copies and unused calculations. Use hexadecimal
 D3DDisassemble listings so adjacent float constants stay distinguishable.
 
-This diagnostic inserts a select at each branch join. For light masks and
-terrain parallax it traces two iterations to expose loop-carried dependencies.
-Compute shaders carry a separate memory version for each writable resource.
-Further iterations, interactions between threads and the behavior of texture
-hardware require execution tests.
+The comparison inserts a select at each branch join and checks loop-carried
+values as recurrences. Compute shaders carry a separate memory version for
+each writable resource. Interactions between threads and the behavior of
+texture hardware still require execution tests.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from .sbc import D3DCompiler
 
+if TYPE_CHECKING:
+    from .loop_values import LoopEquations
+
 LANES = "xyzw"
+_LOOP = re.compile(r"(?m)^[ \t]*loop\s*$")
 _SIGNATURE = re.compile(r"//\s+(\w+)\s+(\d+)\s+([xyzw]+)\s+(\d+)\s+")
 _OPERAND = re.compile(r"(-?)(\|?)([a-zA-Z]+\d*)(?:\[(.*?)\])?\.([xyzw]+)\2$")
 _DESTINATION = re.compile(r"([ro]\d+|x\d+\[\d+\]|(x\d+)\[(\w+\.[xyzw]) \+ (\d+)\])\.([xyzw]+)$")
@@ -83,6 +87,7 @@ class Value:
 class Slice:
     outputs: dict[str, int]
     loops: int
+    loop_tests: tuple[int, ...] = ()
 
 
 @dataclass
@@ -92,6 +97,7 @@ class TraceComparison:
     graph: ValueGraph
     before: Slice
     after: Slice
+    loop_values: int = 0
 
     @property
     def lanes(self) -> list[str]:
@@ -105,6 +111,12 @@ class TraceComparison:
         ]
 
     @property
+    def changed_loops(self) -> list[int]:
+        """Loop ordinals with a changed set of exit tests or nesting."""
+        a, b = self.before.loop_tests, self.after.loop_tests
+        return [i for i in range(max(len(a), len(b))) if a[i:i + 1] != b[i:i + 1]]
+
+    @property
     def matches(self) -> bool:
         return self.before == self.after
 
@@ -112,13 +124,25 @@ class TraceComparison:
 def compare_traces(
     original: bytes, candidate: bytes, compiler: D3DCompiler
 ) -> TraceComparison:
-    """Compare SM5 output roots, discards and mask-loop counts with exact constants."""
-    graph = ValueGraph()
-    before, after = (
-        graph.trace(compiler.to_assembly(code, hex_literals=True).decode("utf-8"))
+    """Compare SM5 output roots, discards and loop updates with exact constants."""
+    return compare_assembly(*(
+        compiler.to_assembly(code, hex_literals=True).decode("utf-8")
         for code in (original, candidate)
+    ))
+
+
+def compare_assembly(original: str, candidate: str) -> TraceComparison:
+    """Number both programs together so renamed registers can share a value."""
+    graph = ValueGraph()
+    if not (_LOOP.search(original) or _LOOP.search(candidate)):
+        return TraceComparison(graph, graph.trace(original), graph.trace(candidate))
+
+    from .loop_values import LoopEquations
+
+    equations = LoopEquations(graph)
+    return equations.resolve(
+        _Trace(graph).run(original, equations), _Trace(graph).run(candidate, equations)
     )
-    return TraceComparison(graph, before, after)
 
 
 @dataclass
@@ -132,12 +156,12 @@ class _Scope:
     continues: list[tuple[int, dict[str, int]]] = field(default_factory=list)
 
 
-def _replay_loops(lines: list[str]) -> list[str]:
-    """Trace the next tests and body using the first pass's outgoing values.
+def _prepare_loops(lines: list[str], *, replay: bool) -> list[str]:
+    """Normalize break and continue edges before building the value graph.
 
-    The repeated test is nested inside the first one so the normal merge logic
-    still represents all three paths (zero, one or two passes). Expand from the
-    innermost loop outwards so both the next bit and next word are observable.
+    For a standalone, acyclic trace, nest a second test inside the first
+    one to show the first two iterations. Comparisons consume one body
+    per loop and record its back edge instead.
     """
     program: list[str] = []
     starts: list[int] = []
@@ -157,7 +181,7 @@ def _replay_loops(lines: list[str]) -> list[str]:
         if line == "loop":
             # Each additional level doubles the size of its body. The cluster
             # programs currently need two levels (words and bits).
-            if len(starts) >= 4:
+            if replay and len(starts) >= 4:
                 raise ValueError("loop nesting exceeds the trace budget")
             starts.append(len(program))
         elif line == "endloop":
@@ -170,8 +194,10 @@ def _replay_loops(lines: list[str]) -> list[str]:
                 program[-1] = "join_break"
             else:
                 program.append("join_loop")
-            program.extend(program[starts.pop():])
-            program.append("endloop")
+            start = starts.pop()
+            if replay:
+                program.extend(program[start:])
+                program.append("endloop")
         program.append(line)
     if starts:
         raise ValueError("unclosed loop")
@@ -241,7 +267,17 @@ class ValueGraph:
         return number
 
     def trace(self, assembly: str) -> Slice:
+        """Inspect the first two iterations. Use compare_assembly for recurrences."""
         return _Trace(self).run(assembly)
+
+    def bind_loop_values(self, updates: dict[int, tuple[int, int]]) -> None:
+        """Close back edges after numbering has reached a fixed point."""
+        for number, (loop, step) in updates.items():
+            header = self.values[number]
+            del self._numbers[header]
+            value = Value(f"phi[{loop}]", (*header.operands, step))
+            self.values[number] = value
+            self._numbers[value] = number
 
     def format(self, number: int, depth: int = 3, *, max_operands: int = 12) -> str:
         value = self.values[number]
@@ -558,7 +594,7 @@ class _Trace:
             result[key] = a if a == b else self.node(operation, predicate, a, b)
         return result
 
-    def run(self, assembly: str) -> Slice:
+    def run(self, assembly: str, equations: LoopEquations | None = None) -> Slice:
         section = ""
         stack: list[_Scope] = []
         exits: list[tuple[list[tuple[int, bool]], dict[str, int]]] = []
@@ -566,7 +602,11 @@ class _Trace:
         discarded = 0
         lines = [line.strip() for line in assembly.strip("\0").splitlines()]
         loops = lines.count("loop")
-        for line in _replay_loops(lines) if loops else lines:
+        if equations is not None:
+            equations.start(lines, self.registers)
+        if loops:
+            lines = _prepare_loops(lines, replay=equations is None)
+        for line in lines:
             if not line:
                 continue
             if line.startswith("//"):
@@ -610,6 +650,8 @@ class _Trace:
                 returned = True
             elif line == "loop":
                 stack.append(_Scope("loop", None, {}))
+                if equations is not None:
+                    equations.enter(self.registers, self.tables)
             elif line == "continue_endif":
                 if (len(stack) < 2 or stack[-2].kind != "loop"
                         or stack[-1].kind != "if" or stack[-1].taken is not None):
@@ -638,6 +680,10 @@ class _Trace:
                 if op in ("if_z", "discard_z", "breakc_nz"):
                     predicate = self.node("zero", predicate)
                 if op.startswith("discard"):
+                    if equations is not None and equations.in_loop:
+                        # A discard in an earlier iteration remains observable.
+                        previous = self.registers[f"discard{discarded}"]
+                        predicate = self.node("discard_if", previous, predicate)
                     self.registers[f"discard{discarded}"] = predicate
                     discarded += 1
                 elif op.startswith("breakc"):
@@ -665,6 +711,9 @@ class _Trace:
                 if scope.kind == "loop":
                     if not scope.breaks:
                         raise ValueError("missing loop test")
+                    if equations is not None:
+                        self.registers = equations.leave(self.registers, scope.breaks)
+                        continue
                     for predicate, stopped in reversed(scope.breaks):
                         self.registers = self._merge(predicate, self.registers, stopped, "iteration")
                     continue
@@ -693,4 +742,5 @@ class _Trace:
                 yes, no = (values, outputs) if taken else (outputs, values)
                 values = self._merge(predicate, yes, no)
             outputs = values
-        return Slice(outputs, loops)
+        tests = tuple(equations.tests) if equations is not None else ()
+        return Slice(outputs, loops, tests)

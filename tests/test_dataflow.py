@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 import sys
@@ -50,6 +51,7 @@ def test_batch_trace_exit_code_and_report_flag_the_changed_channel(tmp_path) -> 
         dict(
             source_name="colors", selector=f"SM_SHADER_{index:016X}", entry_point="mainPS",
             stage="pixel", defines=flags, dxbc_path="original.dxbc",
+            dxbc_sha256=hashlib.sha256((tmp_path / "original.dxbc").read_bytes()).hexdigest(),
             semantic_hlsl_path="semantic/colors.hlsl",
         )
         for index, flags in enumerate((["PIXEL_SHADER"], ["PIXEL_SHADER", "BLUE"]))
@@ -597,6 +599,7 @@ void mainCS(uint3 id : SV_DispatchThreadID) {
     record = dict(
         source_name="compute", selector="SM_SHADER_1234567890ABCDEF", entry_point="mainCS",
         stage="compute", defines=[], dxbc_path="a.dxbc", semantic_hlsl_path="semantic/a.hlsl",
+        dxbc_sha256=hashlib.sha256((tmp_path / "a.dxbc").read_bytes()).hexdigest(),
     )
     (tmp_path / "manifest.json").write_text(json.dumps({"shaders": [record]}))
     (semantic / "a.hlsl").write_text("// SM_SHARED_MODULE 1\n" + source.replace("id.x", "id.y"))

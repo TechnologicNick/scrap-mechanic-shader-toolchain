@@ -29,7 +29,7 @@ def _worker() -> tuple[D3DCompiler, ShaderReflector]:
 def compare(path: Path, shader: dict, source: str) -> tuple[list[str], TraceComparison]:
     compiler, reflector = _worker()
     original = path.read_bytes()
-    if hashlib.sha256(original).hexdigest() != shader["dxbc_sha256"]:
+    if hashlib.sha256(original).hexdigest() != shader.get("dxbc_sha256"):
         raise ToolchainError(f"{shader['selector']}: original DXBC differs from the manifest")
     candidate = compiler.compile_variant(source, shader)
     fields = reflector.runtime_differences(original, candidate)
@@ -48,6 +48,7 @@ def check_one(job: tuple[Path, dict, str]) -> dict:
         "abi_differences": fields, "changed_lanes": traces.changed,
         "lane_count": len(traces.lanes),
         "original_loops": traces.before.loops, "candidate_loops": traces.after.loops,
+        "loop_values": traces.loop_values, "changed_loop_tests": traces.changed_loops,
     }
 
 
@@ -78,11 +79,12 @@ def batch(args: argparse.Namespace) -> int:
             failures = [r for r in results if not r["passed"]]
             loops = sum(bool(r.get("original_loops") or r.get("candidate_loops")) for r in results)
             print(f"{name} matched {len(results) - len(failures)}/{len(results)}, "
-                  f"{loops} with two-iteration loop traces", flush=True)
+                  f"{loops} with loop recurrences", flush=True)
             for row in failures[:args.limit]:
                 print("  ", row["selector"], row.get("error") or {
                     field: row[field] for field in (
-                        "abi_differences", "changed_lanes", "original_loops", "candidate_loops"
+                        "abi_differences", "changed_lanes", "original_loops", "candidate_loops",
+                        "changed_loop_tests",
                     )
                 })
             rows.extend(results)
@@ -108,7 +110,12 @@ def inspect_one(args: argparse.Namespace) -> int:
         print("Changed ABI fields", ", ".join(fields))
     if before.loops or after.loops:
         print(f"Loops (original {before.loops}, recompiled {after.loops}). "
-              "Traced up to two iterations per loop.")
+              f"Compared {traces.loop_values} distinct loop-carried values.")
+        for index in traces.changed_loops[:args.limit]:
+            print(f"  changed loop test [{index}]")
+            for label, program in (("original", before), ("recompiled", after)):
+                if index < len(program.loop_tests):
+                    print(f"    {label:<10}", graph.format(program.loop_tests[index]))
     if args.lane and args.lane not in traces.lanes:
         raise ToolchainError("available lanes " + ", ".join(traces.lanes))
     producers = {}

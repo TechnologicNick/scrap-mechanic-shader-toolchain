@@ -33,7 +33,8 @@ def _validator_id() -> bytes:
     digest = hashlib.sha256(Path(path.value).read_bytes())
     package = Path(__file__).parent.parent
     for filename in (
-        "sbc.py", "compare.py", "reflect.py", "dataflow.py", "hlsl.py", "recipes/validation.py",
+        "sbc.py", "compare.py", "reflect.py", "dataflow.py", "loop_values.py",
+        "hlsl.py", "recipes/validation.py",
     ):
         source = (package / filename).read_text(encoding="utf-8")
         digest.update(hashlib.sha256(source.encode("utf-8")).digest())
@@ -112,6 +113,8 @@ def validate_variants(
             changed = traces.changed
             if traces.before.loops != traces.after.loops:
                 changed.append("loop count")
+            elif traces.changed_loops:
+                changed.append(f"loop tests {traces.changed_loops}")
             raise RuntimeError(f"{label} changed output traces: {', '.join(changed)}")
         checks = {
             "semantic_hlsl_token_sha256": hlsl_token_sha256(source),
