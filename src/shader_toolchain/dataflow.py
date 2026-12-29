@@ -92,6 +92,19 @@ class ValueGraph:
             elif condition.operation in ("ne", "ine"):
                 inverse = self.intern(_EQUALITY_INVERSE[condition.operation], *condition.operands)
                 args = (inverse, args[2], args[1])
+            # Early returns inside an else repeat the enclosing predicate
+            # when the paths rejoin. Only the already-taken arm can be live.
+            predicate, yes, no = args
+            for arm, number in enumerate((yes, no), start=1):
+                child = self.values[number]
+                if child.operation == "movc" and child.operands[0] == predicate:
+                    if arm == 1:
+                        yes = child.operands[1]
+                    else:
+                        no = child.operands[2]
+            if yes == no:
+                return yes
+            args = (predicate, yes, no)
         value = Value(op, args)
         number = self._numbers.setdefault(value, len(self.values))
         if number == len(self.values):

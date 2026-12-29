@@ -110,6 +110,16 @@ def test_unmodeled_early_loop_exit_is_rejected() -> None:
         ValueGraph().trace("loop\nbreakc_z v0.x\nret\nendloop")
 
 
+def test_nested_else_if_and_two_sequential_return_guards_agree() -> None:
+    g = ValueGraph()
+    first = "if_z v0.x\nmov o0.x, v1.x\nret\n"
+    second = "if_nz v0.y\nmov o0.x, v1.y\nret\nendif\n"
+    last = "mov o0.x, v1.z\nret"
+    nested = g.trace(first + "else\n" + second + "endif\n" + last)
+    assert nested == g.trace(first + "endif\n" + second + last)
+    assert nested != g.trace(first + "endif\n" + second.replace("v0.y", "v0.z") + last)
+
+
 def test_inverted_compare_mask_and_swapped_arms_agree() -> None:
     g = ValueGraph()
     a = g.trace("ne r0.x, v0.x, v0.y\nif_z r0.x\nmov o0.x, v2.x\n"
