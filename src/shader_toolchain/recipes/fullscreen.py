@@ -74,6 +74,7 @@ def apply_fullscreen_recipe(
     includes: tuple[str, ...] = (),
     triangle: bool = False,
     pixel_asset: str = "",
+    flag: str = "",
 ) -> dict[str, Any] | None:
     shaders = [s for s in records if s["source_name"] == name]
     expected = {("pixel", "mainPS")}
@@ -88,7 +89,7 @@ def apply_fullscreen_recipe(
         return None
 
     entries = ("triangleVS", "mainPS") if triangle else ("mainPS",)
-    lines = feature_header(staging, name, definitions, entries=entries)
+    lines = feature_header(staging, name, definitions, flag=flag, entries=entries)
     if triangle:
         ensure_asset_include(staging, "fullscreen_triangle.hlsl")
         lines.extend([

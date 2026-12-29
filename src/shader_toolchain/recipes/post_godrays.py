@@ -20,5 +20,5 @@ def apply_post_godrays_recipe(
             "godrays", {5: "projection", 9: "hdr", 12: "godrays"},
             mips={"tWaterNormal": 3},
         ),
-        includes=("shadow_filter",),
+        includes=("shadow_filter", "water_caustics"),
     )

@@ -111,3 +111,45 @@ void fill_shaft_texture(std::vector<float>& pixels, uint32_t index, uint32_t slo
         }
     }
 }
+
+void set_composition_constants(float* values, ConstantBinding binding, uint32_t index) {
+    if (binding.slot == 5) {
+        float* view = values + 12 * 4;
+        view[5] = view[10] = 0.6f;
+        view[6] = 0.8f;
+        view[9] = -0.8f;
+        view[14] = float(index % 6) * 3.0f;
+        values[49 * 4 + 2] = 1.15f;
+        values[49 * 4 + 3] = 0.85f;
+        values[50 * 4] = -0.8f;
+        values[50 * 4 + 1] = 0.35f;
+    } else if (binding.slot == 12) {
+        values[0] = values[1] = 0.0f;
+        values[2] = -1.0f;
+        values[2 * 4 + 2] = index % 6 == 1 ? -0.5f : 0.75f;
+        values[3 * 4 + 3] = float(1 + index % 5);
+        values[11 * 4 + 3] = index % 6 == 4 ? -100.0f : 1.5f;
+        values[12 * 4 + 2] = 8.0f;
+        values[12 * 4 + 3] = 0.8f;
+    }
+}
+
+void fill_composition_texture(std::vector<float>& pixels, uint32_t index, uint32_t slot,
+                              const Options& options) {
+    for (size_t i = 0; i < pixels.size() / 4; ++i) {
+        const uint32_t x = uint32_t(i % options.width), y = uint32_t(i / options.width);
+        float* pixel = pixels.data() + i * 4;
+        if (slot == 2) {
+            // Low three bits select a material. The top profiles suppress reflections.
+            pixel[3] = float(((x + index) % 8) + (y % 4 == 0 ? 240 : 0)) / 255.0f;
+        } else if (slot == 3) {
+            pixel[0] = 0.25f + 32.0f * pixel[0];
+        } else if (slot == 7) {
+            // A checkerboard distinguishes a rough reflection from the base mip.
+            pixel[2] = float((x ^ y ^ index) & 1);
+        } else if (slot == 8) {
+            pixel[0] = 0.3f + 0.4f * pixel[0];
+            pixel[1] = 0.3f + 0.4f * pixel[1];
+        }
+    }
+}

@@ -395,6 +395,21 @@ POST_GODRAYS_PROBES = [
      "GOD_RAY_STEP_COUNT = 42", "GOD_RAY_STEP_COUNT = 20"),
 ]
 
+POST_COMPOSITION_PROBES = [
+    ("probe reflection", "SM_SHADER_A90845D083D67373", "ProbeUv(reflected)", "ProbeUv(-reflected)"),
+    ("reflection mip", "SM_SHADER_A90845D083D67373", "ProbeLod(material.y)", "0.0"),
+    ("profile mask", "SM_SHADER_02F5E4CBB117A82B", "material.w < 240.0 / 255.0", "material.w < 1.0"),
+    ("orthographic camera", "SM_SHADER_9B59FB54A427A74F",
+     "corner + cb_vViewTranslate", "corner * depth"),
+    ("water height", "SM_SHADER_F77E80661790CD86", "world.z < height", "false"),
+    ("caustic intensity", "SM_SHADER_F77E80661790CD86",
+     "directLight * caustics * facing", "directLight * 0.0"),
+    ("caustic UV", "SM_SHADER_C9D43E6AA1E137A9", "waterUv * secondScale", "waterUv * firstScale"),
+    ("cascade occlusion", "SM_SHADER_B79B7C646D15CCA5", "flags != 1", "flags != 2"),
+    ("emissive fog", "SM_SHADER_2A022B2646350723", "glow * 0.35", "glow * 0.0"),
+    ("depth history", "SM_SHADER_2A022B2646350723", "min(0.5, glow * 0.5)", "0.0"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -412,6 +427,7 @@ PROBES = {
     "post_sky": POST_SKY_PROBES,
     "post_clouds": POST_CLOUDS_PROBES,
     "post_godrays": POST_GODRAYS_PROBES,
+    "post_composition": POST_COMPOSITION_PROBES,
 }
 
 

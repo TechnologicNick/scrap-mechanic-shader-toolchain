@@ -13,17 +13,6 @@ float3 GlassReflection(MaterialSurface surface, float3 view)
 }
 #endif
 
-#if !PS_PERM_TRANSPARANT_BEHIND
-float3 GlassFog(float3 color, float glow, float distance, float4 fog)
-{
-    float strength = glow * 0.35;
-    float fade = 1.0 - min(1.0, 0.01 * distance);
-    strength *= fade;
-    float brightest = max(max(abs(color.r), abs(color.g)), abs(color.b));
-    return lerp(color, fog.rgb, fog.a * (1.0 - strength * brightest));
-}
-#endif
-
 #if SM_GLASS_PASS
 #if PS_PERM_TRANSPARANT_SURFACE && PS_SHADER_QUALITY_HIGH
 #if PS_REFRACTION
@@ -167,7 +156,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     reflection *= surface.gloss;
 #if PS_GLASS_OPAQUE
     float3 lit = surface.albedo * illumination + highlight + reflection;
-    return WriteForward(GlassFog(lit, glow, distance, input.fog), glow, 1.0);
+    return WriteForward(ApplyGlowFog(lit, glow, distance, input.fog), glow, 1.0);
 #else
     float alpha = GlassOpacity(input.frontFace, sun.highlight, fresnel);
 #if PS_SHADER_QUALITY_HIGH
@@ -182,7 +171,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     float3 lit = surface.albedo * illumination + highlight + reflection;
     float3 color = lerp(frame.rgb, lit, alpha);
 #endif
-    color = GlassFog(color, glow, distance, input.fog);
+    color = ApplyGlowFog(color, glow, distance, input.fog);
     return WriteForward(color, glow * 0.5, max(frame.a, alpha));
 #endif
 }

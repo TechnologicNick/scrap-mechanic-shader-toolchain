@@ -1355,6 +1355,8 @@ public:
             set_sky_projection(constants.data(), case_index);
         } else if (options_.fixture == "godrays" && binding.slot == 5) {
             set_shaft_projection(constants.data(), case_index);
+        } else if (options_.fixture == "composition") {
+            set_composition_constants(constants.data(), binding, case_index);
         } else if (options_.fixture == "indirect-temporal") {
             set_temporal_constants(constants.data(), binding, case_index);
         }
@@ -1776,7 +1778,8 @@ private:
                 sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR;
                 sampler_description.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR;
             } else if (is_mesh_material(options_) || is_deferred_light(options_)
-                       || is_sky_pass(options_) || options_.fixture == "godrays") {
+                       || is_sky_pass(options_) || options_.fixture == "godrays"
+                       || options_.fixture == "composition") {
                 if (binding.slot == 0 || binding.slot == 3 || binding.slot == 4) {
                     sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
                     if (binding.slot != 4) {
@@ -2165,6 +2168,10 @@ int main(int argc, char** argv) {
                 } else if (options.fixture == "godrays") {
                     pattern = options.fixture;
                     fill_shaft_texture(inputs[resource], index, options.textures[resource].slot, options);
+                } else if (options.fixture == "composition") {
+                    pattern = options.fixture;
+                    fill_composition_texture(
+                        inputs[resource], index, options.textures[resource].slot, options);
                 } else if (options.fixture == "ssgi-denoise") {
                     pattern = options.fixture;
                     fill_denoise_texture(inputs[resource], index, options.textures[resource].slot, options);

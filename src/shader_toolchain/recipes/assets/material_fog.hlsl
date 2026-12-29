@@ -1,23 +1,16 @@
-#if (VERTEX_SHADER && TRANSFER_FOG_COLOR) || PS_LIGHT_MAP || VS_SHADOWS
+#if (VERTEX_SHADER && TRANSFER_FOG_COLOR) || PS_LIGHT_MAP || VS_SHADOWS || SM_COMPOSITION
 float FogRamp(float coordinate, float start, float inverseRange, float falloff)
 {
     float t = saturate((coordinate - start) * inverseRange);
     return 1.0 - pow(1.0 - t, falloff);
 }
 
-float4 MaterialFog(float height, float viewDistance)
+float4 LayerFog(float height, float viewDistance, uint layer)
 {
-#if TERRAIN_WATER_UNDER_SURFACE
-    const uint layer = 1;
-#elif TERRAIN_WATER
-    const uint layer = 0;
-#else
-    uint layer = uint(height < cb_fWaterFogHeight);
-#endif
     float vertical = FogRamp(height, cb_fogs[layer].cb_fVerticalFogStart,
         cb_fogs[layer].cb_fVerticalFogInvRange,
         max(0.01, cb_fogs[layer].cb_fVerticalFogFalloff));
-#if !SM_PARTICLES
+#if !SM_PARTICLES && !SM_COMPOSITION
     vertical = saturate(vertical);
 #endif
     float4 heightFog = lerp(cb_fogs[layer].cb_vVerticalFogStartColor,
@@ -33,4 +26,26 @@ float4 MaterialFog(float height, float viewDistance)
     return float4(lerp(distanceFog.rgb, heightFog.rgb, heightWeight),
                   lerp(heightWeight, distanceWeight, horizontal));
 }
+
+float4 MaterialFog(float height, float viewDistance)
+{
+#if TERRAIN_WATER_UNDER_SURFACE
+    const uint layer = 1;
+#elif TERRAIN_WATER
+    const uint layer = 0;
+#else
+    uint layer = uint(height < cb_fWaterFogHeight);
 #endif
+    return LayerFog(height, viewDistance, layer);
+}
+#endif
+
+// Emissive materials attenuate nearby fog in proportion to their brightest channel.
+float3 ApplyGlowFog(float3 color, float glow, float distance, float4 fog)
+{
+    float strength = glow * 0.35;
+    float fade = 1.0 - min(1.0, 0.01 * distance);
+    strength *= fade;
+    float brightest = max(max(abs(color.r), abs(color.g)), abs(color.b));
+    return lerp(color, fog.rgb, fog.a * (1.0 - strength * brightest));
+}
