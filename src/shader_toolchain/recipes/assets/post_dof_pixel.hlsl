@@ -18,7 +18,7 @@ float ViewDepth(float2 uv)
 float FocusResponse(float viewDepth, float ring)
 {
     float nearResponse = 1.0 - (viewDepth - 0.4) / 0.6;
-    float farResponse = 0.00999999978 * (viewDepth - 25.0);
+    float farResponse = 0.01 * (viewDepth - 25.0);
     float baseResponse = saturate(max(nearResponse, farResponse));
     if (ring == 1.0)
         return min(1.0, 3.0 * baseResponse);
@@ -53,7 +53,7 @@ float4 DepthOfField(float2 uv, float2 pixelStep)
 
     AddTap(uv - pixelStep, centerDepth, 1.0, 0.5, colorSum, weightSum);
     float3 centerColor = colorTexture.Sample(PointClampClamp, uv).rgb;
-    float centerWeight = max(0.100000001, Luminance(centerColor));
+    float centerWeight = max(0.1, Luminance(centerColor));
     colorSum = centerColor * centerWeight + colorSum;
     weightSum = centerWeight + weightSum;
     AddTap(uv + pixelStep, centerDepth, 1.0, 0.5, colorSum, weightSum);

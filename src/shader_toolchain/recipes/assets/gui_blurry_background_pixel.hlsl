@@ -29,6 +29,5 @@ float4 mainPS(
         guiSampler, screenUv, 0.0
     ).rgb;
     background = viewportMixFactor.w * background;
-    float3 difference = foreground.rgb * tint.rgb - background;
-    return float4(foreground.a * difference + background, tint.a);
+    return float4(lerp(background, tintedForeground, foreground.a), tint.a);
 }

@@ -41,7 +41,7 @@ float3 ProbeExitRay(uint id, float3 world, float3 ray, float3 inverseRay)
 float LocalProbeScore(uint id, float3 world, float3 ray, float3 direction,
                       float encodedDepth, float fade, float visibilityFloor)
 {
-    float depth = (encodedDepth * encodedDepth) * 127.5 + 0.5;
+    float depth = DecodeProbeDepth(encodedDepth);
     float3 hit = cb_reflections.vecProbes[id].vPosition + direction * depth;
     float3 delta = world - hit;
     float proximity = 1.0 - min(1.0, dot(delta, delta) * (1.0 / 4096.0));
@@ -62,7 +62,7 @@ float4 ProbeIrradiance(uint id, float3 world, float3 normal, float slot)
 {
     float3 uv = float3(ProbeUv(normal), slot);
     float4 gi = taGi.SampleLevel(LinearMirrorMirror_s, uv, 0.0);
-    float depth = gi.w * gi.w * 127.5 + 0.5;
+    float depth = DecodeProbeDepth(gi.w);
     float3 hit = cb_reflections.vecProbes[id].vPosition + normal * depth;
     float3 offset = world - hit;
     float rangeSquared = cb_reflections.vecProbes[id].fGiInfinit != 0.0 ? 16384.0 : 9216.0;

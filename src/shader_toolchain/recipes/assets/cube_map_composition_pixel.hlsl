@@ -31,7 +31,7 @@ float4 ComposeSkyFace(float2 uv, float layer)
         LinearWrapClamp_s, float2(cb_fTimeOfDay, skyCoordinate)
     ).rgb;
     float3 litDetail = detail.rgb * DetailLighting(detail.rgb);
-    return float4(sky + detail.a * (litDetail - sky), 1.0);
+    return float4(lerp(sky, litDetail, detail.a), 1.0);
 }
 
 float4 ComposeGroundFace(float2 uv)

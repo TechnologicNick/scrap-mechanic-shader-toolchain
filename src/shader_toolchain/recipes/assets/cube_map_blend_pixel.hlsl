@@ -28,7 +28,7 @@ float3 BlendDirection(float3 direction)
     float4 location = float4(direction, 0.0);
     float3 previous = tA.SampleLevel(PointWrapWrap_s, location, 0.0);
     float3 current = tB.SampleLevel(PointWrapWrap_s, location, 0.0);
-    return previous + cb_param.fBlend * (current - previous);
+    return lerp(previous, current, cb_param.fBlend);
 }
 
 CubeFaces mainPS(float4 position : SV_Position, float2 uv : UV0)

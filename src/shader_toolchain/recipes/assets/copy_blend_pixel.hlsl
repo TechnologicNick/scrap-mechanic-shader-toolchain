@@ -17,5 +17,5 @@ float4 mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
 {
     float4 second = secondInput.SampleLevel(PointClampClamp, uv, 0.0);
     float4 first = firstInput.SampleLevel(PointClampClamp, uv, 0.0);
-    return parameters.blendFactor * (second - first) + first;
+    return lerp(first, second, parameters.blendFactor);
 }

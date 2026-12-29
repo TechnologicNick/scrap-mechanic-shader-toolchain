@@ -17,3 +17,15 @@ float ProbeLod(float gloss)
     float roughness = max(0.01, 1.0 - gloss);
     return 5.0 * (1.0 / rsqrt(roughness));
 }
+
+// Cube-face renders store the square root of the normalized distance in
+// alpha. The first representable distance is 0.5 and the last is 128.
+float EncodeProbeDepth(float distance)
+{
+    return sqrt((distance - 0.5) * (1.0 / 127.5));
+}
+
+float DecodeProbeDepth(float alpha)
+{
+    return alpha * alpha * 127.5 + 0.5;
+}

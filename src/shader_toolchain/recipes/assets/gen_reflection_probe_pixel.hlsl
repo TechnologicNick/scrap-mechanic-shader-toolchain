@@ -81,28 +81,12 @@ static const float2 GOLDEN_ANGLE_DIRECTIONS[32] = {
 };
 
 #include "include/probe_frame.hlsl"
-
-float2 EncodeOctahedralMirror(float3 direction)
-{
-    float inverseL1 = rcp(max(1.0e-4,
-        abs(direction.x) + abs(direction.y) + abs(direction.z)));
-    float2 projected = direction.xy * inverseL1;
-    float2 folded = 1.0 - abs(projected.yx);
-    folded = projected < 0.0 ? -folded : folded;
-    projected = direction.z <= 0.0 ? folded : projected;
-
-    // The source uses mirror addressing and stores its octahedron two tiles
-    // away from the canonical range. Preserve that recovered edge convention.
-    projected += float2(-2.0, 2.0);
-    projected = max(abs(projected.x), abs(projected.y)) >= 1.0
-        ? -projected : projected;
-    return projected * 0.5 + 0.5;
-}
+#include "include/probe_uv.hlsl"
 
 float4 SampleProbePoint(float3 direction)
 {
 #if defined(PS_OCTAHEDRAL)
-    float2 uv = EncodeOctahedralMirror(direction);
+    float2 uv = ProbeUv(direction);
 #if defined(PS_ARRAY)
     return probeTexture.SampleLevel(PointMirrorMirror,
                                     float3(uv, cb_param.fIndex), 0.0);
@@ -122,7 +106,7 @@ float4 SampleProbePoint(float3 direction)
 float4 SampleProbeLinear(float3 direction)
 {
 #if defined(PS_OCTAHEDRAL)
-    float2 uv = EncodeOctahedralMirror(direction);
+    float2 uv = ProbeUv(direction);
 #if defined(PS_ARRAY)
     return probeTexture.SampleLevel(LinearMirrorMirror,
                                     float3(uv, cb_param.fIndex), 0.0);
@@ -139,11 +123,11 @@ float4 SampleProbeLinear(float3 direction)
 #endif
 }
 
-float SampleWeight(float4 sampleValue, float accumulatedAlpha)
+float SampleWeight(float4 sampleValue, float accumulatedDistance)
 {
     float luminance = Luminance(sampleValue.rgb);
     float luminanceCubed = luminance * luminance * luminance;
-    float alphaFade = saturate(accumulatedAlpha * (1.0 / 128.0));
+    float alphaFade = saturate(accumulatedDistance * (1.0 / 128.0));
     alphaFade = 1.0 - alphaFade * alphaFade;
     return 1.0 + (25.0 * (alphaFade * luminanceCubed) + alphaFade);
 }
@@ -165,7 +149,7 @@ float4 mainPS(float4 position : SV_Position0, float2 uv : UNSCALED_UV0)
     );
     float cosineRange = 1.0 - roughnessCosine;
     float totalWeight = 0.0;
-    float accumulatedAlpha = 0.0;
+    float accumulatedDistance = 0.0;
     float3 accumulatedColor = 0.0;
 
     [unroll]
@@ -178,17 +162,16 @@ float4 mainPS(float4 position : SV_Position0, float2 uv : UNSCALED_UV0)
         float3 local = tangent * azimuth.x + bitangent * azimuth.y;
         float3 sampleDirection = normalize(local + normal * sampleCosine);
         float4 sampleValue = SampleProbeLinear(sampleDirection);
-        float weight = SampleWeight(sampleValue, accumulatedAlpha);
-        float encodedAlpha = sampleValue.a * sampleValue.a;
-        encodedAlpha = encodedAlpha * 127.5 + 0.5;
+        float weight = SampleWeight(sampleValue, accumulatedDistance);
+        float distance = DecodeProbeDepth(sampleValue.a);
         totalWeight = weight + totalWeight;
-        accumulatedAlpha = encodedAlpha * weight + accumulatedAlpha;
+        accumulatedDistance = distance * weight + accumulatedDistance;
         accumulatedColor = accumulatedColor + sampleValue.rgb * weight;
     }
 
     float normalization = max(0.001, totalWeight);
     float4 result;
     result.rgb = accumulatedColor / normalization;
-    result.a = sqrt((accumulatedAlpha / normalization - 0.5) / 127.5);
+    result.a = EncodeProbeDepth(accumulatedDistance / normalization);
     return result;
 }

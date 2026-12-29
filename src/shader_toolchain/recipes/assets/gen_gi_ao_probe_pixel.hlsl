@@ -21,6 +21,7 @@ struct ProbeResult
 };
 
 #include "include/probe_frame.hlsl"
+#include "include/probe_uv.hlsl"
 
 ProbeResult mainPS(
     float4 position : SV_Position,
@@ -62,25 +63,25 @@ ProbeResult mainPS(
         );
         float colorVariation = dot(
             abs(sample.rgb - sample.gbr),
-            float3(0.333333343, 0.333333343, 0.333333343)
+            1.0 / 3.0
         );
-        colorVariation = min(1.0, colorVariation * 1.33333337);
+        colorVariation = min(1.0, colorVariation * (4.0 / 3.0));
         float3 scaledColor = sample.rgb
             * (minimumColorScale + colorVariation * colorScaleRange);
 
-        float encodedOcclusion = sample.a * sample.a * 127.5 + 0.5;
-        float openness = 1.0 - min(1.0, encodedOcclusion * 0.0078125);
-        weightedOcclusionSum += encodedOcclusion * openness;
+        float distance = DecodeProbeDepth(sample.a);
+        float openness = 1.0 - min(1.0, distance * (1.0 / 128.0));
+        weightedOcclusionSum += distance * openness;
         float sampleWeight = max(openness * openness, minimumSampleWeight);
         sampleWeightSum += sampleWeight;
         weightedColorSum += scaledColor * sampleWeight;
-        occlusionSum += encodedOcclusion;
+        occlusionSum += distance;
     }
 
     float3 irradiance = weightedColorSum * (1.0 / 1024.0);
     float weightedOcclusion = weightedOcclusionSum / sampleWeightSum;
     float2 accumulatedOcclusion = saturate(
-        float2(0.000122070312, 0.0000305175781) * occlusionSum
+        float2(1.0 / 8192.0, 1.0 / 32768.0) * occlusionSum
     );
     float colorVisibility = 1.0
         - (1.0 - accumulatedOcclusion.x) * (1.0 - accumulatedOcclusion.x);
@@ -88,8 +89,6 @@ ProbeResult mainPS(
     ProbeResult output;
     output.ambientOcclusion = 1.0 - accumulatedOcclusion.y;
     output.irradianceAndOcclusion.rgb = irradiance * colorVisibility * 0.5;
-    output.irradianceAndOcclusion.a = sqrt(
-        (weightedOcclusion - 0.5) * 0.00784313772
-    );
+    output.irradianceAndOcclusion.a = EncodeProbeDepth(weightedOcclusion);
     return output;
 }

@@ -21,7 +21,7 @@ float4 mainPS(
 {
     float pulse = sin(4.0 * parameters.time);
     pulse = pulse * 0.5 + 0.5;
-    pulse = pulse * 0.699999988 + 0.300000012;
+    pulse = pulse * 0.7 + 0.3;
 
     float2 sampleUv = unscaledUv * float2(1.0, -1.0) + float2(0.0, 1.0);
     float4 tinted = parameters.color

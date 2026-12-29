@@ -16,13 +16,7 @@ struct BloomSample
     float weight;
 };
 
-float3 DecodeHdrColor(float3 color)
-{
-    color = saturate(color);
-    color = exp2(hdr.exponent * log2(color));
-    color = saturate(hdr.inverseRange * (color - hdr.baseValue));
-    return exp2(2.20000005 * log2(color));
-}
+#include "include/hdr_decode.hlsl"
 
 BloomSample SampleBloom(
     float2 uv,
@@ -36,11 +30,11 @@ BloomSample SampleBloom(
     float glow = glowTexture.SampleLevel(LinearClamp, uv, 0);
     sample.color = DecodeHdrColor(colorTexture.SampleLevel(LinearClamp, uv, 0));
 
-    float linearGlow = min(1.0, 2.00802994 * glow);
-    float curvedGlow = saturate(2.00802994 * (glow - 0.5));
+    float linearGlow = min(1.0, 2.00803 * glow);
+    float curvedGlow = saturate(2.00803 * (glow - 0.5));
     float glowWeight = (linearGlow + cb_bloom.fGlowCurveMax * curvedGlow) * distanceScale;
 
-    float luminance = dot(sample.color, float3(0.212599993, 0.715200007, 0.0722000003));
+    float luminance = dot(sample.color, float3(0.2126, 0.7152, 0.0722));
     float thresholdWeight = max(0.0, luminance - threshold) * inverseThreshold;
     thresholdWeight *= cb_bloom.fThresholdScale;
     sample.weight = max(glowWeight, thresholdWeight);
