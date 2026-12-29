@@ -1165,6 +1165,11 @@ public:
             constants[4 * 4 + 3] = case_index == 0
                 ? 1.0f
                 : 0.5f + random.unit() * 1.5f;
+            // Cover both ends of the bloom threshold interpolation, and
+            // keep the SSGI prepass in the working range on ordinary draws.
+            constants[3] = case_index == 0 ? 0.0f : 2.0f * random.unit();
+            constants[4 * 4] = case_index % 3 == 2 ? random.unit() : float(case_index % 3);
+            constants[5 * 4] = case_index % 5 == 0 ? 0.5f : 40.0f;
             if (options_.fixture == "ssgi-cascade") {
                 // cb_hdr.fMaxDepth is c5.x. Ordinary cases stay within the
                 // cascade range; the texture fixture supplies explicit far
