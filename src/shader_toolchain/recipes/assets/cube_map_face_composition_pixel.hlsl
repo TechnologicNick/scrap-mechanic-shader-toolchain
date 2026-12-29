@@ -21,8 +21,7 @@ float3 mainPS(float4 position : SV_Position, float2 uv : UV0) : SV_Target0
         cb_vNearFarViewCorner.zw * ndc * viewDepth,
         -viewDepth
     );
-    float worldHeight = dot(viewPosition, viewToWorld[2].xyz)
-        + viewToWorld._m23;
+    float worldHeight = mul(viewToWorld, float4(viewPosition, 1.0)).z;
     float viewDistance = length(viewPosition);
     uint fogIndex = worldHeight < cb_fWaterFogHeight ? 1 : 0;
 

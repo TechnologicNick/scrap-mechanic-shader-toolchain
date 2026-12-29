@@ -77,7 +77,7 @@ float2 mainPS(
     float2 offset = cb_vDownScaleing * cb_vPixelSizeMipUp;
     float glowScale = saturate(0.5 * hdr.hdrSignal) * 64.0 + 32.0;
     float chromaRange = hdr.hdrSignal * 1.5 + 0.5;
-    float maximumWeight = hdr.hdrSignal * (2.0 * cb_fTodFactor) + 4.5;
+    float maximumWeight = (cb_fTodFactor + cb_fTodFactor) * hdr.hdrSignal + 4.5;
     float minimumWeight = cb_fTodFactor * 0.5 + 0.5;
 
     WeightedColor north = ReadWeightedColor(

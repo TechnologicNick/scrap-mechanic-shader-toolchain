@@ -57,7 +57,7 @@ float4 mainPS(float4 position : SV_Position0, float4 interpolatedUv : UV0)
             * (0.25 * FXAA_REDUCE_MUL),
         FXAA_REDUCE_MIN
     );
-    float inverseMinimumDirection = rcp(
+    float inverseMinimumDirection = 1.0 / (
         min(abs(edgeDirection.x), abs(edgeDirection.y)) + directionReduction
     );
     edgeDirection =

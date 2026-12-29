@@ -27,6 +27,7 @@ def apply_post_blur_recipe(
 
     ensure_asset_include(staging, "fullscreen_triangle.hlsl")
     ensure_projection_include(staging)
+    ensure_asset_include(staging, "gaussian_blur.hlsl")
 
     assets = {
         "triangleVS": "post_blur_vertex.hlsl",

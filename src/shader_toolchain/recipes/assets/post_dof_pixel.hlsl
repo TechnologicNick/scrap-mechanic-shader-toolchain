@@ -18,7 +18,7 @@ float Luminance(float3 color)
 
 float FocusResponse(float viewDepth, float ring)
 {
-    float nearResponse = -(viewDepth - 0.400000006) * 1.66666663 + 1.0;
+    float nearResponse = 1.0 - (viewDepth - 0.4) / 0.6;
     float farResponse = 0.00999999978 * (viewDepth - 25.0);
     float baseResponse = saturate(max(nearResponse, farResponse));
     if (ring == 1.0)
@@ -58,10 +58,11 @@ float4 DepthOfField(float2 uv, float2 pixelStep)
     colorSum = centerColor * centerWeight + colorSum;
     weightSum = centerWeight + weightSum;
     AddTap(uv + pixelStep, centerDepth, 1.0, 0.5, colorSum, weightSum);
-    AddTap(uv - 2.0 * pixelStep, centerDepth, 2.0, 0.25, colorSum, weightSum);
-    AddTap(uv + 2.0 * pixelStep, centerDepth, 2.0, 0.25, colorSum, weightSum);
-    AddTap(uv - 3.0 * pixelStep, centerDepth, 3.0, 0.125, colorSum, weightSum);
-    AddTap(uv + 3.0 * pixelStep, centerDepth, 3.0, 0.125, colorSum, weightSum);
+    AddTap(uv - (pixelStep + pixelStep), centerDepth, 2.0, 0.25, colorSum, weightSum);
+    AddTap(uv + (pixelStep + pixelStep), centerDepth, 2.0, 0.25, colorSum, weightSum);
+    float2 outerStep = mad(2.0, pixelStep, pixelStep);
+    AddTap(uv - outerStep, centerDepth, 3.0, 0.125, colorSum, weightSum);
+    AddTap(uv + outerStep, centerDepth, 3.0, 0.125, colorSum, weightSum);
     return float4(colorSum / weightSum, 0.0);
 }
 

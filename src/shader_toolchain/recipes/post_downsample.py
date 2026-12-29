@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import asset, emit_validated_module, ensure_projection_include
+from .common import asset, emit_validated_module, ensure_asset_include, ensure_projection_include
 
 
 def apply_post_downsample_recipe(
@@ -25,6 +25,7 @@ def apply_post_downsample_recipe(
     if len(shaders) != 3 or {shader["entry_point"] for shader in shaders} != set(assets):
         return None
     ensure_projection_include(staging)
+    ensure_asset_include(staging, "gaussian_blur.hlsl")
     bodies = {
         shader["selector"]: asset(assets[shader["entry_point"]])
         for shader in shaders
