@@ -214,11 +214,21 @@ TERRAIN_PROBES = [
     ("height-only target", TERRAIN_PARALLAX, "result.displacement / result.coverage", "0.0"),
 ]
 
+RIBBON = "SM_SHADER_1825BF7B15F10D28"
+LINE_PROBES = [
+    ("ribbon end", RIBBON, "output.along = -corner.y;", "output.along = corner.z;"),
+    ("view-axis fallback", RIBBON, "cross(float3(0, 1, 0), along)",
+     "cross(along, float3(0, 1, 0))"),
+    ("endpoint reversal", RIBBON, "reverse[id] ? start : end", "end"),
+    ("line depth fade", "SM_SHADER_1AC7E999F9D2D972",
+     "float separation = depth.y - depth.x;", "float separation = -12.0;"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
     "main_light": LIGHT_PROBES, "main_particles": PARTICLE_PROBES,
-    "main_voxel_terrain": TERRAIN_PROBES,
+    "main_voxel_terrain": TERRAIN_PROBES, "main_line": LINE_PROBES,
 }
 
 

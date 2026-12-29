@@ -30,6 +30,7 @@ struct VertexStream {
     std::array<std::vector<float>, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT> blocks;
     UINT input_stride = 0;
     UINT output_stride = 0;
+    UINT vertices_per_instance = 0;
     bool terrain = false;
     UINT terrain_layers = 0;
     static constexpr UINT batch_size = 64;
@@ -57,6 +58,7 @@ struct VertexStream {
             check(reflection->GetResourceBindingDesc(i, &resource), "GetResourceBindingDesc");
             const std::string name = resource.Name;
             if (name == "CB_CHUNK") terrain = true;
+            if (name == "CB_LINE") vertices_per_instance = 6;
             if (particles.bind(resource)) continue;
             const bool cascades = name == "taCascades";
             const bool shadow = cascades || name == "tShadowAtlas";
@@ -82,6 +84,7 @@ struct VertexStream {
                   "CreateShaderResourceView(vertex)");
             maps.push_back(std::move(map));
         }
+        if (particles.enabled) vertices_per_instance = 4;
         for (UINT i = 0; i < desc.InputParameters; ++i) {
             D3D11_SIGNATURE_PARAMETER_DESC param{};
             check(reflection->GetInputParameterDesc(i, &param), "GetInputParameterDesc");
@@ -91,8 +94,8 @@ struct VertexStream {
                 : param.ComponentType == D3D_REGISTER_COMPONENT_SINT32
                 ? DXGI_FORMAT_R32G32B32A32_SINT : DXGI_FORMAT_R32G32B32A32_FLOAT;
             layout.push_back({param.SemanticName, param.SemanticIndex, format, 0, input_stride,
-                particles.enabled ? D3D11_INPUT_PER_INSTANCE_DATA : D3D11_INPUT_PER_VERTEX_DATA,
-                particles.enabled ? 1u : 0u});
+                vertices_per_instance ? D3D11_INPUT_PER_INSTANCE_DATA : D3D11_INPUT_PER_VERTEX_DATA,
+                vertices_per_instance ? 1u : 0u});
             input_stride += 16;
         }
         for (UINT i = 0; i < desc.OutputParameters; ++i) {
@@ -153,9 +156,11 @@ struct VertexStream {
         const D3D11_QUERY_DESC query_desc{D3D11_QUERY_SO_STATISTICS, 0};
         check(device->CreateQuery(&query_desc, &query), "CreateQuery(stream output)");
         context->Begin(query.Get());
-        if (particles.enabled) {
-            if (count >= 4) context->DrawInstanced(4, count / 4, 0, 0);
-            if (count % 4) context->DrawInstanced(count % 4, 1, 0, count / 4);
+        if (vertices_per_instance) {
+            const UINT instances = count / vertices_per_instance;
+            const UINT tail = count % vertices_per_instance;
+            if (instances) context->DrawInstanced(vertices_per_instance, instances, 0, 0);
+            if (tail) context->DrawInstanced(tail, 1, 0, instances);
         } else {
             context->Draw(count, 0);
         }
@@ -225,6 +230,11 @@ struct VertexStream {
                 }
                 if (name == "CB_PROJECTION") {
                     data[11] = -1.0f;
+                    if (vertices_per_instance == 6 && batch % 3 == 0) {
+                        // Keep the first ribbon on the view axis. Its side
+                        // vector must use the camera-up fallback.
+                        for (size_t j = 0; j < 16; ++j) data[32 + j] = j % 5 == 0 ? 1.0f : 0.0f;
+                    }
                     data[11 * 4 + 2] = -12.0f;
                     set_uint(51 * 4, 1920);
                     set_uint(51 * 4 + 1, 1080);
@@ -356,6 +366,9 @@ struct VertexStream {
                     std::array<float, 4> v{random.unit(), random.unit(), random.unit(), random.unit()};
                     if (name == "POSITION") {
                         v = {signed_unit() * 3, signed_unit() * 2, signed_unit() * 2, 1};
+                    } else if (name == "POSITION_A" || name == "POSITION_B") {
+                        v = {signed_unit() * 4, signed_unit() * 4, signed_unit() * 3, 1};
+                        if (i == 0) v = {0, 0, name == "POSITION_A" ? 0.0f : 2.0f, 1};
                     } else if (name == "POS_ROT") {
                         v = {signed_unit() * 3, signed_unit() * 3, signed_unit() * 2,
                              signed_unit() * 3.14159265f};

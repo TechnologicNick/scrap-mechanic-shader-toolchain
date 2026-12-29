@@ -1,102 +1,47 @@
-float fLineWidth;
-float fTextureAspect;
-float fScroll;
-float _fPadding;
-#include "include/post_fxaa_abi.hlsl"
-
-struct LineVertexOutput
+// Make a camera-facing ribbon out of two triangles. Each vertex chooses
+// one endpoint, the side of the ribbon and an edge of the source texture.
+float3 RibbonRight(float3 center, float3 other)
 {
-    float4 position : SV_Position0;
-    float2 uv : TEXCOORD0;
-    float4 endFade : TEXCOORD1;
-    float4 length : TEXCOORD2;
-    float4 color : COLOR0;
-#if defined(TRANSFER_SCREEN_UV)
-    float3 screenUv : SCREEN_UV0;
-#endif
-};
-
-float4 TransformView(float3 position)
-{
-    float4 transformed = worldToView._m01_m11_m21_m31 * position.y;
-    transformed = mad(worldToView._m00_m10_m20_m30, position.x, transformed);
-    transformed = mad(worldToView._m02_m12_m22_m32, position.z, transformed);
-    return worldToView._m03_m13_m23_m33 + transformed;
-}
-
-float4 TransformProjection(float4 viewPosition)
-{
-    float4 projected = cb_xViewToProjection._m01_m11_m21_m31 * viewPosition.y;
-    projected = mad(cb_xViewToProjection._m00_m10_m20_m30,
-                    viewPosition.x, projected);
-    projected = mad(cb_xViewToProjection._m02_m12_m22_m32,
-                    viewPosition.z, projected);
-    return mad(cb_xViewToProjection._m03_m13_m23_m33,
-               viewPosition.w, projected);
-}
-
-LineVertexOutput mainVS(
-    float3 startPosition : POSITION_A0,
-    float3 endPosition : POSITION_B0,
-    float4 inputColor : COLOR0,
-    uint vertexId : SV_VertexID0)
-{
-    static const float4 corners[6] =
+    float3 view = normalize(0.5 * (center.zxy + other.zxy)).yzx;
+    float3 along = normalize(other.yzx - center.yzx).zxy;
+    float3 right = cross(view, along);
+    float width = length(right);
+    if (width < 0.001)
     {
-        float4( 1.0, -1.0, 0.0, -1.0),
-        float4(-1.0,  0.0, 0.0,  0.0),
-        float4(-1.0, -1.0, 1.0, -1.0),
-        float4(-1.0, -1.0, 1.0, -1.0),
-        float4(-1.0,  0.0, 0.0,  0.0),
-        float4( 1.0,  0.0, 1.0,  0.0),
-    };
-    float4 corner = corners[vertexId];
-    bool useEndAsCenter = (int)corner.w != 0;
-    float3 centerWorld = useEndAsCenter ? endPosition : startPosition;
-    float3 otherWorld = useEndAsCenter ? startPosition : endPosition;
-
-    float3 centerAux;
-    centerAux.x = dot(worldToView._m10_m11_m12, centerWorld);
-    centerAux.y = dot(worldToView._m20_m21_m22, centerWorld);
-    centerAux.z = dot(worldToView._m00_m01_m02, centerWorld);
-    centerAux += worldToView._m13_m23_m03;
-    float4 centerView = TransformView(otherWorld);
-    float3 midpointDirection = normalize(
-        0.5 * (centerView.zxy + centerAux.zxy));
-    float3 segmentDirection = normalize(centerAux - centerView.yzx);
-
-    float3 ribbonNormal;
-    ribbonNormal.x = midpointDirection.z * segmentDirection.y
-        - midpointDirection.x * segmentDirection.x;
-    ribbonNormal.y = midpointDirection.x * segmentDirection.z
-        - midpointDirection.y * segmentDirection.y;
-    ribbonNormal.z = midpointDirection.y * segmentDirection.x
-        - midpointDirection.z * segmentDirection.z;
-    float normalLength = length(ribbonNormal);
-    if (normalLength < 0.00100000005)
-    {
-        float3 fallback;
-        fallback.x = -segmentDirection.z;
-        fallback.y = 0.0;
-        fallback.z = segmentDirection.x;
-        normalLength = max(0.0000999999975, length(fallback.xz));
-        ribbonNormal = fallback;
+        // Looking down the segment, use camera up instead of the view ray.
+        right = cross(float3(0, 1, 0), along);
+        width = max(0.0001, length(right.xz));
     }
-    ribbonNormal /= normalLength;
-    centerView.xyz += corner.x * fLineWidth * ribbonNormal;
+    return right / width;
+}
 
-    LineVertexOutput output;
-    output.position = TransformProjection(centerView);
-    float worldLength = length(startPosition - endPosition);
-    float textureLength = worldLength / (fLineWidth + fLineWidth);
-    output.uv = float2(corner.y * fTextureAspect * textureLength, corner.z);
-    output.endFade.z = corner.z;
-    output.length.x = worldLength;
-    output.color.yzw = inputColor.wzy;
-#if defined(TRANSFER_SCREEN_UV)
+LineVaryings mainVS(float3 start : POSITION_A, float3 end : POSITION_B,
+                    float4 color : COLOR, uint id : SV_VertexID)
+{
+    static const float3 corners[6] = {
+        float3( 1, -1, 0), float3(-1, 0, 0), float3(-1, -1, 1),
+        float3(-1, -1, 1), float3(-1, 0, 0), float3( 1,  0, 1)
+    };
+    static const bool reverse[6] = {true, false, true, true, false, false};
+    float3 corner = corners[id];
+    float3 other = reverse[id] ? end : start;
+    float3 center = reverse[id] ? start : end;
+    float3 otherView = mul(worldToView, float4(other, 1.0)).xyz;
+    float4 view = mul(worldToView, float4(center, 1.0));
+    float3 right = RibbonRight(view.xyz, otherView);
+    view += float4(right * (corner.x * fLineWidth), 0.0);
+
+    LineVaryings output;
+    output.position = mul(cb_xViewToProjection, view);
+    output.segmentLength = length(start - end);
+    float repeats = output.segmentLength / (fLineWidth + fLineWidth);
+    output.uv = float2((repeats * fTextureAspect) * corner.y, corner.z);
+    output.along = -corner.y;
+    output.color = color.wzy;
+#if TRANSFER_SCREEN_UV
     float3 ndc = output.position.xyz / output.position.w;
     float3 screen = mad(ndc, float3(0.5, -0.5, 1.0), float3(0.5, 0.5, 0.0));
-    output.screenUv = float3(cb_vRenderScale * screen.xy, screen.z);
+    output.screen = float3(cb_vRenderScale * screen.xy, screen.z);
 #endif
     return output;
 }

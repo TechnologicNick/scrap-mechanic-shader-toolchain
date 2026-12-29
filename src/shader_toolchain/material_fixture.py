@@ -85,7 +85,9 @@ def material_vertex(
 ) -> bytes:
     from .recipes.common import asset
 
-    layout = source_name if source_name in ("main_particles", "main_voxel_terrain") else "material"
+    layout = source_name if source_name in (
+        "main_particles", "main_voxel_terrain", "main_line",
+    ) else "material"
     source = asset(layout + "_varyings.hlsl") + "\n" + asset(layout + "_fixture.hlsl")
     flags = [name for name in defines if name != "PIXEL_SHADER"]
     if source_name != "main_part":
