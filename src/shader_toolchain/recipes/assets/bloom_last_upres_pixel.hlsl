@@ -9,14 +9,13 @@ Texture2D<float3> frameTexture : register(t1);
 
 float3 mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
 {
-    float3 frame = saturate(
-        frameTexture.SampleLevel(PointClampClamp, uv, 0.0)
-    );
-    frame = exp2(hdr.exponent * log2(frame));
+    const float gamma = 2.2;
+    float3 frame = saturate(frameTexture.SampleLevel(PointClampClamp, uv, 0.0));
+    frame = pow(frame, hdr.exponent);
     frame = saturate(hdr.inverseRange * (frame - hdr.baseValue));
-    frame = exp2(2.20000005 * log2(frame));
+    float3 linearFrame = pow(frame, gamma);
 
     float3 bloom = bloomTexture.SampleLevel(LinearClampClamp, uv, 0.0);
-    float3 combined = 0.200000003 * bloom + frame;
-    return exp2(0.454545468 * log2(abs(combined)));
+    float3 combined = 0.2 * bloom + linearFrame;
+    return pow(abs(combined), 1.0 / gamma);
 }

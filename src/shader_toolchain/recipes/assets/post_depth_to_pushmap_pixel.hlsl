@@ -27,17 +27,28 @@ float MaximumGatheredDepth(float2 uv)
     return max(max(gathered.x, gathered.y), max(gathered.z, gathered.w));
 }
 
-float2 AccumulateDepthDirection(
-    float2 direction,
-    float2 sampleOffset,
-    float centerDepth,
-    float2 gradient
-)
+// Five samples on a ring of radius four texels. The second and last
+// Y magnitudes differ in the sixth decimal place in the compiled shader.
+static const float2 DIRECTIONS[5] = {
+    float2( 1.000000,  0.000000),
+    float2( 0.309017,  0.951057),
+    float2(-0.809017,  0.587785),
+    float2(-0.809017, -0.587785),
+    float2( 0.309017, -0.951056)
+};
+
+float2 DepthGradient(float2 uv, float centerDepth)
 {
-    float depthDifference = abs(
-        MaximumGatheredDepth(sampleOffset) - centerDepth
-    );
-    return gradient + direction * depthDifference;
+    float2 gradient = 0.0;
+    [unroll]
+    for (uint tap = 0; tap < 5; ++tap)
+    {
+        float2 direction = DIRECTIONS[tap];
+        float2 sampleUv = uv + cb_vContainerPixelSize * (4.0 * direction);
+        float delta = abs(MaximumGatheredDepth(sampleUv) - centerDepth);
+        gradient += direction * delta;
+    }
+    return gradient;
 }
 
 float3 mainPS(
@@ -47,33 +58,7 @@ float3 mainPS(
 ) : SV_Target0
 {
     float centerDepth = tDepth.SampleLevel(PointClampClamp_s, uv, 0.0).r;
-    float2 texel = cb_vContainerPixelSize;
-    float2 gradient = 0.0;
-    gradient = AccumulateDepthDirection(
-        float2(1.0, 0.0), uv + texel * float2(4.0, 0.0),
-        centerDepth, gradient
-    );
-    gradient = AccumulateDepthDirection(
-        float2(0.309017003, 0.951057017),
-        uv + texel * float2(1.23606801, 3.80422807),
-        centerDepth, gradient
-    );
-    gradient = AccumulateDepthDirection(
-        float2(-0.809017003, 0.587785006),
-        uv + texel * float2(-3.23606801, 2.35114002),
-        centerDepth, gradient
-    );
-    gradient = AccumulateDepthDirection(
-        float2(-0.809017003, -0.587785006),
-        uv + texel * float2(-3.23606801, -2.35114002),
-        centerDepth, gradient
-    );
-    gradient = AccumulateDepthDirection(
-        float2(0.309017003, -0.951056004),
-        uv + texel * float2(1.23606801, -3.80422401),
-        centerDepth, gradient
-    );
-
+    float2 gradient = DepthGradient(uv, centerDepth);
     float outputDepth = centerDepth;
     float2 previousUv = uv + cb_params.vPrevUvOffset;
     bool previousUvValid = all(previousUv > 0.0) && all(previousUv < 1.0);
