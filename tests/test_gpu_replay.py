@@ -139,6 +139,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     assert result["worst_output"] == "u2.word5"
     assert result["worst_baseline_bits"] == before
     assert result["worst_candidate_bits"] == after
+    assert result["worst_baseline"] == before
+    assert result["worst_candidate"] == after
+    assert result["max_absolute_error"] == after - before
+    assert result["max_ulp_error"] == 2**21  # float weight, 0.5 -> 0.625
     assert result["differing_values"] == result["differing_pixels"] == 9
     assert result["replay"]["pair_differing_values"] == 18  # Strict replay includes weights.
 

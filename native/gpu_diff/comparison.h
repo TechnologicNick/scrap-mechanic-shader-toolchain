@@ -124,14 +124,15 @@ Comparison compare_outputs(
             ++result.exact_values;
             continue;
         }
-        const bool finite = std::isfinite(first) && std::isfinite(second);
-        const double absolute = finite ? std::abs(static_cast<double>(first) - second)
+        const double left = integer ? double(raw_word(first)) : double(first);
+        const double right = integer ? double(raw_word(second)) : double(second);
+        const bool finite = std::isfinite(left) && std::isfinite(right);
+        const double absolute = finite ? std::abs(left - right)
                                        : std::numeric_limits<double>::infinity();
-        const double scale = std::max(std::abs(static_cast<double>(first)),
-                                      std::abs(static_cast<double>(second)));
+        const double scale = std::max(std::abs(left), std::abs(right));
         const double relative = finite && scale > 0.0 ? absolute / scale : absolute;
-        uint32_t ulp = std::numeric_limits<uint32_t>::max();
-        if (finite) {
+        uint32_t ulp = integer ? 0 : std::numeric_limits<uint32_t>::max();
+        if (finite && !integer) {
             const uint32_t a = ordered_float(first);
             const uint32_t b = ordered_float(second);
             ulp = a > b ? a - b : b - a;
@@ -146,6 +147,7 @@ Comparison compare_outputs(
         if (absolute > worst_error) {
             worst_error = absolute;
             result.worst_index = index;
+            result.worst_integer = integer;
             result.worst_baseline = first;
             result.worst_candidate = second;
         }
@@ -184,7 +186,8 @@ double error_number(double error) {
     return std::isfinite(error) ? error : -1.0;
 }
 
-std::string readback_number(float value) {
+std::string readback_number(float value, bool integer = false) {
+    if (integer) return std::to_string(raw_word(value));
     if (std::isnan(value)) return "\"NaN\"";
     if (std::isinf(value)) return value > 0 ? "\"Infinity\"" : "\"-Infinity\"";
     std::ostringstream text;

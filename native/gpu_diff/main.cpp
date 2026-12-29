@@ -180,6 +180,7 @@ struct Comparison {
     double max_relative_error = 0.0;
     uint32_t max_ulp_error = 0;
     size_t worst_index = 0;
+    bool worst_integer = false;
     float worst_baseline = 0.0f;
     float worst_candidate = 0.0f;
 };
@@ -2414,8 +2415,10 @@ int main(int argc, char** argv) {
                       << "  \"differing_values\": " << failure.differing_values << ",\n"
                       << "  \"differing_pixels\": " << failure.differing_pixels << ",\n"
                       << "  \"worst_value_index\": " << failure.worst_index << ",\n"
-                      << "  \"worst_baseline\": " << readback_number(failure.worst_baseline) << ",\n"
-                      << "  \"worst_candidate\": " << readback_number(failure.worst_candidate) << ",\n"
+                      << "  \"worst_baseline\": "
+                      << readback_number(failure.worst_baseline, failure.worst_integer) << ",\n"
+                      << "  \"worst_candidate\": "
+                      << readback_number(failure.worst_candidate, failure.worst_integer) << ",\n"
                       << "  \"worst_baseline_bits\": " << raw_word(failure.worst_baseline) << ",\n"
                       << "  \"worst_candidate_bits\": " << raw_word(failure.worst_candidate) << ",\n"
                       << "  \"worst_output\": \"" << location.label << "\",\n"
