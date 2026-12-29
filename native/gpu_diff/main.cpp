@@ -1293,6 +1293,8 @@ public:
             set_temporal_constants(constants.data(), binding, case_index);
         } else if (options_.fixture == "indirect-upscale") {
             set_upscale_constants(constants.data(), binding, case_index, options_);
+        } else if (is_indirect_light(options_)) {
+            set_indirect_constants(constants.data(), binding, case_index, options_);
         }
         return constants;
     }
@@ -1717,7 +1719,7 @@ private:
                 sampler_description.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
             } else if (is_mesh_material(options_) || is_deferred_light(options_)
                        || is_sky_pass(options_) || options_.fixture == "godrays"
-                       || options_.fixture == "composition") {
+                       || options_.fixture == "composition" || is_indirect_light(options_)) {
                 if (binding.slot == 0 || binding.slot == 3 || binding.slot == 4) {
                     sampler_description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
                     if (binding.slot != 4) {
@@ -2074,6 +2076,12 @@ int main(int argc, char** argv) {
             std::string pattern;
             for (size_t resource = 0; resource < inputs.size(); ++resource) {
                 const auto& texture = options.textures[resource];
+                if (is_indirect_light(options)) {
+                    pattern = options.fixture;
+                    fill_indirect_texture(inputs[resource], index, texture, random);
+                    runner.update_input(resource, inputs[resource]);
+                    continue;
+                }
                 const bool smooth = std::find(
                     options.smooth_texture_slots.begin(),
                     options.smooth_texture_slots.end(),
@@ -2161,6 +2169,8 @@ int main(int argc, char** argv) {
                     std::fill(values.begin(), values.end(), 0u);
                 } else if (profile == StructuredInputProfile::volumetric) {
                     fill_volumetric_grid(values, index, options);
+                } else if (profile == StructuredInputProfile::main_light && is_indirect_light(options)) {
+                    fill_indirect_clusters(values, index);
                 } else if (profile == StructuredInputProfile::main_light) {
                     std::fill(values.begin(), values.end(), 0u);
                     if (values.size() < 33) {
