@@ -1,4 +1,4 @@
-#if PS_REFLECTION_MULTI && (SM_CLUSTERED || (PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE))
+#if (SM_INDIRECT_CLUSTER && PS_REFLECTION) || (PS_REFLECTION_MULTI && (SM_CLUSTERED || (PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE)))
 struct ProbeBlend
 {
     float3 fallback;
@@ -6,6 +6,18 @@ struct ProbeBlend
     float3 local;
     float localWeight;
     float coverage;
+#if PS_PROBE_GI
+    float4 irradiance;
+    float giWeight;
+#endif
+};
+
+struct ProbeLighting
+{
+    float3 reflection;
+#if PS_PROBE_GI
+    float4 irradiance;
+#endif
 };
 
 float ProbeBoxDistance(float3 position, float3 center, float3 extent)
@@ -45,14 +57,35 @@ float LocalProbeScore(uint id, float3 world, float3 ray, float3 direction,
     return weight * alignment * boost;
 }
 
-float3 SampleMaterialProbes(MaterialCluster cluster, float3 position, float3 reflected, float gloss)
+#if PS_PROBE_GI
+float4 ProbeIrradiance(uint id, float3 world, float3 normal, float slot)
 {
-    float3 world = mul(viewToWorld, float4(position, 1)).xyz;
-    float3 ray = mul((float3x3)viewToWorld, reflected);
+    float3 uv = float3(ProbeUv(normal), slot);
+    float4 gi = taGi.SampleLevel(LinearMirrorMirror_s, uv, 0.0);
+    float depth = gi.w * gi.w * 127.5 + 0.5;
+    float3 hit = cb_reflections.vecProbes[id].vPosition + normal * depth;
+    float3 offset = world - hit;
+    float rangeSquared = cb_reflections.vecProbes[id].fGiInfinit != 0.0 ? 16384.0 : 9216.0;
+    float fade = 1.0 - min(1.0, dot(offset, offset) / rangeSquared);
+#if SM_INDIRECT_AO
+    float ao = taAo.SampleLevel(LinearMirrorMirror_s, uv, 0.0);
+#else
+    float ao = 0.0;
+#endif
+    return fade * float4(gi.rgb + gi.rgb, ao);
+}
+#endif
+
+ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 ray,
+                                  float roughness, float3 worldNormal)
+{
     float3 inverseRay = rcp(ray);
-    float roughness = pow(abs(1.0 - gloss), 0.75);
     float lod = roughness * 5.0;
+#if SM_INDIRECT_CLUSTER
+    float visibilityFloor = 1.0 - saturate(roughness * 0.5);
+#else
     float visibilityFloor = 1.0 - min(1.0, roughness * 0.5);
+#endif
     float blur = lod - 3.0;
     float parallaxFade = 1.0 - saturate(blur + blur);
 
@@ -97,6 +130,13 @@ float3 SampleMaterialProbes(MaterialCluster cluster, float3 position, float3 ref
                     blend.coverage += weight * valid;
                     blend.local += ((weight * score) * probe.rgb) * valid;
                 }
+#if PS_PROBE_GI
+                if (cb_reflections.vecProbes[id].fGiEnable != 0.0)
+                {
+                    blend.irradiance += ProbeIrradiance(id, world, worldNormal, slot) * weight;
+                    blend.giWeight += weight;
+                }
+#endif
             }
         }
     }
@@ -104,8 +144,23 @@ float3 SampleMaterialProbes(MaterialCluster cluster, float3 position, float3 ref
     float3 local = blend.local / max(0.125, blend.localWeight);
     float3 fallback = blend.fallback / max(0.001, blend.fallbackWeight);
     float coverage = saturate(blend.coverage);
-    return lerp(fallback, local, coverage * coverage);
+    ProbeLighting result;
+    result.reflection = lerp(fallback, local, coverage * coverage);
+#if PS_PROBE_GI
+    result.irradiance = blend.irradiance / max(1.0, blend.giWeight);
+#endif
+    return result;
 }
+
+#if !SM_INDIRECT_CLUSTER
+float3 SampleMaterialProbes(MaterialCluster cluster, float3 position, float3 reflected, float gloss)
+{
+    float3 world = mul(viewToWorld, float4(position, 1)).xyz;
+    float3 ray = mul((float3x3)viewToWorld, reflected);
+    float roughness = pow(abs(1.0 - gloss), 0.75);
+    return GatherClusterProbes(cluster, world, ray, roughness, 0.0).reflection;
+}
+#endif
 
 #if PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE
 ForwardOutput ShowReflection(MaterialVaryings input)

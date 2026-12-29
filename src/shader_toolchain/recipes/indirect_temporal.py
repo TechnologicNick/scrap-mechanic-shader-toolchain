@@ -20,5 +20,5 @@ def apply_indirect_temporal_recipe(
             "indirect-temporal", {5: "projection", 9: "hdr"},
             mips={"tHzb": 3, "tPrevHzb": 3},
         ),
-        includes=("ssgi_codec",), pixel_asset="indirect_temporal",
+        includes=("ssgi_codec", "indirect_hdr"), pixel_asset="indirect_temporal",
     )

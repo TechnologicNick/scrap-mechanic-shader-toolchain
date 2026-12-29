@@ -99,9 +99,7 @@ float3 ResolveIndirect(float depth, float2 viewUv, TemporalHistory history)
 float3 ReprojectHdr(TemporalHistory history, float3 indirect)
 {
     float2 historyUv = cb_vPrevRenderScale * history.viewUv;
-    float3 color = tPrevHdr.SampleLevel(LinearClampClamp_s, historyUv, 0.0) * 0.884955764;
-    float luminance = dot(color, float3(0.299, 0.587, 0.114));
-    color /= mad(luminance, 0.2, 1.4);
+    float3 color = CompressIndirectHdr(tPrevHdr.SampleLevel(LinearClampClamp_s, historyUv, 0.0));
     color *= max(1.0, dot(indirect, 1.0 / 3.0) * 0.125);
     return color * mad(1.0 - abs(history.volatility), 0.2, 0.8);
 }
