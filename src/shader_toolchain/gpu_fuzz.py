@@ -790,10 +790,7 @@ def compile_semantic_shader(
         raise ToolchainError(
             f"semantic module does not contain {shader['selector']}"
         ) from error
-    profiles = {"pixel": "ps_5_0", "compute": "cs_5_0", "vertex": "vs_5_0"}
-    return compiler.compile(
-        source, shader["entry_point"], profiles[shader["stage"]]
-    ), source
+    return compiler.compile_variant(source, shader), source
 
 
 def _invoke_harness(
@@ -1162,8 +1159,7 @@ def fuzz_semantic_shader(
                 )
             source = source.replace(marker, replacement)
             applied_replacements.append(marker)
-        profile = "cs_5_0" if shader_stage == "compute" else "ps_5_0"
-        candidate = compiler.compile(source, shader["entry_point"], profile)
+        candidate = compiler.compile_variant(source, shader)
     baseline_path = corpus / shader["dxbc_path"]
     harness_path = (
         harness

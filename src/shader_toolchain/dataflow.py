@@ -1,0 +1,316 @@
+"""Trace value dependencies in SM5 vertex and pixel disassembly.
+
+A destination mask updates individual channels in parallel. Interning the value
+of each channel lets us compare two slices independently of register packing,
+instruction scheduling, copies and unused calculations. Use hexadecimal
+D3DDisassemble listings so adjacent float constants stay distinguishable.
+
+This is diagnostic, not an equivalence oracle. A branch gets a select at its
+join. For the common head-tested light mask loops we expose the first iteration
+and the incoming accumulator. Later iterations still require execution tests.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+LANES = "xyzw"
+_SIGNATURE = re.compile(r"//\s+(\w+)\s+(\d+)\s+([xyzw]+)\s+(\d+)\s+")
+_OPERAND = re.compile(r"(-?)(\|?)([a-z]+\d*)(?:\[(.*?)\])?\.(\w+)\2$")
+_ARGUMENTS = re.compile(r",\s*(?![^()]*\))")
+_COMPONENTWISE = frozenset("""
+    add mul mad div rcp rsq sqrt exp log frc round_ne round_ni round_pi round_z
+    min max ge lt eq ne mov movc iadd imad ineg imin imax ieq ine ilt ige
+    umax umin uge ult and or xor not ishl ishr ushr ubfe ibfe bfi
+    utof itof ftou ftoi firstbit_lo firstbit_hi countbits
+    deriv_rtx_coarse deriv_rty_coarse deriv_rtx_fine deriv_rty_fine
+""".split())
+_DUAL = {
+    "sincos": ("sin", "cos"),
+    "imul": ("imul_hi", "imul"),
+    "umul": ("umul_hi", "umul"),
+    "udiv": ("udiv", "urem"),
+}
+_COMMUTATIVE = frozenset("""
+    add mul mad iadd imul imad umul min max and or xor eq ne ieq ine
+""".split())
+
+
+@dataclass(frozen=True)
+class Value:
+    operation: str
+    operands: tuple[int, ...]
+
+
+@dataclass
+class Slice:
+    outputs: dict[str, int]
+    loops: int
+
+
+class ValueGraph:
+    """One value-numbering arena for the original and the recompiled program."""
+
+    def __init__(self) -> None:
+        self.values: list[Value] = []
+        self._numbers: dict[Value, int] = {}
+        self.undefined = self.intern("undefined")
+
+    def intern(self, op: str, *args: int) -> int:
+        if op == "mov":
+            return args[0]
+        if op in _COMMUTATIVE and args[0] > args[1]:
+            args = (args[1], args[0], *args[2:])
+        if op == "movc" and args[1] == args[2]:
+            return args[1]
+        value = Value(op, args)
+        number = self._numbers.setdefault(value, len(self.values))
+        if number == len(self.values):
+            self.values.append(value)
+        return number
+
+    def trace(self, assembly: str) -> Slice:
+        return _Trace(self).run(assembly)
+
+    def format(self, number: int, depth: int = 3) -> str:
+        value = self.values[number]
+        if not value.operands:
+            return value.operation
+        if not depth:
+            return f"%{number}"
+        arguments = ", ".join(self.format(arg, depth - 1) for arg in value.operands)
+        return f"{value.operation}({arguments})"
+
+    def differences(self, left: int, right: int) -> list[tuple[int, int]]:
+        """Walk past identical consumers to the first changed producers."""
+        pending = [(left, right)]
+        seen = set()
+        differences = []
+        while pending:
+            pair = pending.pop()
+            if pair[0] == pair[1] or pair in seen:
+                continue
+            seen.add(pair)
+            a, b = (self.values[i] for i in pair)
+            if a.operation != b.operation or len(a.operands) != len(b.operands):
+                differences.append(pair)
+                continue
+            args = b.operands
+            if a.operation in _COMMUTATIVE and (
+                a.operands[0] == args[1] or a.operands[1] == args[0]
+            ):
+                args = (args[1], args[0], *args[2:])
+            if a.operation in ("dp2", "dp3", "dp4"):
+                width = len(args) // 2
+                if a.operands[:width] == args[width:] or a.operands[width:] == args[:width]:
+                    args = args[width:] + args[:width]
+            pending.extend(zip(a.operands, args))
+        return differences
+
+
+class _Trace:
+    def __init__(self, graph: ValueGraph) -> None:
+        self.graph = graph
+        self.node = graph.intern
+        self.registers: dict[str, int] = {}
+        self.outputs: dict[str, str] = {}
+        self.tables: dict[str, int] = {}
+        self.loops = 0
+
+    def _signature(self, line: str, file: str) -> None:
+        match = _SIGNATURE.match(line)
+        if match:
+            name, index, mask, register = match.groups()
+            for component, lane in zip(LANES, mask):
+                key = f"{file}{register}.{lane}"
+                semantic = f"{name.upper()}{index}.{component}"
+                if file == "v":
+                    self.registers[key] = self.node(semantic)
+                else:
+                    self.outputs[key] = semantic
+
+    def _source(self, text: str, width: int = 4) -> tuple[int, ...]:
+        if text.startswith("l("):
+            values = tuple(self.node(v.strip()) for v in text[2:-1].split(","))
+            return values * width if len(values) == 1 else values[:width]
+        match = _OPERAND.fullmatch(text)
+        if not match:
+            raise ValueError(f"unsupported source {text!r}")
+        negative, absolute, register, index, swizzle = match.groups()
+        if len(swizzle) == 1:
+            swizzle *= width
+        offset = None
+        if index is not None:
+            if " + " in index:
+                address, index = index.split(" + ")
+                offset = self._source(address, 1)[0]
+            if not index.isdecimal():
+                raise ValueError(f"unsupported index {index}")
+        result = []
+        for lane in swizzle[:width]:
+            if register in self.tables and offset is not None:
+                rows = tuple(
+                    self.registers.get(f"{register}[{i}].{lane}", self.graph.undefined)
+                    for i in range(self.tables[register])
+                )
+                value = self.node("lookup+" + str(index), offset, *rows)
+            elif register.startswith("cb"):
+                name = f"{register}[{index}].{lane}"
+                value = self.node(name) if offset is None else self.node(name, offset)
+            elif register.startswith("v") and index is None:
+                # Listings without a signature can still be compared by slot.
+                key = f"{register}.{lane}"
+                value = self.registers[key] if key in self.registers else self.node(key)
+            elif offset is None:
+                base = register if index is None else f"{register}[{index}]"
+                value = self.registers.get(f"{base}.{lane}", self.graph.undefined)
+            else:
+                raise ValueError(f"unsupported relative read {text}")
+            if absolute:
+                value = self.node("abs", value)
+            if negative:
+                value = self.node("neg", value)
+            result.append(value)
+        return tuple(result)
+
+    def _sample(self, op: str, args: list[str]) -> tuple[int, ...]:
+        if op.startswith("ld_structured_"):
+            address, offset, resource = args
+            inputs = (*self._source(address, 1), *self._source(offset, 1))
+        else:
+            coord, resource, sampler, *extra = args
+            if "(texture2darray)" in op or "(texture3d)" in op:
+                width = 3
+            elif "(texture2d)" in op:
+                width = 2
+            else:
+                raise ValueError(f"unsupported sampling dimension {op}")
+            derivative_width = 3 if "(texture3d)" in op else 2
+            inputs = (*self._source(coord, width), self.node(sampler))
+            for operand in extra:
+                size = derivative_width if op.startswith("sample_d_") else 1
+                inputs += self._source(operand, size)
+        texture, swizzle = resource.split(".")
+        operation, _, kind = op.partition("_indexable")
+        sample = self.node(f"{operation}:{texture}{kind}", *inputs)
+        return tuple(self.node("." + lane, sample) for lane in swizzle)
+
+    def _instruction(self, line: str) -> None:
+        op, _, operands = line.partition(" ")
+        if op.startswith("ld_structured_"):
+            op, operands = line.replace(", stride=", ",stride=").split(" ", 1)
+        precise = ""
+        if operands.startswith("[precise"):
+            precise, _, operands = operands.partition("] ")
+            precise = precise.removeprefix("[precise").strip("()") or LANES
+        saturate = op.endswith("_sat")
+        op = op.removesuffix("_sat")
+        args = _ARGUMENTS.split(operands)
+        dest = args.pop(0)
+        if op in _DUAL:
+            targets = [(dest, _DUAL[op][0]), (args.pop(0), _DUAL[op][1])]
+        else:
+            targets = [(dest, op)]
+        # Resolve all sources before changing any destination, even for swaps.
+        if op.startswith(("sample_", "gather4_", "ld_structured_")):
+            values = self._sample(op, args)
+        elif op in ("dp2", "dp3", "dp4"):
+            size = int(op[-1])
+            inputs = sorted(self._source(a, size) for a in args)
+            values = (self.node(op, *inputs[0], *inputs[1]),) * 4
+        elif op in _COMPONENTWISE or op in _DUAL:
+            sources = [self._source(a) for a in args]
+            values = None
+        else:
+            raise ValueError(f"unsupported instruction {line}")
+        for target, operation in targets:
+            if target == "null":
+                continue
+            if not re.fullmatch(r"[ro]\d+|x\d+\[\d+\]", target.partition(".")[0]):
+                raise ValueError(f"unsupported destination {target}")
+            base, mask = target.split(".")
+            for lane in mask:
+                i = LANES.index(lane)
+                value = values[i] if values else self.node(operation, *(s[i] for s in sources))
+                if saturate:
+                    value = self.node("sat", value)
+                if lane in precise:
+                    value = self.node("precise", value)
+                self.registers[f"{base}.{lane}"] = value
+
+    def run(self, assembly: str) -> Slice:
+        section = ""
+        stack = []
+        discarded = 0
+        for line in assembly.strip("\0").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("//"):
+                if line == "// Input signature:":
+                    section = "v"
+                elif line == "// Output signature:":
+                    section = "o"
+                elif section:
+                    self._signature(line, section)
+                continue
+            if line.startswith(("dcl_immediateConstantBuffer", "{")):
+                row = self.tables.get("icb", 0)
+                for lane, literal in zip(LANES, re.findall(r"0x[0-9a-fA-F]+", line), strict=True):
+                    self.registers[f"icb[{row}].{lane}"] = self.node(literal)
+                self.tables["icb"] = row + 1
+            elif line.startswith("dcl_indexableTemp"):
+                name, rows = line.split()[1].rstrip("],").split("[")
+                self.tables[name] = int(rows)
+            elif line.startswith(("dcl_", "vs_5_", "ps_5_")) or line == "ret":
+                section = ""
+                continue
+            elif line == "loop":
+                self.loops += 1
+                stack.append(("loop", None, self.registers.copy(), None))
+            elif line.startswith(("breakc_", "if_", "discard_")):
+                op, condition = line.split()
+                predicate = self._source(condition, 1)[0]
+                if op in ("if_z", "discard_z", "breakc_nz"):
+                    predicate = self.node("zero", predicate)
+                if op.startswith("discard"):
+                    self.registers[f"discard{discarded}"] = predicate
+                    discarded += 1
+                elif op.startswith("breakc"):
+                    if not stack:
+                        raise ValueError("break outside a mask loop")
+                    kind, prior, before, _ = stack.pop()
+                    if kind != "loop" or prior is not None or before != self.registers:
+                        raise ValueError("expected a head-tested mask loop")
+                    stack.append((kind, predicate, before, None))
+                else:
+                    stack.append(("if", predicate, self.registers.copy(), None))
+            elif line == "else":
+                if not stack or stack[-1][0] != "if" or stack[-1][3] is not None:
+                    raise ValueError("unmatched else")
+                kind, predicate, before, _ = stack.pop()
+                stack.append((kind, predicate, before, self.registers))
+                self.registers = before.copy()
+            elif line in ("endloop", "endif"):
+                if not stack or "end" + stack[-1][0] != line:
+                    raise ValueError(f"unmatched {line}")
+                kind, predicate, before, taken = stack.pop()
+                if predicate is None:
+                    raise ValueError("missing loop test")
+                yes, no = (self.registers, before) if taken is None else (taken, self.registers)
+                for key in yes.keys() | no.keys():
+                    a = yes.get(key, self.graph.undefined)
+                    b = no.get(key, self.graph.undefined)
+                    merge = "iteration" if kind == "loop" else "movc"
+                    self.registers[key] = a if a == b else self.node(merge, predicate, a, b)
+            else:
+                self._instruction(line)
+        if stack:
+            raise ValueError("unclosed control flow")
+        outputs = {
+            self.outputs.get(key, key): value
+            for key, value in self.registers.items()
+            if key.startswith(("o", "discard"))
+        }
+        return Slice(outputs, self.loops)

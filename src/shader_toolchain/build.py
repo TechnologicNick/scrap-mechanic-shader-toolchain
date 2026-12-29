@@ -21,10 +21,9 @@ from .hlsl import (
 )
 from .reconstruct import ToolchainError, verify_output
 from .reflect import ShaderReflector
-from .sbc import D3DCompiler, lz4_compress_literals, parse_cache, parse_payload
+from .sbc import D3DCompiler, PROFILES, lz4_compress_literals, parse_cache, parse_payload
 
 
-PROFILES = {"vertex": "vs_5_0", "pixel": "ps_5_0", "compute": "cs_5_0"}
 DIAGNOSTIC = re.compile(r"\b((?:error|warning) X\d+:.*)")
 
 
@@ -249,8 +248,7 @@ def build_cache(
         representation: str,
         mode: str,
     ) -> tuple[int, bytes, dict[str, Any], str | None]:
-        profile = PROFILES.get(shader["stage"])
-        if profile is None:
+        if shader["stage"] not in PROFILES:
             raise ToolchainError(f"unsupported shader stage: {shader['stage']}")
         selector = shader["selector"]
         compiler = getattr(thread_state, "compiler", None)
@@ -259,7 +257,7 @@ def build_cache(
             thread_state.compiler = compiler
             thread_state.reflector = ShaderReflector()
         try:
-            bytecode = compiler.compile(source, shader["entry_point"], profile)
+            bytecode = compiler.compile_variant(source, shader)
         except RuntimeError as error:
             if not recompile_all or not allow_dxbc_fallback:
                 raise ToolchainError(f"{selector}: {error}") from error

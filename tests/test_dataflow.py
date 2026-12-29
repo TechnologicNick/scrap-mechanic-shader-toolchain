@@ -1,0 +1,127 @@
+from unittest.mock import Mock
+
+import pytest
+
+from shader_toolchain.dataflow import ValueGraph
+from shader_toolchain.sbc import D3DCompiler
+
+
+def test_parallel_swaps_partial_writes_and_register_reuse() -> None:
+    g = ValueGraph()
+    a = g.trace("""\
+vs_5_0
+mov r0.xy, v0.xyxx
+mov r0.xy, r0.yxxx
+mov o0.y, r0.y
+mov r0.y, v1.w
+add o0.x, r0.x, r0.y
+ret
+""")
+    b = g.trace("add o0.x, v1.w, v0.y\nmov o0.y, v0.x")
+    assert a == b
+    assert g.format(a.outputs["o0.y"]) == "v0.x"
+
+
+def test_repacked_signature_and_non_contiguous_mask() -> None:
+    g = ValueGraph()
+    a = g.trace("""\
+// Input signature:
+// UV 1 zw 2 NONE float zw
+// Output signature:
+// SV_Target 0 xyzw 0 TARGET float xyzw
+ps_5_0
+mov o0.xw, v2.zxxw
+""")
+    b = g.trace("""\
+// Input signature:
+// UV 1 xy 6 NONE float xy
+// Output signature:
+// SV_Target 0 xyzw 0 TARGET float xyzw
+ps_5_0
+mov o0.xw, v6.xxxy
+""")
+    assert a == b
+    assert g.format(a.outputs["SV_TARGET0.w"]) == "UV1.y"
+
+
+def test_branch_merges_only_changed_lanes_and_tracks_discard() -> None:
+    g = ValueGraph()
+    result = g.trace("""\
+mov r2.xy, v2.xyxx
+if_nz v0.x
+  mov r2.x, v1.y
+else
+  mov r2.x, v1.z
+endif
+discard_nz r2.x
+mov o0.xy, r2.xyxx
+""")
+    assert g.format(result.outputs["o0.x"]) == "movc(v0.x, v1.y, v1.z)"
+    assert g.format(result.outputs["o0.y"]) == "v2.y"
+    assert result.outputs["discard0"] == result.outputs["o0.x"]
+
+
+def test_dot_broadcast_and_dynamic_index_difference() -> None:
+    g = ValueGraph()
+    a = g.trace("dp3 o0.xw, cb4[v2.x + 1].zyxx, v1.xyzz")
+    b = g.trace("dp3 o0.xw, cb4[v2.y + 1].zyxx, v1.xyzz")
+    assert a.outputs["o0.x"] == a.outputs["o0.w"]
+    assert g.differences(a.outputs["o0.x"], b.outputs["o0.x"]) == [
+        (g.intern("v2.x"), g.intern("v2.y"))
+    ]
+
+
+def test_literals_keep_their_bits_and_resource_swizzle_is_on_result() -> None:
+    g = ValueGraph()
+    sample = "sample_b_indexable(texture2d)(float,float,float,float)"
+    a = g.trace(f"{sample} o0.w, v1.xyxx, t2.xyzx, s1, l(0x3f800000)")
+    b = g.trace(f"{sample} o0.w, v1.xyzz, t2.xxxw, s1, l(0x3f800000)")
+    c = g.trace(f"{sample} o0.w, v1.xyzz, t2.zxxx, s1, l(0x3f800001)")
+    assert g.format(a.outputs["o0.w"]).startswith(".x(sample_b:t2")
+    assert a != b and a != c
+    assert g.differences(a.outputs["o0.w"], c.outputs["o0.w"]) == [
+        (g.intern("0x3f800000"), g.intern("0x3f800001"))
+    ]
+
+
+def test_indexable_constants_and_two_destination_instructions() -> None:
+    g = ValueGraph()
+    a = g.trace("""\
+dcl_immediateConstantBuffer { { 0x01, 0x02, 0x03, 0x04 },
+                             { 0x05, 0x06, 0x07, 0x08 } }
+sincos r1.y, r1.z, icb[v0.x + 0].xyyy
+mov o0.xy, r1.yzxx
+""")
+    assert g.format(a.outputs["o0.x"]) == "sin(lookup+0(v0.x, 0x02, 0x06))"
+    assert g.format(a.outputs["o0.y"]) == "cos(lookup+0(v0.x, 0x02, 0x06))"
+
+
+def test_mask_loop_is_explicitly_a_first_iteration_trace() -> None:
+    g = ValueGraph()
+    a = g.trace("""\
+mov r0.x, v0.x
+loop
+breakc_z r0.x
+iadd r0.x, r0.x, l(0xffffffff)
+endloop
+mov o0.x, r0.x
+""")
+    assert a.loops == 1
+    assert g.format(a.outputs["o0.x"]) == "iteration(v0.x, iadd(v0.x, 0xffffffff), v0.x)"
+
+
+@pytest.mark.parametrize("line", ["store_uav_typed u0.xy, v0.xyxx, r2.xyxx",
+                                  "loop\nendloop", "if_nz v1.x\nret", "else"])
+def test_unsupported_instructions_and_control_flow_fail_closed(line: str) -> None:
+    with pytest.raises(ValueError):
+        ValueGraph().trace(line)
+
+
+def test_compile_policy_honors_recovered_skip_optimization() -> None:
+    compiler = Mock()
+    record = {"stage": "vertex", "entry_point": "mainVS", "defines": ["VS_SKIP_OPTIMIZATION"]}
+    D3DCompiler.compile_variant(compiler, "source", record)
+    compiler.compile.assert_called_once_with("source", "mainVS", "vs_5_0", skip_optimization=True)
+    record.update(stage="pixel", entry_point="mainPS")
+    D3DCompiler.compile_variant(compiler, "source", record)
+    compiler.compile.assert_called_with("source", "mainPS", "ps_5_0", skip_optimization=False)

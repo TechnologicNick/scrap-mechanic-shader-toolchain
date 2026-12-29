@@ -23,9 +23,6 @@ from ..reflect import ShaderReflector
 from ..sbc import D3DCompiler
 
 
-PROFILES = {"vertex": "vs_5_0", "pixel": "ps_5_0", "compute": "cs_5_0"}
-
-
 def rename_register_state(
     source: str, names: dict[int, str], *, note: str
 ) -> str:
@@ -219,9 +216,7 @@ def emit_validated_module(
             thread_state.compiler = worker_compiler
             thread_state.reflector = ShaderReflector()
         try:
-            candidate = worker_compiler.compile(
-                source, shader["entry_point"], PROFILES[shader["stage"]]
-            )
+            candidate = worker_compiler.compile_variant(source, shader)
         except RuntimeError as error:
             raise RuntimeError(
                 f"{recipe_name} {shader['selector']} semantic recipe does not "
