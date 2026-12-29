@@ -1,8 +1,11 @@
 import json
+import sys
 
 import pytest
 
+from shader_toolchain.cli import main
 from shader_toolchain.materialize import (
+    filter_semantic_records,
     materialize_semantic_variant,
     select_semantic_record,
 )
@@ -33,6 +36,42 @@ def test_select_semantic_record_by_definition() -> None:
     assert select_semantic_record(RECORDS, required_defines=["FEATURE"])[
         "selector"
     ].endswith("1")
+
+
+def test_list_and_export_use_identical_filters(tmp_path, monkeypatch, capsys) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"shaders": RECORDS}))
+    options = [
+        "sm-shaders", "materialize", str(tmp_path), "example", "--list",
+        "--stage", "pixel", "--define", "PIXEL_SHADER", "--without", "FEATURE",
+    ]
+    monkeypatch.setattr(sys, "argv", options)
+    assert main() == 0
+    result = json.loads(capsys.readouterr().out)
+    assert [row["selector"] for row in result] == [RECORDS[1]["selector"]]
+    assert filter_semantic_records(RECORDS, stage="vertex") == []
+    assert select_semantic_record(RECORDS, excluded_defines=["FEATURE"]) == RECORDS[1]
+
+
+def test_export_shows_the_compile_policy_and_omits_template_metadata(tmp_path) -> None:
+    from shader_toolchain.hlsl import FEATURE_MARKER, render_shared_module
+
+    record = dict(RECORDS[0], stage="vertex", entry_point="mainVS",
+                  defines=["VERTEX_SHADER", "VS_SKIP_OPTIMIZATION"])
+    (tmp_path / "manifest.json").write_text(json.dumps({"shaders": [record]}))
+    module = tmp_path / record["semantic_hlsl_path"]
+    module.parent.mkdir()
+    module.write_text(render_shared_module("example", FEATURE_MARKER + """
+// SM_ENTRY_POINTS mainVS mainPS
+// SM_BINDINGS_BEGIN
+// SM_BINDINGS_END
+float4 mainVS(float4 p : POSITION) : SV_Position { return p; }
+"""))
+    output = tmp_path / "readable.hlsl"
+    materialize_semantic_variant(tmp_path, "example", output, split_bindings=True)
+    text = output.read_text()
+    assert 'fxc /T vs_5_0 /E mainVS /Ges /Od "readable.hlsl"' in text
+    assert "SM_ENTRY_POINTS" not in text and "SM_FEATURE_MODULE" not in text
+    assert "#define VS_SKIP_OPTIMIZATION 1" in text
 
 
 def test_ambiguous_semantic_selection_is_rejected() -> None:

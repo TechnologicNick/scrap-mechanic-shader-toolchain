@@ -10,7 +10,7 @@ from pathlib import Path
 from .build import build_cache
 from .compare import compare_caches
 from .gpu_fuzz import fuzz_semantic_shader
-from .materialize import materialize_semantic_variant, semantic_records
+from .materialize import filter_semantic_records, materialize_semantic_variant, semantic_records
 from .reconstruct import ToolchainError, reconstruct, verify_output
 from .sbc import FormatError
 
@@ -37,6 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     materialize_parser.add_argument("module")
     materialize_parser.add_argument("output", type=Path, nargs="?")
     materialize_parser.add_argument("--selector")
+    materialize_parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
     materialize_parser.add_argument(
         "--split-bindings", action="store_true",
         help="write the material resource layouts to a neighboring .bindings.hlsl include",
@@ -47,6 +48,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         help="require an exact recovered definition (repeatable)",
+    )
+    materialize_parser.add_argument(
+        "--without", action="append", default=[],
+        help="exclude an exact recovered definition (repeatable)",
     )
     materialize_parser.add_argument(
         "--list", action="store_true", help="list selectors instead of writing HLSL"
@@ -134,8 +139,12 @@ def main() -> int:
             print(json.dumps(verify_output(args.output), indent=2, sort_keys=True))
             return 0
         if args.command == "materialize":
+            filters = dict(
+                selector=args.selector, required_defines=args.defines,
+                excluded_defines=args.without, stage=args.stage,
+            )
             if args.list:
-                records = semantic_records(args.corpus, args.module)
+                records = filter_semantic_records(semantic_records(args.corpus, args.module), **filters)
                 print(json.dumps([
                     {
                         "selector": record["selector"],
@@ -152,8 +161,7 @@ def main() -> int:
                 args.corpus,
                 args.module,
                 args.output,
-                selector=args.selector,
-                required_defines=args.defines,
+                **filters,
                 split_bindings=args.split_bindings,
             )
             print(json.dumps(result, indent=2, sort_keys=True))

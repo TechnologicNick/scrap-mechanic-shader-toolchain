@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
-from .hlsl import BINDINGS_BEGIN, BINDINGS_END, load_semantic_variants
+from .hlsl import FEATURE_MARKER, load_semantic_variants, render_shared_module
 from .reconstruct import ToolchainError
+from .sbc import PROFILES, skip_variant_optimization
+from .slice_hlsl import BINDINGS_BEGIN, BINDINGS_END, ENTRY_MARKER
 
 
 def semantic_records(corpus: Path, source_name: str) -> list[dict[str, Any]]:
@@ -26,17 +29,37 @@ def semantic_records(corpus: Path, source_name: str) -> list[dict[str, Any]]:
     return sorted(records, key=lambda item: item["selector"])
 
 
+def filter_semantic_records(
+    records: list[dict[str, Any]],
+    *,
+    selector: str | None = None,
+    required_defines: list[str] | None = None,
+    excluded_defines: list[str] | None = None,
+    stage: str | None = None,
+) -> list[dict[str, Any]]:
+    """Use the same predicates for discovery and exporting a unique variant."""
+    required = set(required_defines or ())
+    excluded = set(excluded_defines or ())
+    return [
+        record for record in records
+        if (selector is None or record["selector"] == selector)
+        and (stage is None or record["stage"] == stage)
+        and required.issubset(record["defines"]) and excluded.isdisjoint(record["defines"])
+    ]
+
+
 def select_semantic_record(
     records: list[dict[str, Any]],
     *,
     selector: str | None = None,
     required_defines: list[str] | None = None,
+    excluded_defines: list[str] | None = None,
+    stage: str | None = None,
 ) -> dict[str, Any]:
-    matches = records
-    if selector:
-        matches = [record for record in matches if record["selector"] == selector]
-    for definition in required_defines or []:
-        matches = [record for record in matches if definition in record["defines"]]
+    matches = filter_semantic_records(
+        records, selector=selector, required_defines=required_defines,
+        excluded_defines=excluded_defines, stage=stage,
+    )
     if len(matches) != 1:
         raise ToolchainError(
             f"semantic variant selection matched {len(matches)} shaders; "
@@ -66,14 +89,21 @@ def materialize_semantic_variant(
     *,
     selector: str | None = None,
     required_defines: list[str] | None = None,
+    excluded_defines: list[str] | None = None,
+    stage: str | None = None,
     split_bindings: bool = False,
 ) -> dict[str, Any]:
     records = semantic_records(corpus, source_name)
     record = select_semantic_record(
-        records, selector=selector, required_defines=required_defines
+        records, selector=selector, required_defines=required_defines,
+        excluded_defines=excluded_defines, stage=stage,
     )
     variants = expand_semantic_records(corpus, records, selector=record["selector"])
     body = variants[record["selector"]]
+    if FEATURE_MARKER in body:
+        # Drop the template metadata. Keep all recovered compile definitions.
+        body = body.replace(render_shared_module(source_name, FEATURE_MARKER), "\n", 1)
+        body = re.sub(rf"(?m)^{re.escape(ENTRY_MARKER)}[^\n]*\n", "", body, count=1)
     result = {
         "source_name": source_name,
         "selector": record["selector"],
@@ -94,9 +124,11 @@ def materialize_semantic_variant(
         files[include] = bindings.strip() + "\n"
         result["bindings"] = str(include)
         body = before + f'#include "{include.name}"\n\n' + after.lstrip()
+    flags = "/Ges /Od" if skip_variant_optimization(record) else "/Ges"
     files[output] = (
         f"// Materialized {source_name} {record['selector']}\n"
-        f"// Stage: {record['stage']}; entry point: {record['entry_point']}\n"
+        f"// fxc /T {PROFILES[record['stage']]} /E {record['entry_point']} {flags}"
+        f' "{output.name}"\n\n'
         + body
     )
     for path in files:
