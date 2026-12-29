@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(not HARNESS.is_file(), reason="build the D3D11 h
 
 def run_failure(tmp_path: Path, stage: str, original: str, mutation: str, *args: str) -> dict:
     compiler = D3DCompiler()
-    profile = "vs_5_0" if stage == "vertex" else "ps_5_0"
+    profile = {"vertex": "vs_5_0", "pixel": "ps_5_0", "compute": "cs_5_0"}[stage]
     left, right = tmp_path / "left.dxbc", tmp_path / "right.dxbc"
     left.write_bytes(compiler.compile(original, "main", profile))
     right.write_bytes(compiler.compile(mutation, "main", profile))
@@ -77,6 +77,36 @@ def test_replay_keeps_the_physical_index_of_a_sparse_target(tmp_path: Path) -> N
     assert result["worst_output"] == "SV_Target1.y"
     assert result["compared_values"] == 18
     assert result["worst_value_index"] == 1
+    assert result["replay"]["pair_differing_values"] == 9
+
+
+def test_paired_depth_draws_measure_discard_coverage(tmp_path: Path) -> None:
+    shader = "void main(float4 p : SV_Position) { if (p.x < 1) discard; }"
+    result = run_failure(
+        tmp_path, "pixel", shader, shader.replace("< 1", "< 2"),
+        "--vertex", str(triangle(tmp_path)), "--output", "depth",
+    )
+    assert result["worst_output"] == "SV_Depth"
+    assert result["compared_values"] == 9
+    assert result["replay"]["pair_differing_values"] == 3
+
+
+def test_compute_restores_the_uav_before_each_dispatch(tmp_path: Path) -> None:
+    shader = """
+RWStructuredBuffer<float> data : register(u0);
+[numthreads(1, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    data[id.y * 3 + id.x] += 1;
+}
+"""
+    result = run_failure(
+        tmp_path, "compute", shader, shader.replace("+= 1", "+= 2"),
+        "--output-components", "1", "--texture-outputs", "0",
+        "--structured-outputs", "0:9:4", "--thread-group", "1,1,1",
+    )
+    assert result["compared_values"] == 9
+    assert result["worst_baseline"] == 1
+    assert result["worst_candidate"] == 2
     assert result["replay"]["pair_differing_values"] == 9
 
 

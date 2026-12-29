@@ -657,7 +657,8 @@ Options parse_options(int argc, char** argv) {
     if (options.stage == ShaderStage::compute && options.depth_output) {
         throw std::runtime_error("compute stage does not support depth output");
     }
-    if (options.depth_output && (options.output_targets != 1 || options.output_components != 1)) {
+    if (options.depth_output && (options.output_targets != 1 || options.output_components != 1
+        || options.output_target_components[0] != 1)) {
         throw std::runtime_error("depth output requires one single-channel target");
     }
     if (options.structured_output_elements > 0 && options.structured_outputs.empty()) {
@@ -1360,7 +1361,30 @@ public:
         return constants;
     }
 
-    std::vector<float> render(bool candidate) {
+    using ImagePair = std::pair<std::vector<float>, std::vector<float>>;
+
+    ImagePair render_pair(uint32_t index) {
+        if (options_.stage == ShaderStage::compute) {
+            // Structured UAVs are writable inputs. Restore the initial state
+            // and finish each readback before reusing those resources.
+            initialize_structured_outputs(index);
+            submit(false, staging_targets_);
+            auto baseline = readback(staging_targets_);
+            initialize_structured_outputs(index);
+            submit(true, staging_targets_);
+            return {std::move(baseline), readback(staging_targets_)};
+        }
+        // Submit both draws and snapshot all attachments before the first
+        // blocking Map. Keep the two draws adjacent even for a full G-buffer.
+        submit(false, staging_targets_);
+        submit(true, candidate_staging_);
+        return {readback(staging_targets_), readback(candidate_staging_)};
+    }
+
+private:
+    using Images = std::vector<ComPtr<ID3D11Texture2D>>;
+
+    void submit(bool candidate, const Images& staging) {
         constexpr float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         if (options_.stage == ShaderStage::compute) {
             for (const auto& view : compute_views_) {
@@ -1417,89 +1441,71 @@ public:
                 0);
             context_->Draw(3, 0);
         }
-        if (!options_.depth_output) {
-            std::vector<float> output;
-            const auto& targets = options_.stage == ShaderStage::compute
-                ? compute_targets_ : render_targets_;
-            for (size_t target = 0; target < targets.size(); ++target) {
-                if (!targets[target]) continue;
-                context_->CopyResource(staging_targets_[target].Get(), targets[target].Get());
-                D3D11_MAPPED_SUBRESOURCE mapped{};
-                check(context_->Map(
-                    staging_targets_[target].Get(), 0, D3D11_MAP_READ, 0, &mapped),
-                    "Map color output");
-                const size_t components =
-                    options_.output_target_components[target];
-                const size_t old_size = output.size();
-                output.resize(old_size + static_cast<size_t>(options_.width)
-                    * options_.height * components);
-                const size_t row_size = static_cast<size_t>(options_.width)
-                    * components * sizeof(float);
-                for (uint32_t y = 0; y < options_.height; ++y) {
-                    if (components == 3) {
-                        const float* source = reinterpret_cast<const float*>(
-                            static_cast<const uint8_t*>(mapped.pData)
-                                + y * mapped.RowPitch);
-                        float* destination = output.data() + old_size
-                            + static_cast<size_t>(y) * options_.width * 3;
-                        for (uint32_t x = 0; x < options_.width; ++x) {
-                            std::memcpy(destination + x * 3, source + x * 4,
-                                3 * sizeof(float));
-                        }
-                    } else {
-                        std::memcpy(
-                            reinterpret_cast<uint8_t*>(output.data() + old_size)
-                                + y * row_size,
-                            static_cast<const uint8_t*>(mapped.pData)
-                                + y * mapped.RowPitch,
-                            row_size);
-                    }
-                }
-                context_->Unmap(staging_targets_[target].Get(), 0);
-            }
-            for (size_t index = 0; index < options_.structured_outputs.size(); ++index) {
-                context_->CopyResource(
-                    structured_stagings_[index].Get(), structured_outputs_[index].Get());
-                D3D11_MAPPED_SUBRESOURCE mapped{};
-                check(context_->Map(
-                    structured_stagings_[index].Get(), 0, D3D11_MAP_READ, 0, &mapped),
-                    "Map structured output");
-                const auto& binding = options_.structured_outputs[index];
-                const size_t value_count = static_cast<size_t>(binding.elements)
-                    * binding.stride / sizeof(float);
-                const size_t old_size = output.size();
-                output.resize(old_size + value_count);
-                std::memcpy(
-                    output.data() + old_size, mapped.pData,
-                    value_count * sizeof(float));
-                context_->Unmap(structured_stagings_[index].Get(), 0);
-            }
-            return output;
+        const auto& targets = options_.stage == ShaderStage::compute
+            ? compute_targets_ : render_targets_;
+        for (size_t i = 0; i < targets.size(); ++i) {
+            if (targets[i]) context_->CopyResource(staging[i].Get(), targets[i].Get());
         }
-        ID3D11Resource* staging_resource =
-            static_cast<ID3D11Resource*>(staging_.Get());
-        ID3D11Resource* output_resource =
-            static_cast<ID3D11Resource*>(depth_target_.Get());
-        context_->CopyResource(staging_resource, output_resource);
+        for (size_t i = 0; i < structured_outputs_.size(); ++i) {
+            context_->CopyResource(structured_stagings_[i].Get(), structured_outputs_[i].Get());
+        }
+    }
 
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        check(context_->Map(staging_resource, 0, D3D11_MAP_READ, 0, &mapped), "Map output");
-        const size_t components = options_.output_components;
-        std::vector<float> output(
-            static_cast<size_t>(options_.width) * options_.height * components);
-        const size_t row_size =
-            static_cast<size_t>(options_.width) * components * sizeof(float);
-        for (uint32_t y = 0; y < options_.height; ++y) {
-            std::memcpy(
-                reinterpret_cast<uint8_t*>(output.data()) + y * row_size,
-                static_cast<const uint8_t*>(mapped.pData) + y * mapped.RowPitch,
-                row_size);
+    std::vector<float> readback(const Images& staging) {
+        std::vector<float> output;
+        for (size_t target = 0; target < staging.size(); ++target) {
+            if (!staging[target]) continue;
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            check(context_->Map(
+                staging[target].Get(), 0, D3D11_MAP_READ, 0, &mapped),
+                "Map texture output");
+            const size_t components =
+                options_.output_target_components[target];
+            const size_t old_size = output.size();
+            output.resize(old_size + static_cast<size_t>(options_.width)
+                * options_.height * components);
+            const size_t row_size = static_cast<size_t>(options_.width)
+                * components * sizeof(float);
+            for (uint32_t y = 0; y < options_.height; ++y) {
+                if (components == 3) {
+                    const float* source = reinterpret_cast<const float*>(
+                        static_cast<const uint8_t*>(mapped.pData)
+                            + y * mapped.RowPitch);
+                    float* destination = output.data() + old_size
+                        + static_cast<size_t>(y) * options_.width * 3;
+                    for (uint32_t x = 0; x < options_.width; ++x) {
+                        std::memcpy(destination + x * 3, source + x * 4,
+                            3 * sizeof(float));
+                    }
+                } else {
+                    std::memcpy(
+                        reinterpret_cast<uint8_t*>(output.data() + old_size)
+                            + y * row_size,
+                        static_cast<const uint8_t*>(mapped.pData)
+                            + y * mapped.RowPitch,
+                        row_size);
+                }
+            }
+            context_->Unmap(staging[target].Get(), 0);
         }
-        context_->Unmap(staging_resource, 0);
+        for (size_t index = 0; index < options_.structured_outputs.size(); ++index) {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            check(context_->Map(
+                structured_stagings_[index].Get(), 0, D3D11_MAP_READ, 0, &mapped),
+                "Map structured output");
+            const auto& binding = options_.structured_outputs[index];
+            const size_t value_count = static_cast<size_t>(binding.elements)
+                * binding.stride / sizeof(float);
+            const size_t old_size = output.size();
+            output.resize(old_size + value_count);
+            std::memcpy(
+                output.data() + old_size, mapped.pData,
+                value_count * sizeof(float));
+            context_->Unmap(structured_stagings_[index].Get(), 0);
+        }
         return output;
     }
 
-private:
     static DXGI_FORMAT output_format(uint32_t components) {
         switch (components) {
         case 1: return DXGI_FORMAT_R32_FLOAT;
@@ -1699,19 +1705,11 @@ private:
                 }
             }
         } else if (options_.depth_output) {
-            depth_target_ = create_texture(
-                D3D11_USAGE_DEFAULT,
-                D3D11_BIND_DEPTH_STENCIL,
-                0,
-                DXGI_FORMAT_D32_FLOAT);
-            staging_ = create_texture(
-                D3D11_USAGE_STAGING,
-                0,
-                D3D11_CPU_ACCESS_READ,
-                DXGI_FORMAT_D32_FLOAT);
+            render_targets_.push_back(create_texture(
+                D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL, 0, DXGI_FORMAT_D32_FLOAT));
             check(
                 device_->CreateDepthStencilView(
-                    depth_target_.Get(), nullptr, &depth_view_),
+                    render_targets_.back().Get(), nullptr, &depth_view_),
                 "CreateDepthStencilView");
         } else {
             for (uint32_t index = 0; index < options_.output_targets; ++index) {
@@ -1719,21 +1717,30 @@ private:
                 // Keep the null view in the slot and omit it from readback.
                 if (!options_.output_target_components[index]) {
                     render_targets_.emplace_back();
-                    staging_targets_.emplace_back();
                     render_target_views_.emplace_back();
                     continue;
                 }
                 render_targets_.push_back(create_texture(
                     D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0,
                     output_format(options_.output_target_components[index])));
-                staging_targets_.push_back(create_texture(
-                    D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ,
-                    output_format(options_.output_target_components[index])));
                 ComPtr<ID3D11RenderTargetView> view;
                 check(device_->CreateRenderTargetView(
                     render_targets_.back().Get(), nullptr, &view),
                     "CreateRenderTargetView");
                 render_target_views_.push_back(std::move(view));
+            }
+        }
+
+        for (size_t index = 0; index < render_targets_.size(); ++index) {
+            if (!render_targets_[index]) {
+                staging_targets_.emplace_back();
+                candidate_staging_.emplace_back();
+                continue;
+            }
+            const auto format = options_.depth_output ? DXGI_FORMAT_D32_FLOAT
+                : output_format(options_.output_target_components[index]);
+            for (auto* images : {&staging_targets_, &candidate_staging_}) {
+                images->push_back(create_texture(D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, format));
             }
         }
 
@@ -1873,12 +1880,10 @@ private:
     std::vector<ComPtr<ID3D11Resource>> inputs_;
     std::vector<ComPtr<ID3D11Buffer>> structured_inputs_;
     std::vector<ComPtr<ID3D11Texture2D>> render_targets_;
-    ComPtr<ID3D11Texture2D> depth_target_;
     std::vector<ComPtr<ID3D11Texture2D>> compute_targets_;
     std::vector<ComPtr<ID3D11Buffer>> structured_outputs_;
     std::vector<ComPtr<ID3D11Buffer>> structured_stagings_;
-    ComPtr<ID3D11Texture2D> staging_;
-    std::vector<ComPtr<ID3D11Texture2D>> staging_targets_;
+    Images staging_targets_, candidate_staging_;
     std::vector<ComPtr<ID3D11ShaderResourceView>> input_views_;
     std::vector<ComPtr<ID3D11ShaderResourceView>> structured_input_views_;
     std::vector<ComPtr<ID3D11RenderTargetView>> render_target_views_;
@@ -2295,19 +2300,14 @@ int main(int argc, char** argv) {
                 // when the control binds the same shader on both sides.
                 const bool terrain_water = std::any_of(options.textures.begin(),
                     options.textures.end(), [](const TextureBinding& t) { return t.slot == 20; });
-                const int warmup = terrain_water ? 1024
-                    : options.output_targets >= 2 || is_deferred_light(options) ? 256 : 32;
+                const bool gbuffer = is_mesh_material(options) && options.output_targets >= 2;
+                const int warmup = gbuffer ? 1536 : terrain_water ? 1024
+                    : is_deferred_light(options) ? 256 : 32;
                 for (int draw = 0; draw < warmup; ++draw) {
-                    runner.render(false);
-                    runner.render(true);
+                    runner.render_pair(index);
                 }
             }
-            const auto draw = [&](bool candidate) {
-                runner.initialize_structured_outputs(index);
-                return runner.render(candidate);
-            };
-            const auto baseline = draw(false);
-            const auto candidate = draw(true);
+            const auto [baseline, candidate] = runner.render_pair(index);
             const Comparison comparison = compare_outputs(baseline, candidate, options);
             ++tested_cases;
             exact_values += comparison.exact_values;
@@ -2322,8 +2322,7 @@ int main(int argc, char** argv) {
                 failed_pattern = pattern;
                 failed_case = index;
                 failure = comparison;
-                const auto again_baseline = draw(false);
-                const auto again_candidate = draw(true);
+                const auto [again_baseline, again_candidate] = runner.render_pair(index);
                 replay = replay_report(options, baseline, candidate, again_baseline, again_candidate);
                 preserve_failure(
                     options,

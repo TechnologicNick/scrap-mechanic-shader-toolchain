@@ -1162,8 +1162,8 @@ def fuzz_semantic_shader(
         raise ToolchainError(
             "expected 1..4 components per output, or 0 for an unused intermediate color slot"
         )
-    if output_kind == "depth" and output_targets != 1:
-        raise ToolchainError("depth execution requires one output target")
+    if output_kind == "depth" and (output_components != 1 or output_target_components != [1]):
+        raise ToolchainError("depth execution requires one single-channel target")
     if len(thread_group) != 3 or any(value < 1 for value in thread_group):
         raise ToolchainError("thread group must contain three positive sizes")
     compiler = D3DCompiler()
