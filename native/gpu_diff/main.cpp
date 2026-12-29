@@ -910,6 +910,10 @@ public:
                 ^ (static_cast<uint64_t>(binding.slot) << 48)};
             if (binding.profile == StructuredOutputProfile::hdr_feedback) {
                 compute_fixture::hdr_feedback(values, random, case_index);
+            } else if (compute_fixture::is_cluster_culling(options_)) {
+                // Inactive words retain earlier contents. Zeroing them can
+                // hide stray stores and missing writes to the header.
+                std::fill(values.begin(), values.end(), 0xaaa555aau);
             } else if (options_.fixture == "depth-bounds" && binding.slot == 0) {
                 // The last face reads the five extents written by preceding dispatches.
                 for (auto& value : values) value = raw_word(0.5f + 20.0f * random.unit());
@@ -965,6 +969,8 @@ public:
             constants[13] = 4.0f / height;
         } else if (profile == ConstantProfile::fsr_rcas) {
             constants[0] = std::exp2(-0.2f);
+        } else if (compute_fixture::is_cluster_culling(options_)) {
+            compute_fixture::culling_constants(constants.data(), binding, case_index, options_);
         } else if (profile == ConstantProfile::cluster) {
             const uint32_t slice_size = std::min(options_.width, 64u);
             const uint32_t depth_lights = 2;

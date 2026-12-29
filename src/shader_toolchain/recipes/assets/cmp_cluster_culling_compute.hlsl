@@ -58,68 +58,64 @@ bool SphereIntersectsCluster(float4 sphere, ClusterBounds bounds)
     return dot(outside, outside) < sphere.w;
 }
 
-bool ConeIntersectsCluster(uint recordIndex, ClusterBounds bounds)
+// Thread-private scratch. The header packs four bytes of active words.
+// Reuse those eight words for each family and clear just the ones we wrote.
+static uint familyMasks[MASK_WORDS] = {0, 0, 0, 0, 0, 0, 0, 0};
+
+void AddMaskBit(inout uint header, uint firstBit, uint id)
 {
-    float4 outerSphere = cb_arrCullData[recordIndex];
-    if (!SphereIntersectsCluster(outerSphere, bounds))
-        return false;
-
-    float4 innerSphere = cb_arrCullData[recordIndex + 1];
-    float3 centerOffset = bounds.center - outerSphere.xyz;
-    float3 outside = abs(centerOffset) - bounds.halfExtent;
-    outside = max(0.0, outside);
-    if (dot(outside, outside) >= innerSphere.w)
-        return false;
-
-    float projection = dot(centerOffset, cb_arrCullData[recordIndex + 2].xyz);
-    float perpendicularSquared = dot(centerOffset, centerOffset)
-        - projection * projection;
-    float perpendicular = sqrt(max(0.01, perpendicularSquared));
-    float2 coneScale = cb_arrCullData[recordIndex + 3].xy;
-    return coneScale.x * perpendicular - coneScale.y * projection
-        < bounds.radius;
+    uint word = id >> 5;
+    familyMasks[word] |= 1u << (id & 31u);
+    header |= 1u << (firstBit + word);
 }
 
-bool FrustumIntersectsCluster(uint recordIndex, ClusterBounds bounds)
+void FlushMasks(uint firstWord, uint active, bool clearForNextFamily)
 {
-    float4 horizontal = cb_arrCullData[recordIndex];
-    float4 packedOffsets = cb_arrCullData[recordIndex + 1];
-    float4 vertical = cb_arrCullData[recordIndex + 2];
-    float4 depth = cb_arrCullData[recordIndex + 3];
-
-    if (dot(bounds.center, horizontal.xyz) + horizontal.w >= bounds.radius)
-        return false;
-    if (dot(bounds.center, -horizontal.xyz) + packedOffsets.x >= bounds.radius)
-        return false;
-    if (dot(bounds.center, vertical.xyz) + vertical.w >= bounds.radius)
-        return false;
-    if (dot(bounds.center, -vertical.xyz) + packedOffsets.y >= bounds.radius)
-        return false;
-    if (dot(bounds.center, depth.xyz) + depth.w >= bounds.radius)
-        return false;
-    return dot(bounds.center, -depth.xyz) + packedOffsets.z < bounds.radius;
-}
-
-void AddMaskBit(inout uint masks[MASK_WORDS], uint lightIndex)
-{
-    masks[lightIndex >> 5] |= 1u << lightIndex;
-}
-
-void FlushMasks(
-    inout uint masks[MASK_WORDS], uint clusterBase, uint outputOffset,
-    uint activeBitOffset, inout uint activeMasks)
-{
-    [unroll]
-    for (uint maskIndex = 0; maskIndex < MASK_WORDS; ++maskIndex)
+    while (active)
     {
-        if (masks[maskIndex] != 0)
-        {
-            clusteredLightIds[clusterBase + outputOffset + maskIndex]
-                = masks[maskIndex];
-            activeMasks |= 1u << (activeBitOffset + maskIndex);
-            masks[maskIndex] = 0;
-        }
+        uint word = firstbitlow(active);
+        active ^= 1u << word;
+        clusteredLightIds[firstWord + word] = familyMasks[word];
+        if (clearForNextFamily) familyMasks[word] = 0;
     }
+}
+
+// A spot must overlap both bounding spheres before the cone test.
+void CullSpot(ClusterBounds bounds, uint record, uint id, inout uint header)
+{
+    if (!SphereIntersectsCluster(cb_arrCullData[record], bounds)) return;
+    float4 sphere = cb_arrCullData[record + 1];
+    if (!SphereIntersectsCluster(sphere, bounds)) return;
+
+    float3 offset = bounds.center - sphere.xyz;
+    float projection = dot(offset, cb_arrCullData[record + 2].xyz);
+    float distanceSq = dot(offset, offset) - projection * projection;
+    float perpendicular = sqrt(max(0.01, distanceSq));
+    float2 scale = cb_arrCullData[record + 3].xy;
+    if (scale.x * perpendicular - scale.y * projection < bounds.radius)
+        AddMaskBit(header, 16, id);
+}
+
+bool InsidePlane(ClusterBounds bounds, float3 normal, float offset)
+{
+    return dot(bounds.center, normal) + offset < bounds.radius;
+}
+
+// For each axis, the two opposite planes share a normal. The second
+// record stores the three offsets for the negative directions.
+void CullProbe(ClusterBounds bounds, uint record, uint id, inout uint header)
+{
+    float4 x = cb_arrCullData[record];
+    float3 opposite = cb_arrCullData[record + 1].xyz;
+    float4 y = cb_arrCullData[record + 2];
+    float4 z = cb_arrCullData[record + 3];
+    if (!InsidePlane(bounds,  x.xyz, x.w)) return;
+    if (!InsidePlane(bounds, -x.xyz, opposite.x)) return;
+    if (!InsidePlane(bounds,  y.xyz, y.w)) return;
+    if (!InsidePlane(bounds, -y.xyz, opposite.y)) return;
+    if (!InsidePlane(bounds,  z.xyz, z.w)) return;
+    if (InsidePlane(bounds, -z.xyz, opposite.z))
+        AddMaskBit(header, 24, id);
 }
 
 ClusterBounds BuildClusterBounds(uint depthSlice, uint2 cell)
@@ -157,68 +153,71 @@ ClusterBounds BuildClusterBounds(uint depthSlice, uint2 cell)
     ClusterBounds bounds;
     bounds.halfExtent = (maximum - minimum) * 0.5;
     bounds.center = minimum + bounds.halfExtent;
-    bounds.radius = sqrt(dot(bounds.halfExtent, bounds.halfExtent));
+    bounds.radius = length(bounds.halfExtent);
     return bounds;
+}
+
+// Each byte holds one family. The low word contains inclusive starts and
+// the high word contains exclusive ends for this depth slice.
+uint2 LightRange(uint2 ranges, uint family)
+{
+    return (ranges >> (family * 8)) & 255u;
+}
+
+uint CullCluster(ClusterBounds bounds, uint2 ranges, uint base)
+{
+    uint header = 0;
+
+    uint2 ambient = LightRange(ranges, 0);
+    for (uint id = ambient.x; id < ambient.y; ++id)
+    {
+        if (SphereIntersectsCluster(cb_arrCullData[id], bounds))
+            AddMaskBit(header, 0, id);
+    }
+    FlushMasks(base + 1, header, true);
+
+    uint2 points = LightRange(ranges, 1);
+    uint record = cb_cluster.uAmbient + points.x;
+    for (uint id = points.x; id < points.y; ++id, ++record)
+    {
+        if (SphereIntersectsCluster(cb_arrCullData[record], bounds))
+            AddMaskBit(header, 8, id);
+    }
+    FlushMasks(base + 9, ExtractByte(header, 1), true);
+
+    uint2 spots = LightRange(ranges, 2);
+    record = cb_cluster.uAmbient_Point + spots.x * 4;
+    for (uint id = spots.x; id < spots.y; ++id, record += 4)
+    {
+        CullSpot(bounds, record, id, header);
+    }
+    FlushMasks(base + 17, ExtractByte(header, 2), true);
+
+    uint2 probes = LightRange(ranges, 3);
+    record = cb_cluster.uAmbient_Point_Spot + probes.x * 4;
+    for (uint id = probes.x; id < probes.y; ++id, record += 4)
+    {
+        CullProbe(bounds, record, id, header);
+    }
+    FlushMasks(base + 25, ExtractByte(header, 3), false);
+    return header;
 }
 
 [numthreads(GROUP_SIZE_X, GROUP_SIZE_Y, 1)]
 void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    uint clusterIndex = groupId.x * (GROUP_SIZE_X * GROUP_SIZE_Y)
+    uint slice = groupId.x;
+    uint voxel = slice * (GROUP_SIZE_X * GROUP_SIZE_Y)
         + threadId.y * GROUP_SIZE_X + threadId.x;
-    uint clusterBase = clusterIndex * CLUSTER_RECORD_WORDS;
-    uint rangeRecord = groupId.x >> 1;
-    if (rangeRecord == 0)
+    uint base = voxel * CLUSTER_RECORD_WORDS;
+
+    uint4 pair = cb_arrRanges[slice >> 1];
+    uint2 ranges = slice & 1u ? pair.zw : pair.xy;
+    uint header = 0;
+    if (ranges.y != 0)
     {
-        clusteredLightIds[clusterBase] = 0;
-        return;
+        ClusterBounds bounds = BuildClusterBounds(slice, threadId.xy);
+        header = CullCluster(bounds, ranges, base);
     }
-
-    uint2 packedRanges = (groupId.x & 1u) != 0
-        ? cb_arrRanges[rangeRecord].zw
-        : cb_arrRanges[rangeRecord].xy;
-    uint2 sphereRange = uint2(
-        ExtractByte(packedRanges.x, 0), ExtractByte(packedRanges.y, 0));
-    uint2 ambientRange = uint2(
-        ExtractByte(packedRanges.x, 1), ExtractByte(packedRanges.y, 1));
-    uint2 coneRange = uint2(
-        ExtractByte(packedRanges.x, 2), ExtractByte(packedRanges.y, 2));
-    uint2 frustumRange = uint2(
-        ExtractByte(packedRanges.x, 3), ExtractByte(packedRanges.y, 3));
-
-    ClusterBounds bounds = BuildClusterBounds(groupId.x, threadId.xy);
-    uint masks[MASK_WORDS] = {0, 0, 0, 0, 0, 0, 0, 0};
-    uint activeMasks = 0;
-
-    for (uint light = sphereRange.x; light < sphereRange.y; ++light)
-    {
-        if (SphereIntersectsCluster(cb_arrCullData[light], bounds))
-            AddMaskBit(masks, light);
-    }
-    FlushMasks(masks, clusterBase, 1, 0, activeMasks);
-
-    for (uint light = ambientRange.x; light < ambientRange.y; ++light)
-    {
-        if (SphereIntersectsCluster(
-                cb_arrCullData[cb_cluster.uAmbient + light], bounds))
-            AddMaskBit(masks, light);
-    }
-    FlushMasks(masks, clusterBase, 9, 8, activeMasks);
-
-    for (uint light = coneRange.x; light < coneRange.y; ++light)
-    {
-        uint recordIndex = cb_cluster.uAmbient_Point + light * 4u;
-        if (ConeIntersectsCluster(recordIndex, bounds))
-            AddMaskBit(masks, light);
-    }
-    FlushMasks(masks, clusterBase, 17, 16, activeMasks);
-
-    for (uint light = frustumRange.x; light < frustumRange.y; ++light)
-    {
-        uint recordIndex = cb_cluster.uAmbient_Point_Spot + light * 4u;
-        if (FrustumIntersectsCluster(recordIndex, bounds))
-            AddMaskBit(masks, light);
-    }
-    FlushMasks(masks, clusterBase, 25, 24, activeMasks);
-    clusteredLightIds[clusterBase] = activeMasks;
+    clusteredLightIds[base] = header;
 }

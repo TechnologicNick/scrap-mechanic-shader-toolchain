@@ -158,4 +158,80 @@ void hzb_texture(std::vector<float>& pixels, uint32_t index, const TextureBindin
     }
 }
 
+// Grid geometry and packed ranges consumed by the cluster culling dispatch.
+// Three depth slices exercise both halves of a range record and its successor.
+bool is_cluster_culling(const Options& options) {
+    return options.fixture == "cluster-culling" || options.fixture == "cluster-ortho";
+}
+
+void culling_constants(float* data, ConstantBinding binding, uint32_t index, const Options& options) {
+    constexpr uint32_t points = 255, spots = 510, probes = 1530;
+    if (binding.slot == 0) {
+        data[2] = 72.0f;
+        set_uint(data, 6, points);
+        set_uint(data, 7, spots);
+        set_uint(data, 8, probes);
+        data[12] = 1.0f / options.thread_group[0];
+        data[13] = 1.0f / options.thread_group[1];
+        data[14] = 1.0f / 3.0f;
+        data[19] = 0.5f;
+        data[20] = options.fixture == "cluster-ortho" ? 22.0f : 1.25f;
+        data[21] = options.fixture == "cluster-ortho" ? 15.0f : 0.85f;
+        return;
+    }
+    if (binding.slot != 1) return;
+
+    for (uint32_t slice = 0; slice < 3; ++slice) {
+        if ((slice + index) % 13 == 0) continue;
+        uint32_t first = 0, end = 0;
+        for (uint32_t family = 0; family < 4; ++family) {
+            // Cross a word boundary. Sometimes reuse the same words for
+            // different light types so a missing clear leaks into the output.
+            const uint32_t word = (slice + index + (index % 3 ? 2 * family : 0)) % 8;
+            const uint32_t start = index % 8 == 7 ? 249 : word ? word * 32 - 2 : 0;
+            const uint32_t count = (index + slice + family) % 9 == 0 ? 0 : 6;
+            first |= start << (8 * family);
+            end |= (start + count) << (8 * family);
+        }
+        set_uint(data, slice * 2, first);
+        set_uint(data, slice * 2 + 1, end);
+    }
+
+    SplitMix64 random{options.seed ^ (uint64_t(index) << 32)};
+    float* records = data + 90 * 4;
+    for (uint32_t id = 0; id < 255; ++id) {
+        const float z = id % 3 == 0 ? 4.0f : id % 3 == 1 ? 18.0f : 52.0f;
+        const float x = 28.0f * (random.unit() - 0.5f);
+        const float y = 16.0f * (random.unit() - 0.5f);
+        const auto sphere = [&](uint32_t offset, float cx, float cy, float cz, float radius) {
+            float* dst = records + 4 * offset;
+            dst[0] = cx;
+            dst[1] = cy;
+            dst[2] = cz;
+            dst[3] = radius * radius;
+        };
+        sphere(id, x, y, z, 2.0f + 6.0f * random.unit());
+        sphere(points + id, y, -x, z + 1.0f, 4.0f + 7.0f * random.unit());
+
+        const uint32_t cone = spots + 4 * id;
+        sphere(cone, x, y, z + 6.0f, 11.0f);
+        sphere(cone + 1, x - 2.0f, y, z - 2.0f, 8.0f);
+        float* axis = records + 4 * (cone + 2);
+        axis[0] = 0.6f;
+        axis[2] = 0.8f;
+        axis[4] = 0.8f;
+        axis[5] = 0.6f;
+
+        // Three pairs of planes. Keep a distinct offset for each side.
+        float* box = records + 4 * (probes + 4 * id);
+        box[0] = box[9] = box[14] = 1.0f;
+        box[3] = -x - 3.0f;
+        box[4] = x - 3.0f;
+        box[5] = y - 2.0f;
+        box[6] = z - 4.0f;
+        box[11] = -y - 2.0f;
+        box[15] = -z - 4.0f;
+    }
+}
+
 } // namespace compute_fixture

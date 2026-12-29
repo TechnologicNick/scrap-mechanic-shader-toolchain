@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..hlsl import FEATURE_MARKER
 from .common import asset, emit_validated_module
 
 
@@ -31,16 +32,7 @@ def apply_cmp_cluster_culling_recipe(
         shader["stage"] != "compute" for shader in shaders
     ):
         return None
-    body = asset("cmp_cluster_culling_compute.hlsl")
-    bodies = {
-        shader["selector"]: "".join(
-            f"#define {name} {value if separator else '1'}\n"
-            for definition in shader["defines"]
-            for name, separator, value in [definition.partition("=")]
-            if name in {"GROUP_SIZE_X", "GROUP_SIZE_Y", "GROUP_SIZE_Z", "ORTHO"}
-        ) + body
-        for shader in shaders
-    }
+    body = FEATURE_MARKER + "\n" + asset("cmp_cluster_culling_compute.hlsl")
     executions = {}
     for shader in shaders:
         group_x = _group_size(shader["defines"], "X")
@@ -48,6 +40,7 @@ def apply_cmp_cluster_culling_recipe(
         thread_count = group_x * group_y
         executions[shader["selector"]] = {
             "kind": "compute_structured_u32",
+            "fixture": "cluster-ortho" if "ORTHO" in shader["defines"] else "cluster-culling",
             "width": group_x * 3,
             "height": group_y,
             "dispatch_width": group_x * 3,
@@ -65,6 +58,6 @@ def apply_cmp_cluster_culling_recipe(
         }
     return emit_validated_module(
         staging, shaders, blobs, compiler,
-        recipe_name="cmp_cluster_culling", bodies=bodies, executions=executions,
+        recipe_name="cmp_cluster_culling", executions=executions,
         shared_source=body,
     )

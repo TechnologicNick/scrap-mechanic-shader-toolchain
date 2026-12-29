@@ -577,6 +577,31 @@ CMP_HZB_HDR_PROBES = [
      "corner + cb_vViewTranslate", "corner - cb_vViewTranslate"),
 ]
 
+CMP_CLUSTER_CULLING_PROBES = [
+    ("first slice", "SM_SHADER_FCD0FF9C6A52CD98",
+     "if (ranges.y != 0)", "if (ranges.y != 0 && slice >= 2)"),
+    ("second half", "SM_SHADER_FBCD0F204D841133", "slice & 1u ? pair.zw : pair.xy", "pair.xy"),
+    ("ambient masks", "SM_SHADER_FCD0FF9C6A52CD98",
+     "AddMaskBit(header, 0, id);", "AddMaskBit(header, 0, id & 254);"),
+    ("point range", "SM_SHADER_FCD0FF9C6A52CD98",
+     "cb_cluster.uAmbient + points.x", "cb_cluster.uAmbient"),
+    ("per-family clear", "SM_SHADER_FBCD0F204D841133",
+     "if (clearForNextFamily) familyMasks[word] = 0;", ""),
+    ("last bit", "SM_SHADER_FCD0FF9C6A52CD98", "1u << (id & 31u)", "1u << (id & 30u)"),
+    ("cone sphere", "SM_SHADER_FCD0FF9C6A52CD98",
+     "float4 sphere = cb_arrCullData[record + 1];", "float4 sphere = cb_arrCullData[record];"),
+    ("cone axis", "SM_SHADER_FBCD0F204D841133", "scale.y * projection", "scale.y * abs(projection)"),
+    ("probe back plane", "SM_SHADER_FBCD0F204D841133", "-z.xyz, opposite.z", "-z.xyz, opposite.x"),
+    ("probe mask", "SM_SHADER_FCD0FF9C6A52CD98",
+     "AddMaskBit(header, 24, id);", "AddMaskBit(header, 24, 0);"),
+    ("orthographic corner", "SM_SHADER_FBCD0F204D841133",
+     "corners *= cb_cluster.vViewCorner.xyxy", "corners *= cb_cluster.vViewCorner.yxyx"),
+    ("perspective near", "SM_SHADER_FCD0FF9C6A52CD98",
+     "nearCorners = corners * depth.x", "nearCorners = corners * depth.y"),
+    ("empty ranges", "SM_SHADER_FCD0FF9C6A52CD98",
+     "uint header = 0;\n    if (ranges.y", "uint header = 1;\n    if (ranges.y"),
+]
+
 PROBES = {
     "main_part": PART_PROBES, "main_character": CHARACTER_PROBES, "main_asset": ASSET_PROBES,
     "main_block": BLOCK_PROBES, "main_slant": SLANT_PROBES, "main_clutter": CLUTTER_PROBES,
@@ -604,6 +629,7 @@ PROBES = {
     "cmp_normal_mips": CMP_NORMAL_MIPS_PROBES,
     "cmp_depth_bounds": CMP_DEPTH_BOUNDS_PROBES,
     "cmp_hzb_hdr": CMP_HZB_HDR_PROBES,
+    "cmp_cluster_culling": CMP_CLUSTER_CULLING_PROBES,
 }
 
 
