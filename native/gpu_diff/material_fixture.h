@@ -18,6 +18,7 @@ void set_material_constants(
         values[49 * 4] = 0.05f;
         values[50 * 4 + 2] = 0.002f;
         values[50 * 4 + 3] = 500.0f;
+        values[53 * 4 + 2] = values[53 * 4 + 3] = 1.0f;
         values[59 * 4] = float(options.height) * 0.5f;
         values[59 * 4 + 1] = float(options.width) / float(options.height);
         values[59 * 4 + 2] = random.unit() - 0.5f;
@@ -34,11 +35,33 @@ void set_material_constants(
     if (binding.profile == ConstantProfile::main_light_cluster) {
         // A single voxel makes the complete 33-word light list addressable.
         set_uint(0, 1);
-        values[10] = values[11] = 10000.0f;
+        values[3] = 0.0f;
+        values[10] = index % 16 == 15 ? 0.25f : 10000.0f;
+        values[11] = index % 16 == 15 ? 0.25f : 10000.0f;
+        values[15] = 0.01f;
+        values[16] = values[17] = values[18] = 1.0f;
         values[20] = float(options.width);
         values[21] = float(options.height);
         values[24] = 1.0f / float(options.width);
         values[25] = 1.0f / float(options.height);
+        return;
+    }
+    if (binding.profile == ConstantProfile::main_light_lights) {
+        // The extra lights use a different combination mode from light zero.
+        // Slot 32 also forces the outer loop to advance to a second word.
+        values[1020 * 4 + 2] = -3.0f;
+        for (size_t id : {1u, 32u}) {
+            std::copy_n(values, 8, values + id * 8);
+            values[id * 8 + 4] = random.unit();
+            const size_t point = 510 * 4 + id * 8;
+            std::copy_n(values + 510 * 4, 8, values + point);
+            values[point] = random.unit();
+            set_uint(point + 4, 0x3090d000u | ((index + 1u) & 1u));
+            const size_t spot = 1020 * 4 + id * 36;
+            std::copy_n(values + 1020 * 4, 36, values + spot);
+            values[spot + 1] = -random.unit();
+            set_uint(spot + 8, 0x55bb2200u | ((index + 1u) & 1u));
+        }
         return;
     }
     if (binding.profile != ConstantProfile::material
@@ -58,6 +81,7 @@ void set_material_constants(
             float* probe = values + i * 40;
             probe[3] = float(i + 1);
             probe[7] = float((index + i) % 2);
+            probe[23] = i == 0 ? 1.0f : 0.0f;
             probe[24] = 1.0f;
             for (size_t axis = 0; axis < 3; ++axis) {
                 probe[4 + axis] = probe[25 + axis] = 6.0f;
@@ -83,6 +107,18 @@ void set_material_constants(
         }
     } else if (binding.slot == 13) {
         values[0] = index % 2 ? 0.75f : 0.25f;
+    }
+}
+
+void add_material_lights(std::vector<uint32_t>& words, uint32_t index) {
+    if (index % 8 >= 6) {
+        words[0] |= 0x00020202u;
+        words[1] = words[9] = words[17] = 3u;
+        words[2] = words[10] = words[18] = 1u;
+    }
+    if (index % 4 != 0) {
+        words[0] |= 0x01000000u;
+        words[25] = index % 4;  // Fallback, local, then both probes together.
     }
 }
 

@@ -2265,6 +2265,9 @@ int main(int argc, char** argv) {
                         break;
                     default: break;
                     }
+                    if (options.fixture == "mesh-material") {
+                        add_material_lights(values, index);
+                    }
                 } else if (index == 0) {
                     std::fill(values.begin(), values.end(), 0u);
                 } else if (index == 1) {
