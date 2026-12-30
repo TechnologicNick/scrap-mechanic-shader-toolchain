@@ -107,6 +107,27 @@ def test_closed_witness_must_respect_all_symmetry_premises():
     assert not find_witness(query.replace("(assert (=", "(assert (distinct"), goals, 1000)
 
 
+def test_closed_witness_assigns_an_ordered_definition_instead_of_a_free_word():
+    from shader_toolchain.proof.witness import find_witness
+    from shader_toolchain.proof.relation import Goal
+
+    query = """(set-logic QF_UFBV)
+(define-sort W () (_ BitVec 32))
+(declare-fun f_mul (W W) W)
+(declare-const a W)
+(declare-const b W)
+(declare-const v2 W)
+(assert (= v2 (f_mul b a))) ; symmetry of mul at v2, oriented by v1
+(assert (= v2 (f_mul a b))) ; definition
+(assert (or (distinct v2 (f_mul b a)) (distinct a b)))
+(check-sat)
+"""
+    result = find_witness(query, [Goal("order", 0, 0), Goal("inputs", 0, 0)], 1000)
+    assert result and "(define-fun v2 () W (f_mul a b))" in result.smt2
+    assert result.smt2.split("(assert", 1)[1] == query.split("(assert", 1)[1]
+    assert [r["goal"] for r in result.details["mismatches"]] == ["inputs"]
+
+
 @pytest.mark.parametrize("op", ["min", "max", "mul", "add", "mad", "dp2"])
 def test_swapping_float_operands_requires_the_corresponding_law(op):
     expr = {
@@ -130,6 +151,13 @@ def test_swapping_float_operands_requires_the_corresponding_law(op):
         offset, = [i.offset for i in decode(dxbc.parse(blob)).body if i.name == op]
         assert f"; {label} DWORD {offset}\n" in evidence.smt2
     assert re.search(rf"; symmetry of {op} at v\d+, oriented by v\d+", evidence.smt2)
+    # Erase only the premise. The ordered definitions still have to be
+    # present and the very same all-input query must admit a countermodel.
+    ordered = "\n".join(line for line in evidence.smt2.splitlines() if "; symmetry of " not in line)
+    assert "; definition" in ordered
+    replay = z3.Solver()
+    replay.from_string(ordered)
+    assert replay.check() == z3.sat
 
 
 @pytest.mark.parametrize("left,right", [

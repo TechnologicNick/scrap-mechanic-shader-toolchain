@@ -171,6 +171,15 @@ def replay(
             changed = sorted(
                 k for k in (actual.keys() | saved.keys()) - variable if actual.get(k) != saved.get(k)
             )
+            # Early viewer exports inlined each operand swap in its SSA
+            # definition. Accept only the exact old query regenerated from
+            # these same bytes, after proving the new, explicit form.
+            if (
+                changed == ["query_sha256"] and comparison.evidence.inlined_sha256
+                and saved["query_sha256"] == comparison.evidence.inlined_sha256
+            ):
+                changed.clear()
+                actual["previous_query_sha256"] = saved["query_sha256"]
             if changed:
                 raise ToolchainError(
                     f"{saved['selector']}: replay differs in {', '.join(changed)}. "

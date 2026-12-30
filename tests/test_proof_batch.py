@@ -4,6 +4,7 @@ import base64
 import gzip
 import hashlib
 import json
+import re
 import sys
 
 import pytest
@@ -138,6 +139,33 @@ def test_replay_regenerates_claims_even_if_all_saved_hashes_agree(demo, tmp_path
     record.write_text(json.dumps(row))
     with pytest.raises(ToolchainError, match="reference corpus"):
         replay(entry, corpus=demo)
+
+
+def test_replay_checks_exact_earlier_query_and_proves_the_ordered_definitions(demo, tmp_path):
+    dest = tmp_path / "evidence"
+    prove_corpus(demo, evidence=dest, selector="000000000000000b")
+    entry = dest / "000000000000000B"
+    record = entry / "result.json"
+    row = json.loads(record.read_bytes())
+    query = entry / "query.smt2"
+    original = query.read_text()
+    prior, count = re.subn(
+        r"\(declare-const (v\d+) W\)\n\(assert \(= \1 (.*)\)\) (; symmetry .*)\n"
+        r"\(assert \(= \1 (.*)\)\) ; definition",
+        r"(assert (= \4 \2)) \3\n(define-fun \1 () W \2)", original,
+    )
+    assert count == 1
+    for data in (prior, prior + "; extra\n"):
+        query.write_bytes(data.encode())
+        row["query_sha256"] = hashlib.sha256(query.read_bytes()).hexdigest()
+        record.write_text(json.dumps(row))
+        if data == prior:
+            checked, = replay(entry, jobs=1)["shaders"]
+            assert checked["previous_query_sha256"] == row["query_sha256"]
+            assert checked["query_sha256"] == hashlib.sha256(original.encode()).hexdigest()
+        else:
+            with pytest.raises(ToolchainError, match="replay differs in query_sha256"):
+                replay(entry, jobs=1)
 
 
 def test_reference_policy_retains_primary_claims_and_replays_its_lemmas(demo, tmp_path):

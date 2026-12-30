@@ -4,7 +4,7 @@
 // SMT-LIB remains the source of truth. No separate graph can get out of sync.
 function traceGraph(query) {
   const values = new Map(), goals = [], premises = [];
-  let site = null;
+  let site = null, pending = null;
   for (const line of query.split("\n")) {
     let m;
     if ((m = /^; (original|rebuilt) DWORD (\d+)$/.exec(line))) {
@@ -18,12 +18,24 @@ function traceGraph(query) {
       values.set(m[1], {site: input ? null : site, expression: input ? "Shader input" : "Free word"});
     } else if ((m = /^  \(distinct (\S+) (\S+)\) ; (.+)$/.exec(line))) {
       goals.push({label: m[3], names: [m[1], m[2]]});
+    } else if ((m = /^\(assert \(= (v\d+) (.*)\)\) ; definition$/.exec(line))) {
+      const [, name, raw] = m;
+      values.set(name, {site, expression: raw});
+      if (pending?.names[1] === name) {
+        values.get(name).oriented = pending.oriented;
+        pending.equality = "(= " + raw + " " + pending.oriented + ")";
+        pending = null;
+      }
     } else if ((m = /^\(assert \(= (.*)\)\) ; symmetry of (\S+) at (v\d+), oriented by (v\d+)$/.exec(line))) {
       const [, equality, op, name, earlier] = m;
       premises.push({
         label: op + " · " + name + " · " + (site ? site.side + " DWORD " + site.offset : "join"),
         op, names: [earlier, name], equality: "(= " + equality + ")",
       });
+      if (equality.startsWith(name + " ")) {
+        pending = premises.at(-1);
+        pending.oriented = equality.slice(name.length + 1);
+      }
     }
   }
   // An instruction may write several scalar lanes. Only the first live
@@ -75,9 +87,9 @@ function expressionRows(graph, data) {
     locations[side] = new Map(data[side].offsets.map((offset, i) => [offset, i]));
   }
   const substitute = expr => expr.replace(/[^\s()]+/g, tok => refs.get(tok) || tok);
-  for (const [name, {expression, site}] of graph.values) {
+  for (const [name, {expression, oriented, site}] of graph.values) {
     if (name.startsWith("$")) continue;
-    const normalized = substitute(expression);
+    const normalized = substitute(oriented || expression);
     if (!ids.has(normalized)) ids.set(normalized, "e" + (ids.size + 1));
     const id = ids.get(normalized);
     refs.set(name, id);

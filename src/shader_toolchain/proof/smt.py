@@ -143,6 +143,9 @@ class Query:
     laws: tuple[str, ...]
     nodes: int
     functions: tuple[str, ...]
+    # For choosing premises and recognizing earlier evidence only. Both
+    # solvers receive the explicit equations in text.
+    inlined: str = ""
 
     def standalone(self) -> str:
         return self.text + "(check-sat)\n"
@@ -165,6 +168,7 @@ class Encoding:
         names: dict[int, str] = {}
         laws = set()
         orientations = {}
+        inlined = {}
         previous_site = None
         for i in self.live:
             op, operands = p.terms.nodes[i]
@@ -188,7 +192,7 @@ class Encoding:
                     operands = (operands[1], operands[0], *operands[2:])
                 args = tuple(names[a] for a in operands)
                 raw = masks.expression(f"v{i}", op, args, functions)
-                expression = raw
+                names[i] = f"v{i}"
                 if (
                     symmetry and op not in exclude and op.partition("_mp")[0] not in exclude
                     and (other := swap(op, operands))
@@ -204,25 +208,41 @@ class Encoding:
                         # The FP32 lemmas do not cover minimum precision.
                         laws.add(op)
                         earlier = orientations[op, reverse]
-                        definitions.append(
-                            f"(assert (= {raw} {expression})) ; symmetry of {op} at v{i}, "
-                            f"oriented by v{earlier}"
+                        note = f"; symmetry of {op} at v{i}, oriented by v{earlier}"
+                        inlined[len(definitions)] = (
+                            f"(assert (= {raw} {expression})) {note}\n"
+                            f"(define-fun v{i} () W {expression})"
                         )
+                        # The ordered definition stays in the query. A solver
+                        # may substitute the first equation for efficiency,
+                        # but dropping the hypothesis restores the raw DAG.
+                        definitions.append(
+                            f"(declare-const v{i} W)\n"
+                            f"(assert (= v{i} {expression})) {note}\n"
+                            f"(assert (= v{i} {raw})) ; definition"
+                        )
+                        continue
                     else:
                         orientations.setdefault((op, order), i)
-                names[i] = f"v{i}"
-                definitions.append(f"(define-fun v{i} () W {expression})")
+                definitions.append(f"(define-fun v{i} () W {raw})")
 
         for goal in p.goals:
             claims.append(f"  (distinct {names[goal.left]} {names[goal.right]}) ; {goal.label}")
-        source = [
+        header = [
             "; SM5 translation validation. UNSAT proves all listed obligations.",
             "; Free words include every input, environment response and arbitrary loop state.",
             *(f"; Requires symmetric {op}" for op in sorted(laws)),
             "(set-logic QF_UFBV)", "(define-sort W () (_ BitVec 32))",
             *(f"(declare-fun f_{op} ({' '.join(['W'] * n)}) W)" for op, n in functions.items()),
-            *definitions,
+        ]
+        footer = [
             "; Is any output, event, or induction obligation different?",
             "(assert (or", *claims, "))", "",
         ]
-        return Query("\n".join(source), tuple(sorted(laws)), len(self.live), tuple(functions))
+        text = "\n".join([*header, *definitions, *footer])
+        preview = ""
+        if inlined:
+            for index, pair in inlined.items():
+                definitions[index] = pair
+            preview = "\n".join([*header, *definitions, *footer])
+        return Query(text, tuple(sorted(laws)), len(self.live), tuple(functions), preview)

@@ -19,6 +19,7 @@ from .relation import Goal
 
 _FUNCTION = re.compile(r"^\(declare-fun (f_\S+) \(([W ]+)\) W\)$", re.MULTILINE)
 _WORD = re.compile(r"^\(declare-const (\S+) W\)$", re.MULTILINE)
+_DEFINED = re.compile(r"^\(assert \(= (v\d+) (.*)\)\) ; definition$", re.MULTILINE)
 
 
 @dataclass
@@ -59,9 +60,12 @@ def _interpret(name: str, arity: int, index: int) -> str:
 
 def _instantiate(query: str, index: int) -> tuple[str, dict[str, str]]:
     inputs = {}
+    definitions = dict(_DEFINED.findall(query))
 
     def constant(match: re.Match[str]) -> str:
         name = match[1]
+        if name in definitions:
+            return f"(define-fun {name} () W {definitions[name]})"
         word = _parameter(name, index)
         if name.startswith("$input_"):
             inputs[name[7:]] = "0x" + word[2:]

@@ -256,7 +256,7 @@ for (const [i, side] of ["original", "rebuilt"].entries()) {
   assert.deepEqual(here.goals, [goals[0]]);
   assert.deepEqual(here.premises, [premises[0]]);
   assert.match(data[side].listing[index][0], /mul /);
-  assert.equal(expression, "(f_mul $input_v0.y $input_v0.x)");
+  assert.equal(expression, i ? "(f_mul $input_v0.x $input_v0.y)" : "(f_mul $input_v0.y $input_v0.x)");
 }
 const check = traceGraph(`; original DWORD 2
 (define-fun v1 () W (bvneg #x00000000))

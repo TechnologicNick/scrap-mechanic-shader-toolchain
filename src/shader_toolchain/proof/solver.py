@@ -28,6 +28,7 @@ class Evidence:
     smt2: str = ""
     proof: str = ""
     witness: str = ""
+    inlined_sha256: str = ""
 
 
 @cache
@@ -45,9 +46,14 @@ def refutation(solver: z3.Solver) -> z3.ExprRef:
 
 
 def _solver(query: Query, timeout_ms: int) -> z3.Solver:
-    ctx = _context()
+    # solve-eqs can choose different substitutions depending on internal
+    # symbol IDs left by earlier queries. Isolate each conditional proof.
+    ctx = z3.Context(proof=True) if query.laws else _context()
     simplify = z3.With(z3.Tactic("simplify", ctx=ctx), bv_ite2id=True)
-    strategy = z3.Then(simplify, z3.Tactic("smt", ctx=ctx), ctx=ctx)
+    steps = [simplify]
+    if query.laws:
+        steps.extend([z3.Tactic("solve-eqs", ctx=ctx), simplify])
+    strategy = z3.Then(*steps, z3.Tactic("smt", ctx=ctx), ctx=ctx)
     solver = strategy.solver()
     solver.set(timeout=timeout_ms)
     solver.from_string(query.text)
@@ -68,7 +74,7 @@ def _choose_query(encoding: Encoding, ordered_only: bool) -> Query:
         if not excluded.intersection(candidate.laws):
             continue
         alternate = encoding.query(symmetry=True, exclude=excluded)
-        assertion = _solver(alternate, 1).assertions()[-1]
+        assertion = z3.parse_smt2_string(alternate.inlined or alternate.text, ctx=_context())[-1]
         if z3.is_false(z3.simplify(assertion, bv_ite2id=True)):
             return alternate
     return candidate
@@ -99,11 +105,11 @@ def _discharge(
 ) -> Evidence:
     query = _choose_query(Encoding(problem), ordered_only)
     assumptions = [f"symmetric-{law}" for law in query.laws]
-    smt2 = (
+    prefix = (
         f"; Original DXBC SHA256 {record['original_sha256']}\n"
         f"; Rebuilt DXBC SHA256 {record['rebuilt_sha256']}\n"
-        + query.standalone()
     )
+    smt2 = prefix + query.standalone()
     record.update({
         "solver": f"Z3 {z3.get_version_string()}",
         "logic": "QF_UFBV",
@@ -150,7 +156,11 @@ def _discharge(
                     "reason": "A checked assignment violates an obligation in the abstraction.",
                 })
                 return Evidence(record, smt2, witness=model.smt2)
-    return Evidence(record, smt2, proof)
+    evidence = Evidence(record, smt2, proof)
+    if query.inlined:
+        previous = prefix + query.inlined + "(check-sat)\n"
+        evidence.inlined_sha256 = hashlib.sha256(previous.encode()).hexdigest()
+    return evidence
 
 
 def verify_bytecodes(
