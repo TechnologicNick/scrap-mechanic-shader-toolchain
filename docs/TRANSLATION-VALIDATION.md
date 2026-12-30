@@ -466,19 +466,39 @@ word and requires a stable repeat of each difference. The command exits
 measurements, so their presence alone does not fail this test.
 
 For an offline demonstration add `--probe-glass both` to an
-`export --viewer --restore-order` that includes `EC21452B378AE81B`.
+`export --viewer --restore-order`. The export selects transparent glass
+shaders whose two alpha goals use the same swapped final `max`. It needs
+at least one such shader. In both caches this selects ten shaders across
+`main_part`, `main_asset` and `main_character`. The probe reflects the
+slot of `CB_GLASS`. For example, the character shaders use `b1` because
+`b0` holds `CB_COLOR`. Use `probe-glass --selector 11CD0E4DA8818F6E`
+with the corpus argument to run one of these directly.
+
 Open `#EC21452B378AE81B/diff/glass` or **Proof summary → Glass alpha**.
-Choose a sampler, input alpha and target, then select a pixel. The
+Choose a variant, sampler, input alpha and target, then select a pixel. The
 **Open max** link jumps to the instruction and **Trace swap** opens its
 specific proof premise. The viewer export checks that the original, FXC
 and restored binaries and both proof queries match the captured draw.
-The separate `glass-probe.zip` contains the evidence directory above.
+The download follows the selected variant. `glass-probe.zip` holds the
+default example and `glass-probe-<ID>.zip` holds each additional one.
+The `checks/` directory in each ZIP includes three solver queries and
+their results. Expand **Why the two alpha channels depend on…** for an
+explanation of the selected shader's obligations.
+
+A control experiment repeated both filters and the two negative alpha
+inputs on **all 327 transparent glass shaders** in each cache. On WARP,
+the 160 differing words in each cache came from these same ten shaders.
+All 317 other shaders matched. Both sets matched on the RTX 5090. The
+flags, inputs and readback words agreed across caches, although the two
+original cache files arrange their DXBC chunks differently. These are
+counts for 1,308 draws per device per cache, separate from the standard
+randomized checks.
 
 #### Verify the displayed captures without a GPU
 
 Use the [capture checker](../src/shader_toolchain/probe_replay.py) on
-the whole viewer to check the data shown on screen. It also accepts
-either probe ZIP or the original capture directory. The glass check
+the whole viewer to check every displayed variant. It also accepts
+one probe ZIP or the original capture directory. The glass check
 requires FXC and the DXBC writer. No D3D11 draw or dispatch takes place.
 
 ```powershell

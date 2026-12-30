@@ -29,7 +29,7 @@ from .viewer import _bind_glass
 
 def _equal(left, right, what: str) -> None:
     if left != right:
-        raise ToolchainError(f"{what} differs from the captured evidence")
+        raise ToolchainError(f"mismatch in {what} against the captured evidence")
 
 
 def _claim(record: dict) -> dict:
@@ -39,6 +39,11 @@ def _claim(record: dict) -> dict:
         k: _claim(v) if k == "restored" else v for k, v in record.items()
         if k not in {"solver", "cross_check"}
     }
+
+
+def displayed_reasoning(reasoning: dict) -> dict:
+    """Keep the per-query results stable when replay uses a second solver."""
+    return {**reasoning, "checks": {name: _claim(r) for name, r in reasoning["checks"].items()}}
 
 
 def _read(path) -> dict:
@@ -108,7 +113,7 @@ def _glass(
     _equal([record], _read(root / "proof" / "report.json")["shaders"], "glass proof")
     _equal(record["selector"], selector, "glass selector")
     _equal(saved["seed"], hex(glass_probe._SEED), "glass seed")
-    if record["source_name"] not in glass_probe._MATERIALS or record["stage"] != "pixel":
+    if not glass_probe.is_transparent_glass(record):
         raise ToolchainError("expected a glass material pixel shader")
     source = Source(
         {k: record[k] for k in SHADER_FIELDS}, (folder / "original.dxbc").read_bytes(),
@@ -153,45 +158,78 @@ def _glass(
         _equal(actual, device, f"{name} glass draws")
         counts[name] = actual["differences"]
     reasoning = explain(check.evidence, site, cross_check=cross_check, timeout_ms=timeout_ms, output=output)
-    return {**saved, "premise": site}, {
+    display = {**saved, "premise": site}
+    summary = {
         "selector": selector, "offset": offset, "matched_corpus": corpus is not None,
         "programs": saved["programs"], "differences": counts, "reasoning": reasoning,
     }
+    checked = root / "checks"
+    if (checked / "checks.json").is_file():
+        archived = _read(checked / "checks.json")["glass"]
+        for field in ("selector", "offset", "programs", "differences"):
+            _equal(archived[field], summary[field], f"archived glass {field}")
+        display["reasoning"] = displayed_reasoning(reasoning)
+        _equal(displayed_reasoning(archived["reasoning"]), display["reasoning"], "glass reasoning")
+        for name in reasoning["checks"]:
+            filename = name + ".smt2"
+            _equal((checked / filename).read_bytes(), (output / filename).read_bytes(), filename)
+    return display, summary
 
 
 def _check(path: Path, viewer: Path | None, corpus: Path | None, output: Path, both: bool, ms: int) -> dict:
-    def inspect(root) -> tuple[str, dict, dict]:
+    def inspect(root, destination: Path) -> tuple[str, dict, dict]:
         is_glass = (root / "glass.json").is_file()
         if is_glass == (root / "devices.json").is_file():
             raise ToolchainError("expected one glass or FP32 capture")
         if is_glass:
-            return "glass", *_glass(root, both, output, corpus, viewer, ms)
+            return "glass", *_glass(root, both, destination, corpus, viewer, ms)
         return "fp32", *_float(root, both)
 
-    def capture(file: Path):
+    def capture(file: Path, destination: Path = output):
         if file.is_dir():
-            return inspect(file)
+            return inspect(file, destination)
         with zipfile.ZipFile(file) as archive:
             names = archive.namelist()
             if len(names) != len(set(names)):
                 raise ToolchainError("duplicate probe archive entries")
             # No archive names are decoded as local paths or extracted.
-            return inspect(zipfile.Path(archive))
+            return inspect(zipfile.Path(archive), destination)
 
     result = {"format_version": 1, "cross_checked": both}
     if viewer:
         reader = viewer / "_reader"
-        for key, file, script, function in (
-            ("glass", "glass-probe.zip", "glass-data.js", "loadGlassProbe"),
-            ("fp32", "fp32-probes.zip", "devices.js", "loadDeviceProbes"),
-        ):
-            data = _script(reader, script, function) if (reader / script).exists() else None
-            if data is None and not (viewer / file).exists():
-                continue
-            kind, actual, summary = capture(viewer / file)
-            _equal(kind, key, file)
-            _equal(actual, data, script)
-            result[key] = summary
+        data = _script(reader, "glass-data.js", "loadGlassProbe") if (reader / "glass-data.js").exists() else None
+        entries = data if isinstance(data, list) else [data] if data is not None else []
+        archives = {p.name for p in viewer.glob("glass-probe*.zip")}
+        seen = set()
+        for index, row in enumerate(entries):
+            selector = row["selector"]
+            if not re.fullmatch(r"SM_SHADER_[0-9A-F]{16}", selector) or selector in seen:
+                raise ToolchainError("invalid or duplicate glass capture")
+            seen.add(selector)
+            name = glass_probe.archive_name(selector)
+            if name not in archives:
+                raise ToolchainError(f"missing glass capture {name}")
+            archives.remove(name)
+            destination = output
+            if index:
+                destination = output / selector[10:]
+                destination.mkdir()
+            kind, actual, summary = capture(viewer / name, destination)
+            _equal(kind, "glass", name)
+            _equal(actual, row, "glass-data.js")
+            if index:
+                result.setdefault("additional_glass", []).append(summary)
+            else:
+                result["glass"] = summary
+        if archives:
+            raise ToolchainError("undisplayed glass probe archive")
+        data = _script(reader, "devices.js", "loadDeviceProbes") if (reader / "devices.js").exists() else None
+        if data is not None or (viewer / "fp32-probes.zip").exists():
+            kind, actual, summary = capture(viewer / "fp32-probes.zip")
+            _equal(kind, "fp32", "fp32-probes.zip")
+            _equal(actual, data, "devices.js")
+            result["fp32"] = summary
         if not ({"glass", "fp32"} & result.keys()):
             raise ToolchainError("the viewer contains no device probes")
     else:

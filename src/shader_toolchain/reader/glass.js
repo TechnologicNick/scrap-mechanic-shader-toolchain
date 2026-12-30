@@ -1,10 +1,17 @@
 "use strict";
 
+const glassProbes = new Map();
 let glassProbe = null;
-function loadGlassProbe(data) { glassProbe = data; }
+function loadGlassProbe(data) {
+  for (const entry of (Array.isArray(data) ? data : data ? [data] : [])) {
+    glassProbes.set(entry.selector, entry);
+    glassProbe ??= entry;
+  }
+}
 
 function openGlass() {
-  if (!glassProbe || current.selector !== glassProbe.selector) return;
+  if (!glassProbes.has(current.selector)) return;
+  glassProbe = glassProbes.get(current.selector);
   $("evidence").close();
   $("summaryMode").value = "glass";
   $("openSummary").click();
@@ -15,9 +22,27 @@ function openGlass() {
 function renderGlass(root) {
   const {devices, selector, offset, premise} = glassProbe, id = selector.slice(10);
   const add = traceElement, count = n => n.toLocaleString("en-US");
+  $("summaryTitle").textContent = "Glass alpha · " + shaders.get(id).source_name;
+  $("summaryStats").textContent = Object.entries(devices).map(([name, row]) =>
+    (name === "warp" ? "WARP" : row.adapter) + " · " + count(row.differences.fxc) +
+    " / " + count(row.cases.length * 512) + " raw FXC words differ").join("  |  ");
+  $("glassDownload").href = id === "EC21452B378AE81B" ? "glass-probe.zip" : "glass-probe-" + id + ".zip";
   root.replaceChildren();
   root.className = "probeBoard";
   const controls = add(root, "div", "", "probeOps");
+  const choice = add(controls, "select", "", "glassVariant");
+  choice.setAttribute("aria-label", "Glass variant");
+  for (const key of glassProbes.keys()) {
+    const variant = key.slice(10);
+    choice.add(new Option(shaders.get(variant).source_name + " · " + variant, variant));
+  }
+  choice.value = id;
+  choice.disabled = glassProbes.size < 2;
+  choice.onchange = () => {
+    $("proofSummary").close();
+    history.pushState(null, "", "#" + choice.value + "/diff/glass");
+    navigate(shaders.get(choice.value), DIFF, 0, true);
+  };
   function link(label, path) {
     const a = add(controls, "a", label);
     a.href = "#" + id + "/diff/" + path;
@@ -31,8 +56,22 @@ function renderGlass(root) {
   }
   link("Open max · DWORD " + offset, "rebuilt/" + offset);
   link("Trace swap · " + premise, "premise/" + premise);
-  add(root, "p", "This shader writes max(frame.a, alpha) to both targets. We set both glass transparencies " +
-    "to −1 and fill the frame with one alpha value. Try the usual linear filter and the point filter.");
+  add(root, "p", "Both targets use max(frame.a, alpha). The probe sets both transparency fields in " +
+    "CB_GLASS (b" + (glassProbe.glass_buffer_slot ?? 0) + ") to −1 and fills the frame with one alpha value.");
+  const proof = glassProbe.reasoning;
+  if (proof) {
+    const verdict = key => key + ".smt2 · " + proof.checks[key].solver_result.toUpperCase() + " — ";
+    const details = add(root, "details", "", "glassProof");
+    add(details, "summary", "Why the two alpha channels depend on " + premise);
+    add(details, "p", "Drop only this max symmetry equation. The other " + count(proof.remaining_equations) +
+      " equations stay in place. The capture ZIP includes three solver queries under checks/.");
+    add(details, "p", verdict("other-goals") + "The other " + count(proof.other_obligations) +
+      " checks still hold, and both inputs to max agree.");
+    add(details, "p", verdict("signed-zero") + "Suppose the sample is −0, opacity is +0 and max picks the " +
+      "second input on this tie. The game then returns +0 and raw FXC returns −0 on both targets.");
+    add(details, "p", verdict("witness") + "One assignment in the abstract model produces that difference. " +
+      "The device results below come from separate draws.");
+  }
   const form = add(root, "div", "", "probeInputs glassInputs");
   function choose(label, items) {
     const select = add(add(form, "label", label), "select");

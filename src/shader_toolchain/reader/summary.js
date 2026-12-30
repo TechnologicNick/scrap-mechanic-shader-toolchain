@@ -172,11 +172,7 @@ function initSummary() {
     law.hidden = probes || ordered;
     $("proofReport").hidden = $("offlineInfo").hidden = probes;
     if (glass) {
-      $("summaryTitle").textContent = "Glass alpha · main_part";
-      $("summaryStats").textContent = glassProbe.selector.slice(10) + " · " +
-        Object.entries(glassProbe.devices).map(([name, row]) =>
-          (name === "warp" ? "WARP" : row.adapter) + " · " + count(row.differences.fxc) +
-          " / " + count(row.cases.length * 512) + " raw FXC words differ").join("  |  ");
+      glassProbe = glassProbes.get(current?.selector) || glassProbe;
       $("probeTable").parentElement.scrollTop = 0;
       renderGlass($("probeTable"));
       return;

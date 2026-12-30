@@ -21,6 +21,21 @@ from .solver import Evidence, _solver, refutation
 from .witness import instantiate
 
 
+def alpha_premise(proof: Evidence) -> str | None:
+    """Find a single swapped max that directly feeds both render targets."""
+    if "symmetric-max" not in proof.record.get("assumptions", ()):
+        return None
+    goals = re.findall(
+        r"^  \(distinct (v\d+) (v\d+)\) ; output SV_TARGET([01])\.w$", proof.smt2, re.MULTILINE,
+    )
+    if len(goals) != 2 or {goal[2] for goal in goals} != {"0", "1"} or goals[0][:2] != goals[1][:2]:
+        return None
+    before, after, _ = goals[0]
+    if f"; symmetry of max at {after}, oriented by {before}\n" in proof.smt2:
+        return after
+    return None
+
+
 def _definition(query: str, name: str) -> str:
     match = re.search(rf"^\(define-fun {name} \(\) W \(([^()\n]+)\)\)$", query, re.MULTILINE)
     if not match:

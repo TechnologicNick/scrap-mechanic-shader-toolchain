@@ -33,6 +33,17 @@ _SIDES = ("original", "fxc", "isolated", "restored")
 _MATERIALS = {"main_part", "main_asset", "main_character", "main_block"}
 
 
+def is_transparent_glass(row: dict) -> bool:
+    return (row["source_name"] in _MATERIALS and row["stage"] == "pixel"
+            and {"PS_GLASS", "PS_PERM_TRANSPARANT_SURFACE"}.issubset(row["defines"]))
+
+
+def archive_name(selector: str) -> str:
+    if selector == "SM_SHADER_" + EXAMPLE:
+        return "glass-probe.zip"
+    return f"glass-probe-{selector[10:]}.zip"
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -182,8 +193,7 @@ def probe_glass(
     rows = json.loads((corpus / "manifest.json").read_bytes())["shaders"]
     row = next((s for s in rows if s["selector"] == "SM_SHADER_" + key), None)
     fixture = row.get("semantic_execution", {}) if row else {}
-    if (not row or row["source_name"] not in _MATERIALS or row["stage"] != "pixel"
-            or not {"PS_GLASS", "PS_PERM_TRANSPARANT_SURFACE"}.issubset(row["defines"])
+    if (not row or not is_transparent_glass(row)
             or fixture.get("fixture") != "mesh-material" or fixture.get("output_target_components") != [4, 4]
             or fixture.get("width") != 8 or fixture.get("height") != 8
             or 15 not in fixture.get("texture_slots", [])

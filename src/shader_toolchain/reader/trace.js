@@ -352,7 +352,7 @@ function showTrace(op = "", site = "", selected = "", local = null) {
         const omit = traceElement(detail, "button", "Check without " + name, "inspect omitSwap");
         omit.title = "Restore the original operands here and leave all other premises enabled.";
         omit.onclick = () => showLocalCheck(new Set([name]), -1, row);
-        if (glassProbe?.selector === current.selector && name === glassProbe.premise) {
+        if (glassProbes.get(current.selector)?.premise === name) {
           traceElement(detail, "button", "View captured pixels", "inspect").onclick = openGlass;
         }
       }

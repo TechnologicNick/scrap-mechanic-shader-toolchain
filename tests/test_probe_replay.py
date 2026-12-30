@@ -113,3 +113,21 @@ def test_missing_or_malformed_archives_cannot_pass(tmp_path, capsys, monkeypatch
             archive.writestr("devices.json", "{}")
     with pytest.raises(ToolchainError, match="duplicate probe archive entries"):
         check_probes(invalid)
+
+
+def test_glass_viewer_requires_a_one_to_one_capture_index(tmp_path):
+    reader = tmp_path / "_reader"
+    reader.mkdir()
+    (tmp_path / "proofs.json").write_text("{}")
+    key = "SM_SHADER_11CD0E4DA8818F6E"
+    script = reader / "glass-data.js"
+    script.write_text('loadGlassProbe([{"selector": "' + key + '"}]);')
+    with pytest.raises(ToolchainError, match="missing glass capture glass-probe-11CD0E4DA8818F6E"):
+        check_probes(tmp_path)
+    script.write_text('loadGlassProbe([{"selector": "../other"}]);')
+    with pytest.raises(ToolchainError, match="invalid or duplicate"):
+        check_probes(tmp_path)
+    script.write_text("loadGlassProbe(null);")
+    (tmp_path / "glass-probe.zip").touch()
+    with pytest.raises(ToolchainError, match="undisplayed"):
+        check_probes(tmp_path)

@@ -124,7 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export_parser.add_argument(
         "--probe-glass", choices=("hardware", "warp", "both"),
-        help="include the main_part alpha capture in an ordered viewer (requires EC21452B378AE81B)",
+        help="capture every transparent glass shader with a swapped final alpha max in an ordered viewer",
     )
     export_parser.add_argument("--harness", type=Path, help="override the D3D11 probe executable")
     export_parser.add_argument(
@@ -432,8 +432,8 @@ def main() -> int:
                 cross_check=args.cvc5, timeout_ms=args.timeout_ms,
             )
             print(json.dumps(result, indent=2))
-            glass = result.get("glass", {}).get("differences", {})
-            return 2 if any(d["restored"] for d in glass.values()) else 0
+            glass = [result["glass"], *result.get("additional_glass", [])] if "glass" in result else []
+            return 2 if any(d["restored"] for r in glass for d in r["differences"].values()) else 0
         if args.command == "probe-glass":
             from .glass_probe import EXAMPLE, probe_glass
 

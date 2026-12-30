@@ -11,7 +11,7 @@ from shader_toolchain.dxbc import parse
 from shader_toolchain.export import export_library
 from shader_toolchain.glass_probe import _SEED, _check_capture, _glass_slot, _isolate
 from shader_toolchain.operand_order import apply
-from shader_toolchain.proof.glass import explain
+from shader_toolchain.proof.glass import alpha_premise, explain
 from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.proof.tokens import decode
 from shader_toolchain.reconstruct import ToolchainError
@@ -40,6 +40,8 @@ def test_one_missing_max_law_only_opens_the_two_alpha_channels(tmp_path, both):
     fxc = apply(game, ((op.offset, 8),)).bytecode
     proof = verify_bytecodes(game, fxc)
     site = re.search(r"; symmetry of max at (v\d+),", proof.smt2)[1]
+    assert alpha_premise(proof) == site
+    assert alpha_premise(verify_bytecodes(game, game)) is None
     result = explain(proof, site, cross_check=both, output=tmp_path)
     assert result["outputs"] == ["SV_TARGET0.w", "SV_TARGET1.w"]
     assert result["remaining_equations"] == 0
@@ -61,6 +63,7 @@ def test_one_missing_max_law_only_opens_the_two_alpha_channels(tmp_path, both):
     with pytest.raises(ToolchainError, match="expected a frame"):
         explain(verify_bytecodes(fxc, game), site)
     proof.smt2 = proof.smt2.replace("SV_TARGET1.w", "SV_TARGET1.x")
+    assert alpha_premise(proof) is None
     with pytest.raises(ToolchainError, match="alpha goals"):
         explain(proof, site)
 
@@ -175,6 +178,6 @@ def test_glass_viewer_rejects_missing_stages_and_shader(demo, tmp_path):
     target = tmp_path / "export"
     with pytest.raises(ToolchainError, match="requires --viewer"):
         export_library(demo, target, glass_device="warp")
-    with pytest.raises(ToolchainError, match="needs main_part"):
+    with pytest.raises(ToolchainError, match="needs a transparent glass shader"):
         export_library(demo, target, viewer=True, restore_order=True, glass_device="warp")
     assert not target.exists()

@@ -132,11 +132,14 @@ def _shared_sources(module: _Module, source: SharedModule, variants: list[dict])
     ]
 
 
-def _archive_probes(path: Path, dest: Path) -> None:
+def _archive_probes(path: Path, dest: Path, checks: Path | None = None) -> None:
     with zipfile.ZipFile(dest, "x", zipfile.ZIP_DEFLATED) as archive:
         for file in sorted(path.rglob("*")):
             if file.is_file():
                 archive.write(file, file.relative_to(path))
+        if checks:
+            for file in sorted(checks.iterdir()):
+                archive.write(file, "checks/" + file.name)
 
 
 def _device_tests(root: Path, device: str | None, cross_check: bool, harness: Path | None = None) -> None:
@@ -188,19 +191,36 @@ def _bind_glass(path: Path, data: dict, report: dict) -> str:
     return match[1]
 
 
-def _glass_example(
-    corpus: Path, root: Path, device: str, cross_check: bool, harness: Path | None = None,
+def _glass_examples(
+    corpus: Path, root: Path, device: str, cross_check: bool, harness: Path | None,
+    sites: dict[str, str], progress: Progress | None = None,
 ) -> None:
-    from .glass_probe import probe_glass
+    from .glass_probe import EXAMPLE, archive_name, probe_glass
+    from .probe_replay import check_probes, displayed_reasoning
 
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "glass"
-        data = probe_glass(corpus, device=device, cross_check=cross_check, harness=harness, evidence=path)
-        if any(result["differences"]["restored"] for result in data["devices"].values()):
-            raise ToolchainError("restored glass draw differs, run probe-glass --evidence to inspect it")
-        premise = _bind_glass(path, data, json.loads((root / "proofs.json").read_bytes()))
-        _archive_probes(path, root / "glass-probe.zip")
-        _script(root / "_reader" / "glass-data.js", "loadGlassProbe", {**data, "premise": premise})
+    if not sites:
+        raise ToolchainError("--probe-glass needs a swapped max feeding both glass alpha outputs")
+    report = json.loads((root / "proofs.json").read_bytes())
+    captures = []
+    for selector in sorted(sites, key=lambda s: (s[10:] != EXAMPLE, s)):
+        with tempfile.TemporaryDirectory() as temp:
+            path, checks = Path(temp) / "glass", Path(temp) / "checks"
+            data = probe_glass(
+                corpus, selector=selector, device=device, cross_check=cross_check, harness=harness, evidence=path,
+            )
+            if any(result["differences"]["restored"] for result in data["devices"].values()):
+                raise ToolchainError(f"{selector}: restored glass draw differs, inspect probe-glass --evidence")
+            premise = _bind_glass(path, data, report)
+            if data["selector"] != selector or premise != sites[selector]:
+                raise ToolchainError(f"{selector}: captured a different glass alpha equation")
+            result = check_probes(path, corpus=corpus, cross_check=cross_check, evidence=checks)
+            _archive_probes(path, root / archive_name(selector), checks)
+            captures.append({
+                **data, "premise": premise, "reasoning": displayed_reasoning(result["glass"]["reasoning"]),
+            })
+        if progress:
+            progress("checked glass captures", len(captures), len(sites))
+    _script(root / "_reader" / "glass-data.js", "loadGlassProbe", captures)
 
 
 def write_viewer(
@@ -212,11 +232,12 @@ def write_viewer(
     progress: Progress | None = None,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
+    glass_sites = {} if glass_device else None
     if glass_device:
-        from .glass_probe import EXAMPLE
+        from .glass_probe import is_transparent_glass
 
-        if not any(row["selector"] == "SM_SHADER_" + EXAMPLE for row in rows):
-            raise ToolchainError(f"--probe-glass needs main_part pixel shader {EXAMPLE} in the export")
+        if not any(map(is_transparent_glass, rows)):
+            raise ToolchainError("--probe-glass needs a transparent glass shader in the export")
     originals, groups, sources, laws = prepare_viewer(
         corpus, root, records, rows, cross_check=cross_check, fp32=fp32, probe_device=probe_device, harness=harness,
     )
@@ -226,9 +247,9 @@ def write_viewer(
         sources, jobs=min(jobs, len(rows)), cross_check=cross_check, restore_order=restore_order,
     )) as results:
         summary = _publish(corpus, root, originals, groups, results, laws, bindings=bindings,
-                           shared_jobs=jobs if verify_shared else None, progress=progress)
+                           shared_jobs=jobs if verify_shared else None, progress=progress, glass_sites=glass_sites)
     if glass_device:
-        _glass_example(corpus, root, glass_device, cross_check, harness)
+        _glass_examples(corpus, root, glass_device, cross_check, harness, glass_sites, progress)
     return summary
 
 
@@ -247,7 +268,12 @@ def _bind_shared(
 
 def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None,
              cached_diff=None, semantic=None, *, bindings: Bindings | None = None,
-             shared_jobs: int | None = None, progress: Progress | None = None) -> dict:
+             shared_jobs: int | None = None, progress: Progress | None = None,
+             glass_sites: dict[str, str] | None = None) -> dict:
+    if glass_sites is not None:
+        from .glass_probe import is_transparent_glass
+        from .proof.glass import alpha_premise
+
     data = root / "_reader"
     compiler = D3DCompiler()
     reflector = ShaderReflector()
@@ -277,6 +303,9 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
                 item.bind(bindings)
                 packing = bindings.capture(selector)
             proofs.append(proof)
+            if glass_sites is not None and is_transparent_glass(row):
+                if site := alpha_premise(item.evidence):
+                    glass_sites[selector] = site
             if sites := swap_sites(item, lines):
                 swaps[selector[10:]] = sites
             abi = reflector.abi(bytecode, include_bindings=True)

@@ -324,8 +324,8 @@ function showDiff() {
     if (!word) history.replaceState(null, "", "#" + current.id + diffPath());
   }
   renderDiff();
-  if (glass && glassProbe?.selector === current.selector) {
-    if (!restoredView) jumpToWord("rebuilt", glassProbe.offset, false);
+  if (glass && glassProbes.has(current.selector)) {
+    if (!restoredView) jumpToWord("rebuilt", glassProbes.get(current.selector).offset, false);
     openGlass();
   }
   else if (word) jumpToWord(word.side, word.offset, false);
@@ -703,7 +703,7 @@ function showEvidence() {
   add("p", r.source_name + " · " + r.entry_point + " · " + r.profile + " · " + r.compiler_flags);
   if (canReplay) sharedEvidence(add);
   packingEvidence(add);
-  if (glassProbe?.selector === current.selector) {
+  if (glassProbes.has(current.selector)) {
     const glass = add("button", "Inspect glass alpha on devices ↗");
     glass.className = "inspect";
     glass.onclick = openGlass;
