@@ -112,6 +112,11 @@ harness, adapter identity, driver version or runtime invalidate reuse. An
 unavailable driver version disables device caching. The device results are
 empirical and separate from the proof claims.
 
+Add `--game-samplers trilinear` to either a device check or a release
+to test the [renderer sampler table](GAME-SAMPLERS.md). Changing the
+filter setting invalidates device results. The same compiled programs
+and proofs can still be reused.
+
 `--release DIR` bypasses the development cache. It requires Node.js, cvc5,
 the harness and both devices. It checks all variants of the named modules,
 or the whole corpus if no modules are given. It runs the viewer's Z3 and

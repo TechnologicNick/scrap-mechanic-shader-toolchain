@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .game_samplers import verify_samplers
 from .hlsl import load_semantic_records
 from .material_fixture import material_vertex, pixel_output_layout
 from .reconstruct import ToolchainError, repository_root, verify_output
@@ -918,6 +919,7 @@ def invoke_harness(
     capture_dir: Path | None = None,
     glass_alpha_word: int | None = None,
     glass_buffer_slot: int = 0,
+    game_samplers: str | None = None,
 ) -> dict[str, Any]:
     command = [
         str(harness),
@@ -1001,7 +1003,11 @@ def invoke_harness(
         command.append("--driver-defaults")
     if bitwise:
         command.append("--bitwise")
-    return run_harness(command)
+    if game_samplers is not None:
+        command.extend(("--game-samplers", game_samplers))
+    result = run_harness(command)
+    verify_samplers(result, game_samplers)
+    return result
 
 
 def run_harness(command: list[str]) -> dict[str, Any]:
@@ -1041,6 +1047,7 @@ def fuzz_semantic_shader(
     warp: bool = False,
     driver_defaults: bool = False,
     bitwise: bool = False,
+    game_samplers: str | None = None,
     verify_corpus: bool = True,
     prove: bool = False,
     restore_order: bool = False,
@@ -1304,6 +1311,7 @@ def fuzz_semantic_shader(
             warp=warp,
             driver_defaults=driver_defaults,
             bitwise=bitwise,
+            game_samplers=game_samplers,
             fixture=fixture,
         )
         control = invoke_harness(

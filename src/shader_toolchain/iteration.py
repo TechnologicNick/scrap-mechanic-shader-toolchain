@@ -194,13 +194,15 @@ def _bodies(module, rows, direct, store=None, stats=None):
 
 def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector=None,
           quick=None, strict=False, ordered_only=False, timeout_ms=5000, jobs=4, pool=None,
-          preview=None, device=None, cases=64, semantic=None, restore_order=False):
+          preview=None, device=None, cases=64, semantic=None, restore_order=False, game_samplers=None):
     """Reuse a row only after checking its full dependency snapshot and original bytes."""
     start = time.perf_counter()
     if ordered_only and restore_order:
         raise ToolchainError("--ordered-only checks raw FXC. Use --restore-order alone to check both.")
     if cases < 1:
         raise ToolchainError("device case count must be positive")
+    if game_samplers is not None and not device:
+        raise ToolchainError("--game-samplers requires --device or --release")
     if jobs < 1 or timeout_ms < 1 or (quick is not None and quick < 1):
         raise ToolchainError("jobs, quick limit and timeout must be positive")
     corpus = corpus.resolve()
@@ -304,7 +306,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
             from .iteration_devices import test_devices
 
             devices = test_devices(store, corpus, {"shaders": records}, results, versions,
-                                   device, cases, shared, preview, semantic)
+                                   device, cases, shared, preview, semantic, game_samplers=game_samplers)
     finally:
         if owned:
             owned.shutdown(cancel_futures=True)
@@ -386,7 +388,7 @@ def run(args):
                         ordered_only=args.ordered_only, timeout_ms=args.timeout_ms,
                         restore_order=args.restore_order,
                         jobs=args.jobs, pool=pool, preview=preview, semantic=semantic,
-                        device=args.device, cases=args.cases,
+                        device=args.device, cases=args.cases, game_samplers=args.game_samplers,
                     )
                 if commit:
                     result["summary"]["assets_ref"] = commit

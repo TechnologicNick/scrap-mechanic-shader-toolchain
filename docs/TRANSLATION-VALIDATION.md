@@ -450,6 +450,10 @@ This refutes unconditional bitwise equivalence of the raw pair across
 all sampler states on that device. The inputs are synthetic. It does
 not demonstrate a visible error in the game or on the nominal sampler.
 
+We traced the [sampler setup in two executables](GAME-SAMPLERS.md).
+Both bind trilinear mirror sampling to `s11` during initialization.
+The six texture filtering settings select the sampler at `s3`.
+
 ```powershell
 .\scripts\build-gpu-harness.ps1
 .\scripts\get-dxbc-writer.ps1

@@ -237,6 +237,11 @@ recovered `b5`, `t0`, and `s6` bindings. Cases include flat colors, horizontal,
 vertical and diagonal edges, a checkerboard, a single-pixel impulse, gradients,
 uniform random colors, HDR values, and noisy gradients.
 
+Add `--game-samplers trilinear` to use the renderer's recovered startup
+samplers, including reverse-depth shadow comparisons. The
+[sampler guide](docs/GAME-SAMPLERS.md) lists all six filtering choices
+and explains how we matched the executable to the shader bindings.
+
 Use `--bitwise` to require identical readback words, including signed zeros and
 NaN payloads, across all shader stages. Numeric mode treats both zeros as
 equal and accepts pairs of NaNs. It also supports absolute, relative and

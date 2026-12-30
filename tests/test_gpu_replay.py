@@ -51,6 +51,47 @@ float4 main(uint id : SV_VertexID) : SV_Position {
     return vertex
 
 
+@pytest.mark.parametrize("setting", ["bilinear", "trilinear", "2x", "4x", "8x", "16x"])
+def test_game_sampler_table_matches_the_renderer(setting: str) -> None:
+    from shader_toolchain.game_samplers import expected_states
+
+    report = json.loads(subprocess.check_output(
+        [HARNESS, "--device-info", "--warp", "--game-samplers", setting],
+    ))
+    assert report["game_samplers"] == setting
+    assert report["sampler_states"] == expected_states(setting)
+
+
+@pytest.mark.parametrize("sampler", ["11:point", "12:linear", "14:linear"])
+def test_game_sampler_table_rejects_conflicting_bindings(sampler: str) -> None:
+    result = subprocess.run(
+        [HARNESS, "--device-info", "--warp", "--samplers", sampler, "--game-samplers", "trilinear"],
+        text=True, capture_output=True,
+    )
+    assert result.returncode == 1
+    assert "conflicts with game sampler" in result.stderr
+
+
+@pytest.mark.parametrize("slot,filtering", [(12, "linear"), (13, "point")])
+def test_game_shadow_sampling_compares_against_reverse_depth(tmp_path, slot, filtering):
+    # The synthetic shadow texels are in [0,1). A reference of 1 passes
+    # GREATER_EQUAL everywhere, including every tap of the linear sampler.
+    shader = f"""
+Texture2D<float> depth : register(t12);
+SamplerComparisonState shadow : register(s{slot});
+float4 main() : SV_Target {{
+    return depth.SampleCmpLevelZero(shadow, float2(0.5, 0.5), 1.0);
+}}
+"""
+    args = ("--vertex", str(triangle(tmp_path)), "--textures", "12:2d",
+            "--fixture", "mesh-material", "--samplers", f"{slot}:{filtering}:comparison", "--bitwise")
+    white = "float4 main() : SV_Target { return 1; }"
+    run_pair(tmp_path, "pixel", shader, white, *args, cases=1)
+    result = run_pair(tmp_path, "pixel", shader, white, *args,
+                      "--game-samplers", "trilinear", cases=1, expect_pass=True)
+    assert result["sampler_states"][slot]["comparison"] == 7
+
+
 def test_replay_locates_the_last_single_channel_target(tmp_path: Path) -> None:
     vertex = triangle(tmp_path)
     shader = """

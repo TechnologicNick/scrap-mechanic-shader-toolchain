@@ -7,7 +7,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from shader_toolchain.cli import add_source_options
+from shader_toolchain.cli import add_game_samplers, add_source_options
 from shader_toolchain.gpu_fuzz import fuzz_semantic_shader
 from shader_toolchain.library import open_library
 from shader_toolchain.materialize import expand_semantic_records
@@ -34,6 +34,7 @@ def main() -> int:
     parser.add_argument("--restore-order", action="store_true",
                         help="also restore operand order and test the verified ordered program")
     add_source_options(parser)
+    add_game_samplers(parser)
     device = parser.add_mutually_exclusive_group()
     device.add_argument("--warp", action="store_true")
     device.add_argument("--driver-defaults", action="store_true")
@@ -73,6 +74,7 @@ def main() -> int:
                     args.corpus, source_name=name, pixel_selector=shader["selector"],
                     cases=args.cases, seed=args.seed, warp=args.warp, verify_corpus=False,
                     driver_defaults=args.driver_defaults, bitwise=args.bitwise,
+                    game_samplers=args.game_samplers,
                     prove=args.prove, restore_order=args.restore_order,
                     manifest=manifest, expanded_sources=sources,
                 )

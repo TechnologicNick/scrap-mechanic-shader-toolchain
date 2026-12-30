@@ -23,6 +23,7 @@ struct ParticleFixture {
         }
         if (resource.BindCount != 1) return false;
         if (resource.Type == D3D_SIT_SAMPLER && name == "sShadowSamplerLinear") {
+            if (runner.uses_game_samplers()) return resource.BindPoint == 12;
             D3D11_SAMPLER_DESC desc{};
             desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;
             desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;

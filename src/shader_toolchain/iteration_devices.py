@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from .artifacts import digest, key
+from .game_samplers import verify_samplers
 from .gpu_fuzz import fuzz_semantic_shader, select_fuzz_shader
 from .hlsl import SharedModule, resolve_local_includes
 from .progress import Progress
@@ -18,14 +19,16 @@ from .reconstruct import ToolchainError, repository_root
 SEED = 0x534D5F5348415245
 
 
-def _identity(harness: Path, warp: bool) -> dict:
+def _identity(harness: Path, warp: bool, game_samplers: str | None) -> dict:
     process = subprocess.run(
-        [str(harness), "--device-info", *(["--warp"] if warp else [])],
+        [str(harness), "--device-info", *(["--warp"] if warp else []),
+         *(["--game-samplers", game_samplers] if game_samplers else [])],
         capture_output=True, text=True, encoding="utf-8", check=False,
     )
     if process.returncode:
         raise ToolchainError(f"device discovery failed, rebuild the GPU harness. {process.stderr}")
     info = json.loads(process.stdout)
+    verify_samplers(info, game_samplers)
     system = Path(os.environ["SystemRoot"]) / "System32"
     dlls = ["d3d11.dll", "dxgi.dll"]
     if warp:
@@ -35,7 +38,7 @@ def _identity(harness: Path, warp: bool) -> dict:
 
 
 def test_devices(store, corpus, manifest, rows, versions, device, cases, shared, preview, semantic,
-                 progress: Progress | None = None):
+                 progress: Progress | None = None, game_samplers: str | None = None):
     harness = repository_root() / "build/gpu_diff/sm-gpu-diff.exe"
     if not harness.is_file():
         raise ToolchainError("run scripts/build-gpu-harness.ps1 to enable device checks")
@@ -46,7 +49,7 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
     summary = Counter()
     devices = ["warp", "hardware"] if device == "both" else [device]
     total = len(devices) * (len(rows) + sum("restored" in row for row in rows))
-    identities = {name: _identity(harness, name == "warp") for name in devices}
+    identities = {name: _identity(harness, name == "warp", game_samplers) for name in devices}
     exported = {}
     if preview:
         exported = {r["selector"]: r["source"] for r in
@@ -65,7 +68,7 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
         primary[field] = {}
         expanded = None
         for name, info in identities.items():
-            token = key(versions and versions[0], executable, info, name, SEED, cases, module, selector,
+            token = key(versions and versions[0], executable, info, name, game_samplers, SEED, cases, module, selector,
                         primary["rebuilt_sha256"], row["original_sha256"], row["rebuilt_sha256"],
                         shader["defines"], shader.get("semantic_execution"),
                         vertex and vertex["dxbc_sha256"])
@@ -88,6 +91,7 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
                 report = fuzz_semantic_shader(
                     corpus, source_name=module, pixel_selector=selector, cases=cases, seed=SEED,
                     harness=harness, warp=name == "warp", bitwise=True, verify_corpus=False,
+                    game_samplers=game_samplers,
                     manifest=manifest, expanded_sources=expanded, restore_order=ordered,
                 )
                 fxc = report.get("fxc_validation", {}).get("rebuilt_sha256")
@@ -106,6 +110,7 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
                     raise ToolchainError(f"{selector}: incomplete bitwise comparison")
                 if result["passed"] and reusable:
                     store.write("device", token, result)
+            verify_samplers(result, game_samplers)
             summary["hits" if hit else "executed"] += 1
             if not result["passed"]:
                 summary["failed"] += 1

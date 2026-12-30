@@ -10,6 +10,7 @@ from pathlib import Path
 from .build import build_cache
 from .compare import compare_caches
 from .export import archive_sources, export_library
+from .game_samplers import FILTERS
 from .gpu_fuzz import fuzz_semantic_shader, select_fuzz_shader
 from .library import open_library
 from .materialize import filter_semantic_records, materialize_semantic_variant, semantic_records
@@ -26,6 +27,13 @@ def add_source_options(parser: argparse.ArgumentParser) -> None:
     inputs.add_argument(
         "--shared", type=Path, metavar="DIR",
         help="compile shared modules from DIR with the original definitions and entry points",
+    )
+
+
+def add_game_samplers(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--game-samplers", choices=FILTERS,
+        help="bind the renderer's sampler table with this s3 texture filtering setting",
     )
 
 
@@ -55,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--device", choices=("warp", "hardware", "both"),
                        help="also check D3D11 output bits, reusing successful device runs")
     check.add_argument("--cases", type=int, default=64, help="cases per device comparison")
+    add_game_samplers(check)
     check.add_argument("--watch", action="store_true", help="keep workers alive and recheck edits")
     reconstruct_parser = commands.add_parser(
         "reconstruct", help="extract and lift shaders.sbc into 80 HLSL modules"
@@ -304,6 +313,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--failure-dir", type=Path, default=Path("gpu-fuzz-failure")
     )
     fuzz_parser.add_argument("--harness", type=Path)
+    add_game_samplers(fuzz_parser)
     fuzz_parser.add_argument(
         "--prove", action="store_true", help="also require translation validation of the tested bytes",
     )
@@ -539,6 +549,7 @@ def main() -> int:
                 relative_tolerance=args.relative_tolerance,
                 ulp_tolerance=args.ulp_tolerance,
                 bitwise=args.bitwise,
+                game_samplers=args.game_samplers,
                 failure_dir=args.failure_dir,
                 harness=args.harness,
                 warp=args.warp,

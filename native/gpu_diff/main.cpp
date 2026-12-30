@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <sstream>
@@ -149,6 +150,7 @@ struct Options {
     uint32_t structured_output_stride = sizeof(uint32_t);
     std::vector<StructuredOutputBinding> structured_outputs;
     std::vector<SamplerBinding> samplers = {{6, false, false}};
+    std::string game_samplers;
     std::vector<ConstantBinding> constant_buffers = {
         {5, ConstantProfile::projection}};
     bool depth_output = false;
@@ -647,6 +649,9 @@ Options parse_options(int argc, char** argv) {
             if (std::getline(values, component, ',')) {
                 throw std::runtime_error("thread group must use x,y,z");
             }
+        } else if (name == "--game-samplers") {
+            options.game_samplers = value();
+            if (options.game_samplers.empty()) throw std::runtime_error("missing game filtering setting");
         } else if (name == "--device-info") {
             options.device_info = true;
         } else if (name == "--warp") {
@@ -844,6 +849,7 @@ std::string feature_level_name(D3D_FEATURE_LEVEL level) {
 #include "atmosphere_fixture.h"
 #include "volumetric_fixture.h"
 #include "comparison.h"
+#include "game_samplers.h"
 #include "compute_fixture.h"
 #include "smaa_fixture.h"
 
@@ -873,11 +879,13 @@ public:
                 &context_),
             "D3D11CreateDevice");
         discover_adapter();
+        if (uses_game_samplers()) bind_game_samplers(device(), context(), options);
         if (!options.device_info && options.stage != ShaderStage::vertex) create_pipeline();
     }
 
     ID3D11Device* device() const { return device_.Get(); }
     ID3D11DeviceContext* context() const { return context_.Get(); }
+    bool uses_game_samplers() const { return !options_.game_samplers.empty(); }
     const std::string& device_id() const { return device_id_; }
     const std::string& adapter_name() const { return adapter_name_; }
     D3D_FEATURE_LEVEL feature_level() const { return feature_level_; }
@@ -1807,6 +1815,11 @@ private:
             constant_buffers_.push_back(std::move(buffer));
         }
 
+        if (!uses_game_samplers()) create_fixture_samplers();
+        bind_pipeline();
+    }
+
+    void create_fixture_samplers() {
         for (const SamplerBinding& binding : options_.samplers) {
             D3D11_SAMPLER_DESC sampler_description{};
             sampler_description.Filter = binding.comparison
@@ -1848,7 +1861,9 @@ private:
                 "CreateSamplerState");
             samplers_.push_back(std::move(sampler));
         }
+    }
 
+    void bind_pipeline() {
         D3D11_RASTERIZER_DESC rasterizer_description{};
         rasterizer_description.FillMode = D3D11_FILL_SOLID;
         rasterizer_description.CullMode = D3D11_CULL_NONE;
@@ -1901,7 +1916,7 @@ private:
             context_->CSSetShaderResources(
                 options_.structured_inputs[index].slot, 1, &input_view);
         }
-        for (size_t index = 0; index < options_.samplers.size(); ++index) {
+        for (size_t index = 0; index < samplers_.size(); ++index) {
             ID3D11SamplerState* sampler = samplers_[index].Get();
             context_->PSSetSamplers(
                 options_.samplers[index].slot, 1, &sampler);
@@ -2153,7 +2168,9 @@ int main(int argc, char** argv) {
             std::cout << "{\"id\":\"" << runner.device_id()
                       << "\",\"adapter\":\"" << json_escape(runner.adapter_name())
                       << "\",\"flags\":" << options.device_flags()
-                      << ",\"level\":" << runner.feature_level() << "}\n";
+                      << ",\"level\":" << runner.feature_level();
+            write_game_samplers(std::cout, runner.context(), options);
+            std::cout << "}\n";
             return 0;
         }
         if (options.stage == ShaderStage::vertex) return run_vertex_cases(options, runner);
@@ -2426,7 +2443,9 @@ int main(int argc, char** argv) {
                   << "  \"passed\": " << (passed ? "true" : "false") << ",\n"
                   << "  \"adapter\": \"" << json_escape(runner.adapter_name()) << "\",\n"
                   << "  \"driver\": \"" << (options.warp ? "warp" : "hardware") << "\",\n"
-                  << "  \"device_flags\": " << options.device_flags() << ",\n"
+                  << "  \"device_flags\": " << options.device_flags();
+        write_game_samplers(std::cout, runner.context(), options);
+        std::cout << ",\n"
                   << "  \"feature_level\": \""
                   << feature_level_name(runner.feature_level()) << "\",\n"
                   << "  \"stage\": \""

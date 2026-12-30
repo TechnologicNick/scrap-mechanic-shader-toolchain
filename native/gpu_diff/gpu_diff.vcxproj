@@ -48,6 +48,7 @@
   <ItemGroup>
     <ClCompile Include="main.cpp" />
     <ClInclude Include="comparison.h" />
+    <ClInclude Include="game_samplers.h" />
     <ClInclude Include="compute_fixture.h" />
     <ClInclude Include="smaa_fixture.h" />
     <ClInclude Include="vertex_stream.h" />

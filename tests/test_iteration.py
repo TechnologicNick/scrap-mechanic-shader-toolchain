@@ -125,6 +125,7 @@ def test_preview_rejects_source_mismatch(demo, tmp_path):
 
 def test_device_cache_requires_the_same_driver_and_case_count(demo, tmp_path, monkeypatch):
     from shader_toolchain import iteration_devices as devices
+    from shader_toolchain.game_samplers import expected_states
 
     monkeypatch.setattr(devices, "repository_root", lambda: tmp_path)
     binary = tmp_path / "build/gpu_diff/sm-gpu-diff.exe"
@@ -140,18 +141,25 @@ def test_device_cache_requires_the_same_driver_and_case_count(demo, tmp_path, mo
 
     def fake(*args, **kwargs):
         assert kwargs["bitwise"]
+        setting = kwargs["game_samplers"]
         return {"baseline_dxbc_sha256": expected["original_sha256"],
                 "candidate_dxbc_sha256": expected["rebuilt_sha256"],
                 "comparison": {"passed": passed, "adapter": "fixture", "bitwise": True,
+                               "game_samplers": setting,
+                               "sampler_states": expected_states(setting) if setting else None,
                                "tested_cases": kwargs["cases"], "compared_values": 8, "exact_values": 8}}
 
     monkeypatch.setattr(devices, "fuzz_semantic_shader", fake)
 
-    def evaluate(cases):
+    def evaluate(cases, game_samplers=None):
         return check(demo, cache, jobs=1, selector=selector, device="warp",
-                     cases=cases)["summary"]["devices"]
+                     cases=cases, game_samplers=game_samplers)["summary"]["devices"]
 
     assert evaluate(4)["executed"] == 1
+    assert evaluate(4)["hits"] == 1
+    assert evaluate(4, "trilinear")["executed"] == 1
+    assert evaluate(4, "trilinear")["hits"] == 1
+    assert evaluate(4, "8x")["executed"] == 1
     assert evaluate(4)["hits"] == 1
     assert evaluate(8)["executed"] == 1
     adapter["id"] = "driver-2"

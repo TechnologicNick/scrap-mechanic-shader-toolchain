@@ -7,6 +7,21 @@ from shader_toolchain.gpu_fuzz import (
 from shader_toolchain.reconstruct import ToolchainError
 
 
+def test_game_samplers_require_the_entire_requested_table():
+    from shader_toolchain.game_samplers import expected_states, verify_samplers
+
+    fixture = {"game_samplers": "trilinear", "sampler_states": expected_states("trilinear")}
+    verify_samplers(fixture, "trilinear")
+    for setting in (None, "bilinear", "16x"):
+        with pytest.raises(ToolchainError, match="readback"):
+            verify_samplers(fixture, setting)
+    fixture["sampler_states"][12]["comparison"] = 4
+    with pytest.raises(ToolchainError, match="readback"):
+        verify_samplers(fixture, "trilinear")
+    with pytest.raises(ToolchainError, match="readback"):
+        verify_samplers({}, "trilinear")
+
+
 @pytest.mark.parametrize("field", ["absolute_tolerance", "relative_tolerance", "ulp_tolerance"])
 def test_bitwise_mode_rejects_numeric_tolerances(tmp_path, field):
     with pytest.raises(ToolchainError, match="zero numeric tolerances"):
