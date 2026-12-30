@@ -25,8 +25,6 @@ RWStructuredBuffer<BoundsFeedbackBuffer> sbBoundsStageing : register(u1);
 #endif
 // SM_BINDINGS_END
 
-#include "include/compute_tile.hlsl"
-
 groupshared float tileExtrema[1024];
 
 float ReconstructAxisExtent(uint2 pixel)
@@ -47,16 +45,28 @@ float ReconstructAxisExtent(uint2 pixel)
 #endif
     float worldAxis = axis.x * viewPosition.x + axis.y * viewPosition.y;
     worldAxis = mad(axis.z, -viewDepth, worldAxis);
-    float extent = min(64.0, abs(worldAxis));
-    return encodedDepth == 0.0 ? 0.0 : extent;
+    return encodedDepth == 0.0 ? 0.0 : min(64.0, abs(worldAxis));
+}
+
+float TileExtent(uint x, uint y)
+{
+    return tileExtrema[y * 32 + x];
+}
+
+float MaxExtent(uint2 cell)
+{
+    float extent = TileExtent(cell.x, cell.y);
+    extent = max(TileExtent(cell.x + 1, cell.y), extent);
+    extent = max(TileExtent(cell.x, cell.y + 1), extent);
+    extent = max(TileExtent(cell.x + 1, cell.y + 1), extent);
+    return extent;
 }
 
 float4 GatherExtents(uint2 cell, uint stride)
 {
-    uint4 children = TileQuad(cell, 32, stride);
     return float4(
-        tileExtrema[children.x], tileExtrema[children.y],
-        tileExtrema[children.z], tileExtrema[children.w]);
+        TileExtent(cell.x, cell.y), TileExtent(cell.x + stride, cell.y),
+        TileExtent(cell.x, cell.y + stride), TileExtent(cell.x + stride, cell.y + stride));
 }
 
 float AverageFour(float4 v)
@@ -87,11 +97,10 @@ void mainCS(
     tileExtrema[sharedIndex] = localMaximum;
     GroupMemoryBarrierWithGroupSync();
 
-    // Average maxima over 8x8 patches, limiting the influence of a single outlier.
+    // The strongest sample in each 8x8 patch contributes to the final average.
     if (all((groupThread.xy & 1) == 0))
     {
-        float4 v = GatherExtents(groupThread.xy, 1);
-        tileExtrema[sharedIndex] = max(max(max(v.x, v.y), v.z), v.w);
+        tileExtrema[sharedIndex] = MaxExtent(groupThread.xy);
     }
     GroupMemoryBarrierWithGroupSync();
 
