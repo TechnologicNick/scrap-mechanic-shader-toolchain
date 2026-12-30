@@ -31,6 +31,12 @@ def _digest(row: dict, key: str, data: bytes) -> None:
 def _unpack(data: dict, row: dict) -> tuple[bytes, bytes, bytes, bytes]:
     if data["record"] != row:
         raise ToolchainError(f"{row['selector']}: result differs from the report")
+    if "restored" in row or "restored" in data:
+        restored = row["restored"]
+        candidate = data["restored"]
+        _digest(restored, "rebuilt", base64.b64decode(candidate["rebuilt"]["binary"], validate=True))
+        if candidate["query"] or "query_sha256" in restored:
+            _digest(restored, "query", candidate["query"].encode())
     return (
         data["input"].encode(), base64.b64decode(data["original"]["binary"], validate=True),
         base64.b64decode(data["rebuilt"]["binary"], validate=True), data["query"].encode(),
@@ -63,6 +69,14 @@ def _directory(root: Path, row: dict) -> tuple[bytes, bytes, bytes, bytes]:
         raise ToolchainError(f"{row['selector']}: result differs from the report")
     if "proof_sha256" in row:
         _digest(row, "proof", (root / "z3.proof").read_bytes())
+    ordered = root / "restored"
+    if "restored" in row or ordered.exists():
+        extra = row["restored"]
+        _digest(extra, "rebuilt", (ordered / "rebuilt.dxbc").read_bytes())
+        if "query_sha256" in extra or (ordered / "query.smt2").exists():
+            _digest(extra, "query", (ordered / "query.smt2").read_bytes())
+        if "proof_sha256" in extra:
+            _digest(extra, "proof", (ordered / "z3.proof").read_bytes())
     query = root / "query.smt2"
     return (
         (root / "input.hlsl").read_bytes(), (root / "original.dxbc").read_bytes(),
@@ -119,7 +133,7 @@ def replay(
     root: Path, *, corpus: Path | None = None, selector: str | None = None,
     jobs: int | None = None, timeout_ms: int = 10000, cross_check: bool = False,
     fp32: bool = False, original_cache: Path | None = None,
-    rebuilt_cache: Path | None = None, require_all: bool = False,
+    rebuilt_cache: Path | None = None, require_all: bool = False, restored_cache: Path | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     """Rebuild the archived HLSL and require byte-for-byte identical queries."""
@@ -135,7 +149,12 @@ def replay(
             corpus = corpus.resolve()
             manifest = json.loads((corpus / "manifest.json").read_bytes())
             originals = _index(manifest["shaders"])
-        bindings = Bindings(set(rows), manifest, original_cache, rebuilt_cache, require_all)
+        bindings = Bindings(set(rows), manifest, original_cache, rebuilt_cache, require_all, restored_cache)
+        restore_order = restored_cache is not None or any("restored" in row for row in rows.values())
+        if restore_order and any(
+            (row["status"] == "conditional") != ("restored" in row) for row in rows.values()
+        ):
+            raise ToolchainError("missing or unexpected restored compiler result")
         modes = {row["ordered_only"] for row in rows.values()}
         if len(modes) != 1 or type(next(iter(modes))) is not bool:
             raise ToolchainError("inconsistent validation modes")
@@ -162,12 +181,20 @@ def replay(
         for comparison in comparisons(
             sources(), jobs=min(len(rows), DEFAULT_WORKERS if jobs is None else jobs),
             ordered_only=modes.pop(), timeout_ms=timeout_ms, cross_check=cross_check,
+            restore_order=restore_order,
         ):
             actual = comparison.evidence.record
             saved = rows[actual["selector"]]
             # Solver versions and proof trees may differ. The exact compiled
             # program, generated formula and every stated condition must match.
             variable = {"solver", "proof_rule", "proof_sha256", "cross_check"}
+            if "restored" in saved:
+                # The path from HLSL to the second binary must be reproducible.
+                # Derive the plan afresh. Never apply instructions from a bundle.
+                new, old = actual["restored"], saved["restored"]
+                if any(new.get(k) != old.get(k) for k in (old.keys() | new.keys()) - variable):
+                    raise ToolchainError(f"{saved['selector']}: restored proof or operand plan differs")
+                variable.add("restored")
             # Earlier snapshots have no per-operation counts. They still
             # require a matching SMT hash and a fresh audit of every premise.
             if "symmetry_instances" not in saved:
@@ -201,8 +228,7 @@ def replay(
                     f"{saved['selector']}: replay differs in {', '.join(changed)}. "
                     + actual.get("reason", "Regenerate the evidence if the toolchain changed.")
                 )
-            source = comparison.source
-            bindings.check(source.shader, source.original, comparison.rebuilt)
+            comparison.bind(bindings)
             fresh.append(actual)
             if progress:
                 progress(len(fresh), len(rows))

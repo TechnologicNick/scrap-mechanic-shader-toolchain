@@ -20,13 +20,14 @@ class Bindings:
 
     def __init__(
         self, keys: set[str], manifest: dict | None, original_cache: Path | None,
-        rebuilt_cache: Path | None, require_all: bool,
+        rebuilt_cache: Path | None, require_all: bool, restored_cache: Path | None = None,
     ):
-        self.before = self.after = None
+        self.before = self.after = self.restored = None
         self.summary = {}
         self.packing = {}
+        self.restored_packing = {}
         reference = manifest
-        if original_cache or rebuilt_cache:
+        if original_cache or rebuilt_cache or restored_cache:
             compiler = D3DCompiler()
             if original_cache:
                 self.before = CacheImage.read(original_cache, compiler)
@@ -40,7 +41,13 @@ class Bindings:
                 self.after = CacheImage.read(rebuilt_cache, compiler)
                 self.summary["rebuilt_cache_sha256"] = self.after.header["sha256"]
                 self._check_metadata(reference, self.after, "rebuilt")
-            metadata = (self.before or self.after).metadata
+            if restored_cache:
+                if reference is None:
+                    raise ToolchainError("--restored-cache requires --original-cache or --corpus")
+                self.restored = CacheImage.read(restored_cache, compiler)
+                self.summary["restored_cache_sha256"] = self.restored.header["sha256"]
+                self._check_metadata(reference, self.restored, "restored")
+            metadata = (self.before or self.after or self.restored).metadata
             self.records = {_selector(s): s for s in metadata["shaders"]}
             if len(self.records) != len(metadata["shaders"]):
                 raise ToolchainError("duplicate shader keys in cache")
@@ -66,8 +73,10 @@ class Bindings:
         if differences:
             raise ToolchainError(f"{label} cache metadata differs in {', '.join(differences)}")
 
-    def check(self, shader: dict, original: bytes, rebuilt: bytes | None) -> None:
-        if not (self.before or self.after):
+    def check(
+        self, shader: dict, original: bytes, rebuilt: bytes | None, restored: bytes | None = None,
+    ) -> None:
+        if not (self.before or self.after or self.restored):
             return
         key = shader["selector"]
         record = self.records[key]
@@ -75,18 +84,27 @@ class Bindings:
             raise ToolchainError(f"{key}: cache shader descriptor differs")
         if self.before and original != self.before.shader(record):
             raise ToolchainError(f"{key}: original shader differs from the original cache")
-        if self.after and rebuilt is not None:
-            packed = self.after.shader(record)
-            self.packing[key] = {
-                **verify_packing(key, rebuilt, packed),
+        for image, provided, packing in (
+            (self.after, rebuilt, self.packing),
+            (self.restored, restored if restored is not None else rebuilt, self.restored_packing),
+        ):
+            if not image or provided is None:
+                continue
+            packed = image.shader(record)
+            packing[key] = {
+                **verify_packing(key, provided, packed),
                 "packed_matches_original": packed == original,
             }
 
     def report(self, result: dict) -> None:
         summary = result["summary"]
         summary.update(self.summary)
-        if self.after:
-            result["packing"] = self.packing
-            summary["packed_checked"] = len(self.packing)
+        for image, packing, prefix in (
+            (self.after, self.packing, ""), (self.restored, self.restored_packing, "restored_"),
+        ):
+            if not image:
+                continue
+            result[prefix + "packing"] = packing
+            summary[prefix + "packed_checked"] = len(packing)
             for name in ("packed_exact", "packed_chunks_exact", "packed_matches_original"):
-                summary[name] = sum(row[name] for row in self.packing.values())
+                summary[prefix + name] = sum(row[name] for row in packing.values())

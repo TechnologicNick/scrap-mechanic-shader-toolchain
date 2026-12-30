@@ -24,7 +24,9 @@ from ..reflect import ShaderReflector
 from ..sbc import PROFILES, D3DCompiler, variant_flags
 from .bindings import SHADER_FIELDS, Bindings
 from .crosscheck import require_cvc5
+from .order import Restoration, restore
 from .solver import SUCCESS, Evidence, verify_bytecodes
+from .tokens import Unsupported
 
 DEFAULT_WORKERS = min(8, os.cpu_count() or 1)
 
@@ -58,6 +60,13 @@ class Comparison:
     rebuilt: bytes | None
     evidence: Evidence
     locations: dict | None = None
+    restored: Restoration | None = None
+
+    def bind(self, bindings: Bindings) -> None:
+        bindings.check(
+            self.source.shader, self.source.original, self.rebuilt,
+            self.restored.bytecode if self.restored else None,
+        )
 
     def write(self, root: Path) -> None:
         directory = root / self.source.shader["selector"].removeprefix("SM_SHADER_")
@@ -73,6 +82,14 @@ class Comparison:
             (directory / "z3.proof").write_bytes(self.evidence.proof.encode())
         if self.evidence.witness:
             (directory / "witness.smt2").write_bytes(self.evidence.witness.encode())
+        if self.restored:
+            ordered = directory / "restored"
+            ordered.mkdir()
+            (ordered / "rebuilt.dxbc").write_bytes(self.restored.bytecode)
+            if self.restored.evidence.smt2:
+                (ordered / "query.smt2").write_bytes(self.restored.evidence.smt2.encode())
+            if self.restored.evidence.proof:
+                (ordered / "z3.proof").write_bytes(self.restored.evidence.proof.encode())
 
 
 def _json(obj: object) -> bytes:
@@ -84,7 +101,9 @@ def _native() -> tuple[D3DCompiler, ShaderReflector]:
     return D3DCompiler(), ShaderReflector()
 
 
-def _check(source: Source, options: dict) -> tuple[bytes | None, Evidence, dict | None]:
+def _check(
+    source: Source, options: dict, restore_order: bool = False,
+) -> tuple[bytes | None, Evidence, dict | None, Restoration | None]:
     compiler, reflector = _native()
     shader = source.shader
     try:
@@ -97,13 +116,13 @@ def _check(source: Source, options: dict) -> tuple[bytes | None, Evidence, dict 
         })
     else:
         evidence = verify_bytecodes(source.original, rebuilt, reflector=reflector, **options)
-    evidence.record.update({
+    details = {
         **shader,
         "profile": PROFILES[shader["stage"]],
         "compiler_flags": variant_flags(shader),
         "source_sha256": hashlib.sha256(source.hlsl.encode()).hexdigest(),
-        "ordered_only": options["ordered_only"],
-    })
+    }
+    evidence.record.update(details, ordered_only=options["ordered_only"])
     if evidence.proof:
         evidence.record["proof_sha256"] = hashlib.sha256(evidence.proof.encode()).hexdigest()
     locations = None
@@ -113,16 +132,31 @@ def _check(source: Source, options: dict) -> tuple[bytes | None, Evidence, dict 
         from ..source_map import source_map
 
         locations = source_map(compiler, shader, source.hlsl, rebuilt, source.files)
-    return rebuilt, evidence, locations
+    restored = None
+    if restore_order and evidence.record["status"] == "conditional" and rebuilt is not None:
+        try:
+            restored = restore(
+                source.original, rebuilt, reflector=reflector, locations=locations,
+                timeout_ms=options["timeout_ms"], keep_proof=options["keep_proof"],
+                cross_check=options["cross_check"],
+            )
+        except Unsupported as error:
+            raise ToolchainError(f"{shader['selector']}: {error}") from error
+        restored.evidence.record.update(details, ordered_only=True)
+        evidence.record["restored"] = restored.evidence.record
+    return rebuilt, evidence, locations, restored
 
 
 def comparisons(
     sources: Iterable[Source], *, jobs: int = DEFAULT_WORKERS, timeout_ms: int = 5000,
     ordered_only: bool = False, keep_proof: bool = False, cross_check: bool = False,
+    restore_order: bool = False,
 ) -> Iterator[Comparison]:
     """Bound memory even for thousands of large, independent SSA graphs."""
     if jobs < 1 or timeout_ms < 1:
         raise ToolchainError("jobs and timeout must be positive")
+    if ordered_only and restore_order:
+        raise ToolchainError("--ordered-only checks raw FXC. Use --restore-order alone to check both.")
     if cross_check:
         require_cvc5()
     options = dict(
@@ -130,17 +164,32 @@ def comparisons(
     )
     if jobs == 1:
         for source in sources:
-            yield Comparison(source, *_check(source, options))
+            yield Comparison(source, *_check(source, options, restore_order))
         return
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         pending = deque()
         for source in sources:
-            pending.append((source, pool.submit(_check, source, options)))
+            pending.append((source, pool.submit(_check, source, options, restore_order)))
             if len(pending) >= 3 * jobs:
                 first, result = pending.popleft()
                 yield Comparison(first, *result.result())
         for first, result in pending:
             yield Comparison(first, *result.result())
+
+
+def summarize_restored(rows: list[dict]) -> dict:
+    """Keep the original classification even when a stronger backend is available."""
+    outputs = [row.get("restored", row) for row in rows]
+    changed = [row["operand_order"] for row in outputs if "operand_order" in row]
+    return {
+        "statuses": Counter(row["status"] for row in outputs),
+        "changed": len(changed),
+        "instructions": sum(len(plan["swaps"]) for plan in changed),
+        "splits": sum(plan["splits"] for plan in changed),
+        "obligations": sum(r.get("obligations", 0) for r in outputs),
+        "loops": sum(r.get("loops", 0) for r in outputs),
+        "cross_checked": sum(r.get("cross_check", {}).get("checked", False) for r in outputs),
+    }
 
 
 def summarize(rows: list[dict]) -> dict:
@@ -162,6 +211,7 @@ def summarize(rows: list[dict]) -> dict:
         "loops": sum(r.get("loops", 0) for r in rows),
         "cross_checked": sum(r.get("cross_check", {}).get("checked", False) for r in rows),
         "unresolved": sum(count for key, count in statuses.items() if key not in SUCCESS),
+        **({"restored": summarize_restored(rows)} if any("restored" in r for r in rows) else {}),
     }
 
 
@@ -182,6 +232,7 @@ def prove_corpus(
     keep_proof: bool = False, cross_check: bool = False,
     fp32: bool = False, original_cache: Path | None = None,
     rebuilt_cache: Path | None = None, require_all: bool = False,
+    restore_order: bool = False, restored_cache: Path | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     corpus = corpus.resolve()
@@ -214,9 +265,9 @@ def prove_corpus(
     if not seen:
         raise ToolchainError("no shaders match the selected sources and filters")
     manifest = json.loads((corpus / "manifest.json").read_bytes()) if (
-        original_cache or rebuilt_cache
+        original_cache or rebuilt_cache or restored_cache
     ) else {"shaders": records}
-    bindings = Bindings(seen, manifest, original_cache, rebuilt_cache, require_all)
+    bindings = Bindings(seen, manifest, original_cache, rebuilt_cache, require_all, restored_cache)
 
     def sources() -> Iterator[Source]:
         for name, matches in selected.items():
@@ -243,8 +294,9 @@ def prove_corpus(
         for item in comparisons(
             sources(), jobs=jobs, timeout_ms=timeout_ms,
             ordered_only=ordered_only, keep_proof=keep_proof, cross_check=cross_check,
+            restore_order=restore_order or restored_cache is not None,
         ):
-            bindings.check(item.source.shader, item.source.original, item.rebuilt)
+            item.bind(bindings)
             if dest:
                 item.write(dest)
             rows.append(item.evidence.record)

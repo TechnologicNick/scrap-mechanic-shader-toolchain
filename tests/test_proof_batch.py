@@ -4,6 +4,8 @@ import base64
 import gzip
 import hashlib
 import json
+import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -88,6 +90,37 @@ def test_recompile_both_variants_and_replay_saved_evidence(demo, tmp_path):
         prove_corpus(demo, evidence=dest)
     with pytest.raises(ToolchainError, match="already exists"):
         prove_corpus(demo, report=report)
+
+
+has_writer = bool(os.environ.get("SM_VKD3D_SHADER")) or Path("build/vkd3d/libvkd3d-shader-1.dll").exists()
+
+
+@pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")
+def test_restored_evidence_replays_both_claims_and_rejects_a_forged_plan(demo, tmp_path):
+    dest = tmp_path / "ordered"
+    result = prove_corpus(demo, jobs=1, evidence=dest, restore_order=True, keep_proof=True)
+    assert result["summary"]["statuses"] == {"dxbc-exact": 1, "conditional": 1}
+    ordered = result["summary"]["restored"]
+    assert ordered["instructions"] == 1 and ordered["splits"] == 0
+    assert ordered["statuses"] == {"dxbc-exact": 2}
+    row = result["shaders"][1]
+    restored = row["restored"]
+    assert restored["ordered_only"] and not row["ordered_only"]
+    assert restored["operand_order"]["fxc_sha256"] == row["rebuilt_sha256"]
+    assert restored["rebuilt_sha256"] == row["original_sha256"]
+    entry = dest / row["selector"][10:]
+    output = entry / "restored/rebuilt.dxbc"
+    assert output.read_bytes() == (entry / "original.dxbc").read_bytes()
+    assert replay(dest, jobs=1, corpus=demo)["summary"]["restored"] == ordered
+    restored["operand_order"]["swaps"][0][0] += 1
+    (entry / "result.json").write_text(json.dumps(row))
+    with pytest.raises(ToolchainError, match="restored proof or operand plan differs"):
+        replay(entry, jobs=1)
+    output.write_bytes((entry / "rebuilt.dxbc").read_bytes())
+    with pytest.raises(ToolchainError, match="SHA-256 mismatch"):
+        replay(entry, jobs=1)
+    with pytest.raises(ToolchainError, match="ordered-only"):
+        prove_corpus(demo, ordered_only=True, restore_order=True)
 
 
 def test_replay_viewer_download_and_stale_source(demo, tmp_path, monkeypatch, capsys):
@@ -301,6 +334,16 @@ def test_proof_and_replay_bind_to_both_cache_images_and_all_dispatch_metadata(de
     assert result["summary"]["packed_checked"] == result["summary"]["packed_chunks_exact"] == 2
     assert result["summary"]["rebuilt_cache_sha256"] == hashlib.sha256(rebuilt.read_bytes()).hexdigest()
     assert result["summary"]["complete_selection"]
+    with pytest.raises(ToolchainError, match="missing or unexpected restored"):
+        replay(dest, restored_cache=original, **options)
+    if has_writer:
+        ordered = tmp_path / "ordered"
+        proof = prove_corpus(demo, restored_cache=original, evidence=ordered, **options)
+        assert proof["summary"]["restored_packed_matches_original"] == 2
+        fresh = replay(ordered, restored_cache=original, **options)
+        assert fresh["restored_packing"] == proof["restored_packing"]
+        with pytest.raises(ToolchainError, match="packing changed DXBC"):
+            replay(ordered, restored_cache=rebuilt, **options)
     first = rows[0]["selector"]
     assert not replay(dest, selector=first, **options)["summary"]["complete_selection"]
     with pytest.raises(ToolchainError, match="selected 1 of 2"):

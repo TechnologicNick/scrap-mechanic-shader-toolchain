@@ -163,6 +163,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--ordered-only", action="store_true",
         help="disable floating-point operand symmetry (memory order is always checked)",
     )
+    prove.add_argument(
+        "--restore-order", action="store_true",
+        help="also emit and strictly verify operand-reordered DXBC for conditional results",
+    )
     prove.add_argument("--report", type=Path, help="write all results to a new JSON file")
     prove.add_argument(
         "--evidence", type=Path, metavar="DIR",
@@ -189,6 +193,9 @@ def build_parser() -> argparse.ArgumentParser:
         )
         checker.add_argument(
             "--rebuilt-cache", type=Path, help="check the packed shaders and all cache dispatch metadata",
+        )
+        checker.add_argument(
+            "--restored-cache", type=Path, help="bind the separately verified ordered output to a cache",
         )
         checker.add_argument(
             "--require-all", action="store_true", help="require every key from the reference corpus or cache",
@@ -357,7 +364,8 @@ def main() -> int:
             from .proof.batch import prove_corpus
 
             cache_options = dict(
-                original_cache=args.original_cache, rebuilt_cache=args.rebuilt_cache, require_all=args.require_all,
+                original_cache=args.original_cache, rebuilt_cache=args.rebuilt_cache,
+                restored_cache=args.restored_cache, require_all=args.require_all,
             )
 
             def progress(done: int, total: int) -> None:
@@ -383,16 +391,17 @@ def main() -> int:
                     args.corpus, modules=args.module, stage=args.stage, selector=args.selector,
                     required_defines=args.define, excluded_defines=args.without,
                     library=args.library, shared=args.shared, jobs=args.jobs, timeout_ms=args.timeout_ms,
-                    ordered_only=args.ordered_only, keep_proof=args.proof_tree, report=args.report,
+                    ordered_only=args.ordered_only, restore_order=args.restore_order,
+                    keep_proof=args.proof_tree, report=args.report,
                     evidence=args.evidence, progress=progress, cross_check=args.cvc5, fp32=args.fp32,
                     **cache_options,
                 )
             summary = result["summary"]
             if summary["variants"] == 1 and args.command == "prove":
                 display = dict(result["shaders"][0])
-                if args.rebuilt_cache or args.original_cache:
+                if args.rebuilt_cache or args.original_cache or args.restored_cache:
                     display["artifacts"] = {
-                        k: v for k, v in summary.items() if "cache" in k or k.startswith("packed")
+                        k: v for k, v in summary.items() if "cache" in k or "packed" in k
                     }
                 if "fp32" in summary:
                     display["fp32"] = summary["fp32"]
