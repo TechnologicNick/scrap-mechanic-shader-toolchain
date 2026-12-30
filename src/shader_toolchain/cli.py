@@ -258,6 +258,15 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--harness", type=Path)
     probe.add_argument("--evidence", type=Path, help="save shaders, proofs and raw words in a new directory")
     probe.add_argument("--cvc5", action="store_true", help="also check the conditional proofs with cvc5")
+    glass = commands.add_parser(
+        "probe-glass", help="measure a final max operand swap on a real main_part glass pixel shader",
+    )
+    glass.add_argument("corpus", type=Path)
+    glass.add_argument("--selector", help="glass variant with a final alpha swap (default EC21452B378AE81B)")
+    glass.add_argument("--device", choices=("hardware", "warp", "both"), default="both")
+    glass.add_argument("--harness", type=Path)
+    glass.add_argument("--evidence", type=Path, help="save proofs, binaries and draw captures in a new directory")
+    glass.add_argument("--cvc5", action="store_true", help="check both proofs with cvc5")
     fuzz_parser = commands.add_parser(
         "gpu-fuzz", help="differentially fuzz exact and semantic shaders on D3D11"
     )
@@ -401,6 +410,20 @@ def main() -> int:
             )
             print(json.dumps(summary, indent=2, sort_keys=True))
             return 0
+        if args.command == "probe-glass":
+            from .glass_probe import EXAMPLE, probe_glass
+
+            result = probe_glass(
+                args.corpus, selector=args.selector or EXAMPLE, evidence=args.evidence,
+                device=args.device, harness=args.harness, cross_check=args.cvc5,
+            )
+            summary = {k: v for k, v in result.items() if k != "devices"}
+            summary["devices"] = {
+                name: {k: v for k, v in row.items() if k != "cases"}
+                for name, row in result["devices"].items()
+            }
+            print(json.dumps(summary, indent=2))
+            return 2 if any(d["differences"]["restored"] for d in result["devices"].values()) else 0
         if args.command == "probe-fp32":
             from .fp_probe import probe_fp32
 

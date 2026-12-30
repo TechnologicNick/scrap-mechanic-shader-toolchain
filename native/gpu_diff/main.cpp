@@ -13,6 +13,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -128,6 +129,7 @@ struct Options {
     std::filesystem::path candidate;
     std::filesystem::path failure_dir;
     std::filesystem::path capture_dir;
+    std::optional<uint32_t> glass_alpha_word;
     uint32_t width = 64;
     uint32_t height = 64;
     uint32_t dispatch_width = 0;
@@ -421,6 +423,10 @@ Options parse_options(int argc, char** argv) {
             options.failure_dir = std::filesystem::u8path(value());
         } else if (name == "--capture-dir") {
             options.capture_dir = std::filesystem::u8path(value());
+        } else if (name == "--glass-alpha-word") {
+            const auto bits = parse_u64(value());
+            if (bits > UINT32_MAX) throw std::runtime_error("expected a 32-bit alpha word");
+            options.glass_alpha_word = static_cast<uint32_t>(bits);
         } else if (name == "--width") {
             options.width = static_cast<uint32_t>(parse_u64(value()));
         } else if (name == "--height") {
@@ -649,7 +655,16 @@ Options parse_options(int argc, char** argv) {
         throw std::runtime_error("--driver-defaults only applies to hardware");
     }
     if (options.device_info) return options;
-    if (!options.capture_dir.empty() &&
+    if (options.glass_alpha_word) {
+        if (options.stage != ShaderStage::pixel || options.fixture != "mesh-material"
+            || options.cases != 1 || options.capture_dir.empty()
+            || std::none_of(options.textures.begin(), options.textures.end(),
+                [](const auto& t) { return t.slot == 15 && t.kind == TextureKind::two_d; })
+            || std::none_of(options.constant_buffers.begin(), options.constant_buffers.end(),
+                [](const auto& c) { return c.slot == 0 && c.profile == ConstantProfile::material; })) {
+            throw std::runtime_error("glass capture requires a single mesh-material pixel case with t15 and b0");
+        }
+    } else if (!options.capture_dir.empty() &&
         (options.cases != 1 || options.stage != ShaderStage::compute)) {
         throw std::runtime_error("--capture-dir requires a single compute case");
     }
@@ -822,6 +837,9 @@ std::string feature_level_name(D3D_FEATURE_LEVEL level) {
 #include "compute_fixture.h"
 #include "smaa_fixture.h"
 
+template <typename T>
+void write_raw(const std::filesystem::path& path, const std::vector<T>& values);
+
 class Runner {
 public:
     explicit Runner(const Options& options) : options_(options) {
@@ -907,8 +925,14 @@ public:
 
     void update_constants(uint32_t case_index) {
         for (size_t index = 0; index < options_.constant_buffers.size(); ++index) {
-            const auto constants = constant_values(
+            auto constants = constant_values(
                 options_.constant_buffers[index], case_index);
+            if (options_.glass_alpha_word && options_.constant_buffers[index].slot == 0) {
+                // Force zero on part of the saturated opacity range for both faces.
+                constants[0] = constants[1] = -1.0f;
+                write_raw(options_.capture_dir / "cb0.bin",
+                          std::vector<float>(constants.begin(), constants.end()));
+            }
             context_->UpdateSubresource(
                 constant_buffers_[index].Get(),
                 0,
@@ -2122,6 +2146,9 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (options.stage == ShaderStage::vertex) return run_vertex_cases(options, runner);
+        if (!options.capture_dir.empty() && !std::filesystem::create_directory(options.capture_dir)) {
+            throw std::runtime_error("capture directory already exists");
+        }
         SplitMix64 random{options.seed};
         std::vector<std::vector<float>> inputs(
             options.textures.size());
@@ -2255,6 +2282,14 @@ int main(int argc, char** argv) {
                         inputs[resource][component + 3] = inputs[resource][component];
                     }
                 }
+                if (options.glass_alpha_word && texture.slot == 15) {
+                    // Copy exact source bits, including signed zero and subnormals.
+                    auto& pixels = inputs[resource];
+                    for (size_t i = 3; i < pixels.size(); i += 4) {
+                        std::memcpy(&pixels[i], &*options.glass_alpha_word, sizeof(float));
+                    }
+                    write_raw(options.capture_dir / "t15.bin", pixels);
+                }
                 runner.update_input(resource, inputs[resource]);
             }
             for (size_t resource = 0; resource < structured_inputs.size(); ++resource) {
@@ -2346,9 +2381,6 @@ int main(int argc, char** argv) {
             runner.update_constants(index);
             const auto [baseline, candidate] = runner.render_pair(index);
             if (!options.capture_dir.empty()) {
-                if (!std::filesystem::create_directory(options.capture_dir)) {
-                    throw std::runtime_error("capture directory already exists");
-                }
                 write_raw(options.capture_dir / "baseline.bin", baseline);
                 write_raw(options.capture_dir / "candidate.bin", candidate);
             }

@@ -879,7 +879,7 @@ def structured_buffers_argument(bindings: list[dict[str, Any]]) -> str:
     )
 
 
-def _invoke_harness(
+def invoke_harness(
     harness: Path,
     vertex: Path | None,
     baseline: Path,
@@ -915,6 +915,8 @@ def _invoke_harness(
     driver_defaults: bool,
     bitwise: bool,
     fixture: str,
+    capture_dir: Path | None = None,
+    glass_alpha_word: int | None = None,
 ) -> dict[str, Any]:
     command = [
         str(harness),
@@ -986,6 +988,10 @@ def _invoke_harness(
         command.extend(("--vertex", str(vertex)))
     if failure_dir is not None:
         command.extend(("--failure-dir", str(failure_dir)))
+    if capture_dir is not None:
+        command.extend(("--capture-dir", str(capture_dir)))
+    if glass_alpha_word is not None:
+        command.extend(("--glass-alpha-word", hex(glass_alpha_word)))
     if warp:
         command.append("--warp")
     if driver_defaults:
@@ -1297,7 +1303,7 @@ def fuzz_semantic_shader(
             bitwise=bitwise,
             fixture=fixture,
         )
-        control = _invoke_harness(
+        control = invoke_harness(
             harness_path, vertex_path, baseline_path, baseline_path,
             cases=min(cases, 8), absolute_tolerance=0.0, relative_tolerance=0.0,
             ulp_tolerance=0, failure_dir=None, **shared,
@@ -1307,7 +1313,7 @@ def fuzz_semantic_shader(
                 f"GPU control run exceeded its tolerance on the original shader "
                 f"at case {control.get('failed_case')}, replay={control.get('replay')}"
             )
-        comparison = _invoke_harness(
+        comparison = invoke_harness(
             harness_path, vertex_path, baseline_path, candidate_path,
             cases=cases,
             absolute_tolerance=absolute_tolerance,

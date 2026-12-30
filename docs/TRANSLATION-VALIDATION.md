@@ -417,6 +417,54 @@ variant's **Evidence** panel also lists the measured operations it uses. The
 separate `fp32-probes.zip` holds all the probes. Generating the viewer without
 this option needs no D3D11 device.
 
+### A counterexample on a game shader
+
+The transparent glass pixel shader `main_part` / `EC21452B378AE81B`
+uses `max(frame.a, alpha)` for the alpha of two render targets. FXC
+reversed the arguments of that instruction at program DWORD 5589.
+Swapping the arguments in the HLSL produced exactly the same raw FXC
+bytes across all 327 transparent glass variants we tried.
+
+The [glass probe](../src/shader_toolchain/glass_probe.py) compares four
+programs against the original on the same 8×8 draw. It runs the original
+against itself first. Then it tests raw FXC, FXC with **only this max**
+swapped back, and the fully restored program. The diagnostic pair must
+decode identically except for those two inputs. The full restoration has
+its own ordered proof. The one-instruction diagnostic has no such claim.
+
+The fixture sets both face transparency constants in `CB_GLASS` to −1.
+That makes some saturated opacities +0. The base mip of `tFrame` has the
+same alpha word at every texel. We test the usual linear mirror sampler at
+s11, then use a point mirror sampler so a signed zero can survive sampling.
+The [Direct3D floating-point rules](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
+allow implementation-dependent handling of these inputs.
+
+On WARP the point samples with alpha `0x80000000` and `0x80000001`
+each produced **eight different words** in raw FXC. In both tests the
+game returned +0 and raw FXC returned −0 at pixels (7,5), (7,6), (6,7)
+and (7,7) in the W channels of both targets. Changing only that last
+`max` eliminated the differences. Fully restored DXBC also matched.
+The other three alpha inputs (+0, the smallest positive subnormal and
+0.5), the linear sampler runs and the RTX 5090 runs all matched.
+This refutes unconditional bitwise equivalence of the raw pair across
+all sampler states on that device. The inputs are synthetic. It does
+not demonstrate a visible error in the game or on the nominal sampler.
+
+```powershell
+.\scripts\build-gpu-harness.ps1
+.\scripts\get-dxbc-writer.ps1
+uv run --extra cvc5 sm-shaders probe-glass output --cvc5 --evidence build\glass
+uv run --extra cvc5 sm-shaders replay build\glass\proof --corpus output --cvc5
+```
+
+`glass.json` includes the bytecode hashes and both 8×8 alpha planes.
+Each draw also saves the actual constant and texture inputs, the two full
+RGBA32F render targets and the runner's verdict. Captures are target-major,
+then row-major, with little-endian 32-bit words. The probe checks every
+word and requires a stable repeat of each difference. The command exits
+2 for differences on the fully restored program. Raw differences are
+measurements, so their presence alone does not fail this test.
+
 ### 6. Check and reproduce the refutations
 
 [Z3](../src/shader_toolchain/proof/solver.py) checks the quantifier-free

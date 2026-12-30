@@ -1,0 +1,192 @@
+"""Replay a real glass shader at a sensitive floating-point operand swap.
+
+The diagnostic binary changes only the last max in raw FXC. The separate
+restored candidate must have passed the full ordered validator. No measured
+values are used in either proof.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+
+from . import dxbc, operand_order
+from .gpu_fuzz import invoke_harness, texture_inputs
+from .material_fixture import material_vertex
+from .proof.batch import prove_corpus
+from .proof.tokens import decode
+from .publish import publish_new
+from .reconstruct import ToolchainError, repository_root
+from .reflect import check_stage_linkage
+from .sbc import D3DCompiler
+
+
+EXAMPLE = "EC21452B378AE81B"
+_SEED = 0x534D5F5348415245
+# Include ordinary and signed zeros, two subnormals and a positive control.
+_WORDS = (0x80000000, 0, 1, 0x80000001, 0x3F000000)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _isolate(fxc: bytes, plan: list[list[int]]) -> tuple[bytes, int]:
+    """Independently decode both programs and require one plain scalar swap."""
+    if not plan:
+        raise ToolchainError("the glass probe needs a final alpha max swap")
+    offset, mask = plan[-1]
+    left = decode(dxbc.parse(fxc))
+    op = next((x for x in left.body if x.offset == offset), None)
+    if not op or op.name != "max" or op.args[0].lanes != (3,) or mask != 8:
+        raise ToolchainError("last restored instruction is not the expected scalar max")
+    dst, a, b = op.args
+    if dst.slot != "o0":
+        following = left.body[left.body.index(op) + 1:]
+        if (not following or following[0].name != "mov"
+                or following[0].args[0].slot != "o0" or following[0].args[0].lanes != (3,)
+                or following[0].args[1].slot != dst.slot or following[0].args[1].lanes[-1] != 3):
+            raise ToolchainError("the max does not feed SV_Target0.w directly")
+    changed = operand_order.apply(fxc, ((offset, mask),)).bytecode
+    right = decode(dxbc.parse(changed))
+    expected = replace(op, args=(dst, b, a))
+    if a == b or replace(left, body=[expected if x is op else x for x in left.body]) != right:
+        raise ToolchainError("diagnostic binary changed more than one max operand pair")
+    return changed, offset
+
+
+def _check_capture(directory: Path, report: dict, device: str, filtering: str, word: int) -> tuple:
+    """Check all 512 words against the harness verdict, including NaN and zero bits."""
+    names = ("cb0", "t15", "baseline", "candidate")
+    raw = [(directory / (name + ".bin")).read_bytes() for name in names]
+    constants, frame, a, b = raw
+    if (len(constants) != 65536 or constants[:8] != struct.pack("<ff", -1.0, -1.0)
+            or len(frame) != 8 * 8 * 16 or any(v != word for v, in struct.iter_unpack("<12xI", frame))):
+        raise ToolchainError("glass constant or frame input differs from the requested bits")
+    if len(a) != len(b) or len(a) != 512 * 4:
+        raise ToolchainError("incomplete glass render targets")
+    left, right = struct.unpack("<512I", a), struct.unpack("<512I", b)
+    diff = sum(x != y for x, y in zip(left, right, strict=True))
+    filters = [s["filter"] for s in report["samplers"] if s["slot"] == 11]
+    if (not report["bitwise"] or report["driver"] != device or report["stage"] != "pixel"
+            or report["seed"] != _SEED or report["tested_cases"] != 1
+            or (report["width"], report["height"], report["output_targets"]) != (8, 8, 2)
+            or report["compared_values"] != len(left) or report["exact_values"] != len(left) - diff
+            or report["passed"] != (diff == 0) or filters != [filtering]):
+        raise ToolchainError("glass comparison does not match the device readback")
+    if diff:
+        replay = report["replay"]
+        if (replay["baseline_changed_values"] or replay["candidate_changed_values"]
+                or replay["pair_differing_values"] != diff):
+            raise ToolchainError("glass difference did not reproduce on the same inputs")
+    hashes = dict(zip(names, map(_sha, raw), strict=True))
+    return hashes, left, right
+
+
+def _measure(root: Path, harness: Path, execution: dict, paths: dict, name: str) -> dict:
+    device = {"cases": [], "differences": {side: 0 for side in paths if side != "original"}}
+    for sampling in ("linear", "point"):
+        samplers = [dict(s, filter=sampling) if s["slot"] == 11 else s for s in execution["samplers"]]
+        for word in _WORDS:
+            case = {"filter": sampling, "frame_alpha": word, "captures": {}, "alpha": {}}
+            for side, program in paths.items():
+                target = root / name / f"{sampling}-{word:08x}" / side
+                target.parent.mkdir(parents=True, exist_ok=True)
+                report = invoke_harness(
+                    harness, root / "vertex.dxbc", paths["original"], program, cases=1, seed=_SEED,
+                    width=8, height=8, dispatch_width=8, dispatch_height=8, shader_stage="pixel",
+                    textures=texture_inputs(execution, 8, 8), constant_buffers=execution["constant_buffers"],
+                    samplers=samplers, smooth_texture_slots=execution["smooth_texture_slots"],
+                    monochrome_texture_slots=[], structured_inputs=execution["structured_inputs"],
+                    structured_output_elements=0, structured_output_stride=4, structured_outputs=[],
+                    output_kind="color", output_components=4, output_targets=2,
+                    output_target_components=[4, 4], texture_outputs=True, thread_group=[1, 1, 1],
+                    warp=name == "warp", driver_defaults=False, bitwise=True, absolute_tolerance=0,
+                    relative_tolerance=0, ulp_tolerance=0, fixture="mesh-material", failure_dir=None,
+                    capture_dir=target, glass_alpha_word=word,
+                )
+                hashes, left, right = _check_capture(target, report, name, sampling, word)
+                for key in ("adapter", "device_flags", "feature_level"):
+                    if device.setdefault(key, report[key]) != report[key]:
+                        raise ToolchainError("glass probe device changed between draws")
+                if side == "original" and left != right:
+                    raise ToolchainError("glass control draw was unstable")
+                for key in ("cb0", "t15", "baseline"):
+                    if case.setdefault(key, hashes[key]) != hashes[key]:
+                        raise ToolchainError(f"{key} changed between glass draws")
+                (target / "report.json").write_bytes((json.dumps(report, indent=2) + "\n").encode())
+                diff = len(left) - report["exact_values"]
+                if side != "original":
+                    device["differences"][side] += diff
+                case["captures"][side] = {
+                    "candidate_sha256": hashes["candidate"], "different": diff,
+                    "alpha_different": sum(x != y for x, y in zip(left[3::4], right[3::4], strict=True)),
+                }
+                # Target-major order, 8×8 RGBA32F. Keep the two W channels
+                # for the offline viewer. All channels remain in the archive.
+                case["alpha"][side] = list(right[3::4])
+            device["cases"].append(case)
+    return device
+
+
+def probe_glass(
+    corpus: Path, *, selector: str = EXAMPLE, device: str = "both", harness: Path | None = None,
+    evidence: Path | None = None, cross_check: bool = False,
+) -> dict:
+    if device not in ("hardware", "warp", "both"):
+        raise ValueError(f"unknown D3D11 device {device}")
+    harness = harness or repository_root() / "build/gpu_diff/sm-gpu-diff.exe"
+    if not harness.is_file():
+        raise ToolchainError(r"Build the GPU harness with .\scripts\build-gpu-harness.ps1 first")
+    if evidence:
+        if evidence.exists() or evidence.is_symlink() or evidence.resolve().is_relative_to(corpus.resolve()):
+            raise ToolchainError("glass evidence needs a new directory outside the corpus")
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+    key = selector.upper().removeprefix("SM_SHADER_")
+    rows = json.loads((corpus / "manifest.json").read_bytes())["shaders"]
+    row = next((s for s in rows if s["selector"] == "SM_SHADER_" + key), None)
+    fixture = row.get("semantic_execution", {}) if row else {}
+    if (not row or row["source_name"] != "main_part" or row["stage"] != "pixel"
+            or not {"PS_GLASS", "PS_PERM_TRANSPARANT_SURFACE"}.issubset(row["defines"])
+            or fixture.get("fixture") != "mesh-material" or fixture.get("output_target_components") != [4, 4]
+            or fixture.get("width") != 8 or fixture.get("height") != 8
+            or {"slot": 0, "profile": "material"} not in fixture.get("constant_buffers", [])
+            or 15 not in fixture.get("texture_slots", [])
+            or not any(s["slot"] == 11 and s["filter"] == "linear" for s in fixture.get("samplers", []))):
+        raise ToolchainError("glass probe requires a transparent main_part glass pixel shader")
+    with tempfile.TemporaryDirectory(dir=evidence.parent if evidence else None) as temp:
+        root = Path(temp) / "glass"
+        result = prove_corpus(
+            corpus, selector=key, shared=corpus / "semantic", jobs=1, cross_check=cross_check,
+            restore_order=True, evidence=root / "proof",
+        )
+        proof = result["shaders"][0]
+        if (proof["status"] != "conditional" or "restored" not in proof
+                or proof["restored"]["assumptions"] or "symmetric-max" not in proof["assumptions"]):
+            raise ToolchainError("expected an ordered proof and a raw max symmetry premise")
+        source = root / "proof" / key
+        paths = {
+            "original": source / "original.dxbc", "fxc": source / "rebuilt.dxbc",
+            "isolated": root / "last-max.dxbc", "restored": source / "restored/rebuilt.dxbc",
+        }
+        trial, offset = _isolate(paths["fxc"].read_bytes(), proof["restored"]["operand_order"]["swaps"])
+        paths["isolated"].write_bytes(trial)
+        vertex = material_vertex(D3DCompiler(), row["defines"], "main_part")
+        (root / "vertex.dxbc").write_bytes(vertex)
+        for file in paths.values():
+            check_stage_linkage(vertex, file.read_bytes())
+        devices = ("hardware", "warp") if device == "both" else (device,)
+        report = {
+            "format_version": 1, "selector": row["selector"], "offset": offset,
+            "seed": hex(_SEED), "harness_sha256": _sha(harness.read_bytes()),
+            "vertex_sha256": _sha(vertex), "programs": {k: _sha(f.read_bytes()) for k, f in paths.items()},
+            "devices": {d: _measure(root, harness, fixture, paths, d) for d in devices},
+        }
+        if evidence:
+            (root / "glass.json").write_bytes((json.dumps(report, indent=2) + "\n").encode())
+            publish_new(root, evidence)
+        return report
