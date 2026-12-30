@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..hlsl import SharedModule
+from ..progress import Progress
 from ..reconstruct import ToolchainError
 from ..sbc import D3DCompiler
 
@@ -23,7 +24,10 @@ def snapshot_module(root: Path, module: SharedModule) -> None:
             file.write_bytes(text.encode())
 
 
-def check_shared(root: Path, records: list[dict], jobs: int) -> dict[str, dict[str, str]]:
+def check_shared(
+    root: Path, records: list[dict], jobs: int, *, progress: Progress | None = None,
+    phase: str = "verified shared HLSL",
+) -> dict[str, dict[str, str]]:
     """Check the exact FXC input to the existing proofs, before operand restoration.
 
     Directly compile the entry points with the supplied feature guards and
@@ -55,4 +59,9 @@ def check_shared(root: Path, records: list[dict], jobs: int) -> dict[str, dict[s
         return key, {"source_sha256": hashlib.sha256(source.encode()).hexdigest(), "rebuilt_sha256": digest}
 
     with ThreadPoolExecutor(max_workers=min(jobs, len(records))) as pool:
-        return dict(pool.map(compare, records))
+        verified = {}
+        for key, hashes in pool.map(compare, records):
+            verified[key] = hashes
+            if progress:
+                progress(phase, len(verified), len(records))
+        return verified

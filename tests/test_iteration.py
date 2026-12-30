@@ -244,7 +244,7 @@ def test_inactive_edits_preserve_specialization(demo, tmp_path):
     assert changed["summary"]["statuses"] == prove_corpus(demo, jobs=1)["summary"]["statuses"]
 
 
-def test_release_is_fresh_and_requires_both_devices(demo, tmp_path, monkeypatch):
+def test_release_is_fresh_and_requires_both_devices(demo, tmp_path, monkeypatch, capsys):
     import json
     import shutil
     from shader_toolchain import release
@@ -274,6 +274,9 @@ def test_release_is_fresh_and_requires_both_devices(demo, tmp_path, monkeypatch)
     monkeypatch.setattr(release, "test_devices", devices)
     assert release.release(args) == 0
     report = json.loads((target / "release.json").read_bytes())
+    output = capsys.readouterr()
+    assert json.loads(output.out) == report["summary"]
+    assert "generated DXBC diffs 2/2" in output.err
     assert report["summary"]["matched_shared"] == len(report["shared"]) == 2
     assert report["summary"]["independent"]["checkedDisplay"] == 2
     assert (target / "sources.zip").is_file()

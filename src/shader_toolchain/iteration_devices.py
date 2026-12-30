@@ -10,6 +10,7 @@ from pathlib import Path
 from .artifacts import digest, key
 from .gpu_fuzz import fuzz_semantic_shader, select_fuzz_shader
 from .hlsl import SharedModule, resolve_local_includes
+from .progress import Progress
 from .proof.batch import Source
 from .proof.solver import SUCCESS
 from .reconstruct import ToolchainError, repository_root
@@ -33,7 +34,8 @@ def _identity(harness: Path, warp: bool) -> dict:
     return info
 
 
-def test_devices(store, corpus, manifest, rows, versions, device, cases, shared, preview, semantic):
+def test_devices(store, corpus, manifest, rows, versions, device, cases, shared, preview, semantic,
+                 progress: Progress | None = None):
     harness = repository_root() / "build/gpu_diff/sm-gpu-diff.exe"
     if not harness.is_file():
         raise ToolchainError("run scripts/build-gpu-harness.ps1 to enable device checks")
@@ -43,6 +45,7 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
                       (Path(__file__).parent / "recipes/assets").glob("*_fixture.hlsl")})
     summary = Counter()
     devices = ["warp", "hardware"] if device == "both" else [device]
+    total = len(devices) * (len(rows) + sum("restored" in row for row in rows))
     identities = {name: _identity(harness, name == "warp") for name in devices}
     exported = {}
     if preview:
@@ -107,6 +110,8 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
             if not result["passed"]:
                 summary["failed"] += 1
             primary[field][name] = {"cached": hit, "comparison": result}
+            if progress:
+                progress("compared on devices", summary["hits"] + summary["executed"], total)
     return {**summary, "cases": cases, "seed": SEED, "adapters": identities}
 
 

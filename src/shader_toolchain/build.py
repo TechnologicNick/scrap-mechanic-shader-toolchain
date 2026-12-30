@@ -22,6 +22,7 @@ from .hlsl import (
     module_variants,
 )
 from .library import SharedLibrary, open_library
+from .progress import Progress
 from .reconstruct import ToolchainError, verify_output
 from .reflect import ShaderReflector
 from .sbc import D3DCompiler, PROFILES, lz4_compress_literals
@@ -199,6 +200,7 @@ def build_cache(
     library: Path | None = None,
     shared: Path | None = None,
     progress: Callable[[int, int], None] | None = None,
+    validation_progress: Progress | None = None,
 ) -> dict[str, Any]:
     """Losslessly rebuild a corpus, compiling only meaningfully edited branches."""
     report_path = output.with_suffix(output.suffix + ".build.json")
@@ -417,6 +419,8 @@ def build_cache(
             for index, (final, proof) in enumerate(results):
                 compiled_bytecodes[index] = final
                 completed_records[index].update(proof)
+                if validation_progress:
+                    validation_progress("verified operand order", index + 1, len(shaders))
 
     compiler = D3DCompiler()
     bundle, passes = _pack(compiler, shaders, compiled_bytecodes, original_layouts)

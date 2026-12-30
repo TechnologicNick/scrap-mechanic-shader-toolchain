@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 from .artifacts import digest
 from .export import archive_sources, export_library
 from .iteration_devices import test_devices
+from .progress import report_progress
 from .publish import publish_new
 from .reconstruct import ToolchainError, output_digest
 
@@ -39,10 +41,10 @@ def release(args):
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         root = Path(temp) / "release"
         viewer = root / "library"
-        print("Compiling and checking the exported HLSL with both solvers", flush=True)
+        print("Compiling and checking the exported HLSL with both solvers", file=sys.stderr, flush=True)
         export_library(corpus, viewer, modules=args.modules, viewer=True,
                        jobs=args.jobs, cross_check=True, fp32=True, restore_order=args.restore_order,
-                       verify_shared=True)
+                       verify_shared=True, progress=report_progress)
         report = json.loads((viewer / "proofs.json").read_bytes())
         rows = report["shaders"]
         if (len(rows) != len(selected)
@@ -53,6 +55,7 @@ def release(args):
         changed = sum("restored" in row for row in rows)
         if args.restore_order and changed != report["summary"]["statuses"].get("conditional", 0):
             raise ToolchainError("some shaders still depend on operand swaps")
+        print("Rechecking DXBC and source files with Node.js", file=sys.stderr, flush=True)
         independent = subprocess.run(
             [node, str(viewer / "_reader/check-library.js"),
              "--corpus", str(corpus), "--shared", str(corpus / "semantic"),
@@ -67,7 +70,7 @@ def release(args):
                 or checked["matchedCorpus"] != len(rows) or checked["checkedDisplay"] != len(rows)
                 or args.restore_order and (checked["conditional"] or checked["restored"] != changed)):
             raise ToolchainError("independent checker left open obligations")
-        print("Checking both archived source trees against the verified FXC output", flush=True)
+        print("Checking both archived source trees against the verified FXC output", file=sys.stderr, flush=True)
         shared = report["shared"]
         archive = archive_sources(corpus, root / "sources.zip", modules=args.modules, standalone=True)
         with zipfile.ZipFile(root / "sources.zip") as packed:
@@ -82,9 +85,9 @@ def release(args):
                 for path in (row["source"], row["bindings"], *row["libraries"]):
                     if packed.read("standalone/" + path) != (viewer / path).read_bytes():
                         raise ToolchainError(f"{path} differs from the validated viewer")
-        print(f"Testing {len(rows) + changed} programs on hardware and WARP", flush=True)
+        print(f"Testing {len(rows) + changed} programs on hardware and WARP", file=sys.stderr, flush=True)
         devices = test_devices(None, corpus, manifest, rows, None, "both", args.cases,
-                               None, viewer, None)
+                               None, viewer, None, report_progress)
         if devices.get("failed") or devices.get("executed") != 2 * (len(rows) + changed):
             raise ToolchainError("incomplete or failed release device comparisons")
         if original != output_digest(corpus / "semantic") or manifest != json.loads(

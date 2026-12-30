@@ -13,6 +13,7 @@ from .export import archive_sources, export_library
 from .gpu_fuzz import fuzz_semantic_shader, select_fuzz_shader
 from .library import open_library
 from .materialize import filter_semantic_records, materialize_semantic_variant, semantic_records
+from .progress import report_progress
 from .reconstruct import ToolchainError, reconstruct, verify_output
 from .sbc import FormatError
 
@@ -335,7 +336,7 @@ def main() -> int:
                 jobs=args.jobs, cross_check=args.cvc5, fp32=args.fp32, probe_device=args.probe_fp32,
                 restore_order=args.restore_order, verify_shared=args.verify_shared, original_cache=args.original_cache,
                 rebuilt_cache=args.rebuilt_cache, restored_cache=args.restored_cache,
-                require_all=args.require_all,
+                require_all=args.require_all, progress=report_progress,
             )
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0
@@ -387,6 +388,7 @@ def main() -> int:
                 progress=lambda completed, total: print(
                     f"compiled {completed}/{total}", file=sys.stderr
                 ),
+                validation_progress=report_progress,
             )
             print(json.dumps(summary, indent=2, sort_keys=True))
             return 0
@@ -425,8 +427,7 @@ def main() -> int:
             )
 
             def progress(done: int, total: int) -> None:
-                if total > 1 and (done % 100 == 0 or done == total):
-                    print(f"checked {done}/{total}", file=sys.stderr)
+                report_progress("checked", done, total)
 
             if args.command == "replay":
                 from .proof.replay import replay
@@ -435,6 +436,7 @@ def main() -> int:
                 result = replay(
                     args.evidence, corpus=args.corpus, selector=args.selector, jobs=args.jobs, shared=args.shared,
                     timeout_ms=args.timeout_ms, cross_check=args.cvc5, fp32=args.fp32, progress=progress,
+                    shared_progress=report_progress,
                     **cache_options,
                 )
                 if args.report:

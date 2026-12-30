@@ -14,6 +14,7 @@ from pathlib import Path
 from .compare import normalized_assembly
 from .features import specialize_features
 from .hlsl import FEATURE_MARKER, LOCAL_INCLUDE, SharedModule
+from .progress import Progress
 from .proof.batch import DEFAULT_WORKERS, comparisons, summarize
 from .proof.bindings import Bindings
 from .proof.shared import check_shared, snapshot_module
@@ -158,6 +159,7 @@ def write_viewer(
     cross_check: bool = False, fp32: bool = False,
     probe_device: str | None = None, restore_order: bool = False,
     bindings: Bindings | None = None, verify_shared: bool = False,
+    progress: Progress | None = None,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
     originals, groups, sources, laws = prepare_viewer(
@@ -169,14 +171,16 @@ def write_viewer(
         sources, jobs=min(jobs, len(rows)), cross_check=cross_check, restore_order=restore_order,
     )) as results:
         return _publish(corpus, root, originals, groups, results, laws, bindings=bindings,
-                        shared_jobs=jobs if verify_shared else None)
+                        shared_jobs=jobs if verify_shared else None, progress=progress)
 
 
-def _bind_shared(root: Path, report: dict, catalog: list[dict], jobs: int) -> None:
+def _bind_shared(
+    root: Path, report: dict, catalog: list[dict], jobs: int, progress: Progress | None = None,
+) -> None:
     """Connect the shared tab to the very same binary proofs as the standalone tab."""
     if report["summary"]["unresolved"]:
         raise ToolchainError("shared verification needs successful standalone proofs")
-    verified = check_shared(root / "shared", report["shaders"], jobs)
+    verified = check_shared(root / "shared", report["shaders"], jobs, progress=progress)
     for row in catalog:
         row["sharedInput"] = verified[row["selector"]]["source_sha256"]
     report["shared"] = verified
@@ -185,11 +189,12 @@ def _bind_shared(root: Path, report: dict, catalog: list[dict], jobs: int) -> No
 
 def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None,
              cached_diff=None, semantic=None, *, bindings: Bindings | None = None,
-             shared_jobs: int | None = None) -> dict:
+             shared_jobs: int | None = None, progress: Progress | None = None) -> dict:
     data = root / "_reader"
     compiler = D3DCompiler()
     reflector = ShaderReflector()
     catalog, proofs = [], []
+    total = sum(map(len, groups.values()))
     lines: dict[str, int] = {}
     swaps = {}
     for name, variants in groups.items():
@@ -254,6 +259,8 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
                     "crossChecked": proof["restored"].get("cross_check", {}).get("checked", False),
                 }} if item.restored else {}),
             })
+            if progress:
+                progress("generated DXBC diffs", len(catalog), total)
         _script(data / f"module-{name}.js", "loadShaderModule", {
             "name": name, "lines": list(module.lines), "code": module.code, "links": module.links(),
             "shared": shared,
@@ -263,7 +270,7 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
     summary["source"] = "development-preview" if cached_diff else "standalone"
     report = {"format_version": 1, "summary": summary, "shaders": proofs}
     if shared_jobs is not None:
-        _bind_shared(root, report, catalog, shared_jobs)
+        _bind_shared(root, report, catalog, shared_jobs, progress)
     _script(data / "catalog.js", "loadShaderCatalog", catalog)
     if bindings:
         bindings.report(report)

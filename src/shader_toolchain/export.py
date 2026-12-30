@@ -13,6 +13,7 @@ from typing import Any
 
 from .hlsl import SharedModule, hlsl_token_sha256, resolve_local_includes, semantic_module_variants
 from .materialize import expand_semantic_records, filter_semantic_records, write_semantic_source
+from .progress import Progress
 from .publish import publish_new
 from .reconstruct import ToolchainError
 from .sbc import PROFILES
@@ -139,6 +140,7 @@ def export_library(
     probe_device: str | None = None, restore_order: bool = False,
     original_cache: Path | None = None, rebuilt_cache: Path | None = None,
     restored_cache: Path | None = None, require_all: bool = False, verify_shared: bool = False,
+    progress: Progress | None = None,
 ) -> dict[str, Any]:
     """Publish a new, self-contained source library only after all checks pass."""
     if cross_check and not viewer:
@@ -208,6 +210,7 @@ def export_library(
             proofs = write_viewer(
                 corpus, root, shaders, rows, jobs=jobs, cross_check=cross_check, fp32=fp32,
                 probe_device=probe_device, restore_order=restore_order, bindings=bindings, verify_shared=verify_shared,
+                progress=progress,
             )
         publish_new(root, output)
     return {

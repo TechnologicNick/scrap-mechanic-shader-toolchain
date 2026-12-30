@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from ..hlsl import resolve_local_includes
+from ..progress import Progress
 from ..reconstruct import ToolchainError
 from .batch import DEFAULT_WORKERS, Source, comparisons, summarize
 from .bindings import SHADER_FIELDS, Bindings
@@ -153,6 +154,7 @@ def replay(
     rebuilt_cache: Path | None = None, require_all: bool = False, restored_cache: Path | None = None,
     shared: Path | None = None,
     progress: Callable[[int, int], None] | None = None,
+    shared_progress: Progress | None = None,
 ) -> dict:
     """Rebuild the archived HLSL and require byte-for-byte identical queries."""
     try:
@@ -256,7 +258,10 @@ def replay(
         bindings.report(result)
         if embedded:
             directory, stored = embedded
-            actual = check_shared(directory, fresh, jobs or DEFAULT_WORKERS)
+            actual = check_shared(
+                directory, fresh, jobs or DEFAULT_WORKERS, progress=shared_progress,
+                phase="verified embedded shared HLSL",
+            )
             if actual != {key: stored[key] for key in rows}:
                 raise ToolchainError("embedded shared inputs differ from the proof report")
             result["shared"] = actual
@@ -265,7 +270,7 @@ def replay(
             if embedded:
                 result["embedded_shared"] = result["shared"]
                 summary["matched_embedded_shared"] = len(result["shared"])
-            result["shared"] = check_shared(shared, fresh, jobs or DEFAULT_WORKERS)
+            result["shared"] = check_shared(shared, fresh, jobs or DEFAULT_WORKERS, progress=shared_progress)
             summary["matched_shared"] = len(result["shared"])
         if fp32 or saved_laws:
             from .fp32 import coverage, prove_laws

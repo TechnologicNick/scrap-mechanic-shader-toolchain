@@ -191,6 +191,23 @@ def test_replay_viewer_download_and_stale_source(demo, tmp_path, monkeypatch, ca
         replay(dest, jobs=1)
 
 
+def test_progress_distinguishes_diffs_and_both_shared_recompiles(demo, tmp_path, monkeypatch, capsys):
+    dest = tmp_path / "viewer"
+
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["sm-shaders", *map(str, args), "-j", "1"])
+        assert main() == 0
+        captured = capsys.readouterr()
+        assert json.loads(captured.out)["matched_shared"] == 2
+        return captured.err.splitlines()
+
+    export = run("export", demo, dest, "--viewer", "--verify-shared")
+    assert export.index("generated DXBC diffs 2/2") < export.index("verified shared HLSL 2/2")
+    replayed = run("replay", dest, "--corpus", demo, "--shared", demo / "semantic")
+    assert (replayed.index("checked 2/2") < replayed.index("verified embedded shared HLSL 2/2")
+            < replayed.index("verified shared HLSL 2/2"))
+
+
 def test_replay_compiles_shared_guards_and_headers_against_standalone_proof(demo, tmp_path):
     dest = tmp_path / "view"
     export_library(demo, dest, viewer=True, restore_order=has_writer, jobs=1)
