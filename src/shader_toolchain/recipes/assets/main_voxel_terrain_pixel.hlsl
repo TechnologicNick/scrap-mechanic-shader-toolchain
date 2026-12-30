@@ -20,7 +20,7 @@ GBuffer mainPS(TerrainVaryings input)
     GBuffer output;
     output.albedoGlow = float4(albedo * (1.0 + min(p.edge, 0.25) * 0.3), material.y);
     output.viewNormal = EncodeViewNormal(viewNormal);
-    output.material = float4(material.zx, angle, 7.0 / 255.0);
+    output.material = float4(material.zx, angle, EncodeMaterialTag(MODEL_VOXEL_TERRAIN, 0u));
 #if PARALLAX
     float depth = result.displacement / result.coverage - input.view.z;
     output.parallaxDepth = sqrt(saturate((depth - 0.1) / 99.9));

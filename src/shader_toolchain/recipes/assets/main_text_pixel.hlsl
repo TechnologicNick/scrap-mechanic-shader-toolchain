@@ -8,7 +8,7 @@ GBuffer commonPS(TextVaryings input)
     GBuffer output;
     output.albedoGlow = float4(input.color.rgb, input.instanceAsg.z * input.color.a);
     output.viewNormal = EncodeViewNormal(normalize(input.normal));
-    output.material = float4(input.instanceAsg.xy, 0.0, 0.0);
+    output.material = float4(input.instanceAsg.xy, 0.0, EncodeMaterialTag(MODEL_DEFAULT, 0u));
     return output;
 }
 #else

@@ -18,8 +18,8 @@ float AnisotropyAngle(MaterialVaryings input, float3 normal, float2 direction)
 }
 #endif
 
-// The low three bits select a material model. Five high bits select a
-// per-frame profile. The blue channel has a model-specific interpretation.
+// The blue channel holds an angle, thickness or occlusion according to
+// the model encoded in alpha.
 float4 PackMaterial(MaterialVaryings input, MaterialSurface surface)
 {
     float2 response = float2(surface.specular, surface.gloss);
@@ -27,24 +27,24 @@ float4 PackMaterial(MaterialVaryings input, MaterialSurface surface)
     uint profile = cb_materialIndex.uIdx;
     float2 direction = cb_profiles.arrMetal[profile].vAnisotropicDirection;
     float orientation = AnisotropyAngle(input, surface.normal, direction);
-    return float4(response, orientation, float(((profile & 31u) << 3) | 6u) / 255.0);
+    return float4(response, orientation, EncodeMaterialTag(MODEL_METAL, profile));
 #elif PS_MATERIAL_HAIR
     uint profile = cb_materialIndex.uIdx;
     float2 direction = cb_profiles.arrHair[profile].vAnisotropicDirection;
     float orientation = AnisotropyAngle(input, surface.normal, direction);
-    return float4(response, orientation, float(((profile & 31u) << 3) | 4u) / 255.0);
+    return float4(response, orientation, EncodeMaterialTag(MODEL_HAIR, profile));
 #elif PS_MATERIAL_SKIN
     float thickness = tThickness.Sample(LinearWrapWrap, input.uv.xy).r;
     uint profile = vPaletteIndices.x;
-    return float4(response, thickness, float(((profile & 31u) << 3) | 3u) / 255.0);
+    return float4(response, thickness, EncodeMaterialTag(MODEL_SKIN, profile));
 #elif PS_MATERIAL_FOILAGED
-    return float4(response, input.occlusion, 1.0 / 255.0);
+    return float4(response, input.occlusion, EncodeMaterialTag(MODEL_FOLIAGE, 0u));
 #elif PS_MATERIAL_TRANSLUCENT
-    return float4(response, surface.thickness, 5.0 / 255.0);
+    return float4(response, surface.thickness, EncodeMaterialTag(MODEL_TRANSLUCENT, 0u));
 #elif PS_GBUFFER_BLEND
     return float4(response, 0.0, surface.coverage);
 #else
-    return float4(response, 0.0, 0.0);
+    return float4(response, 0.0, EncodeMaterialTag(MODEL_DEFAULT, 0u));
 #endif
 }
 
@@ -83,7 +83,7 @@ ReflectionSurface WriteReflectionSurface(MaterialVaryings input)
 {
 #if TERRAIN_WATER
     ReflectionSurface output;
-    output.material = float4(1, 1, 0, 240.0 / 255.0);
+    output.material = float4(1, 1, 0, WATER_REFLECTION_TAG);
     output.viewNormal = EncodeViewNormal(WaterReflectionNormal(input));
 #else
 #if PS_SET_PARAMS
@@ -105,7 +105,7 @@ ReflectionSurface WriteReflectionSurface(MaterialVaryings input)
     DissolveDistance(input);
 #endif
     ReflectionSurface output;
-    output.material = float4(response, 0.0, 248.0 / 255.0);
+    output.material = float4(response, 0.0, SURFACE_REFLECTION_TAG);
     output.viewNormal = EncodeViewNormal(MaterialNormal(input));
 #endif
     return output;

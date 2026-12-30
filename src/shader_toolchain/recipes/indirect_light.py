@@ -13,6 +13,7 @@ INDIRECT_PASSES = (
     "ao_depth",
     "indirect_common",
     "indirect_features",
+    "material_tags",
     "material_cluster",
     "indirect_surface",
     "indirect_screen_shadows",

@@ -53,9 +53,9 @@ GBuffer commonPS(MaterialVaryings input)
     output.albedoGlow = color;
     output.viewNormal = EncodeViewNormal(normal);
 #if PS_MATERIAL_FOILAGED
-    output.material = float4(asg.ag, saturate(input.occlusion), 2.0 / 255.0);
+    output.material = float4(asg.ag, saturate(input.occlusion), EncodeMaterialTag(MODEL_CLUTTER, 0u));
 #else
-    output.material = float4(asg.ag, 0, 0);
+    output.material = float4(asg.ag, 0, EncodeMaterialTag(MODEL_DEFAULT, 0u));
 #endif
     return output;
 }

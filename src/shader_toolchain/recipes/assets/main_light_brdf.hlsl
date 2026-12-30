@@ -99,7 +99,7 @@ float3 ShadeProfileLight(DeferredSurface surface, LightSample light)
     float3 tint = light.color;
     float narrow;
     float broad;
-    if (surface.profile == 1 || surface.profile == 2)
+    if (surface.model == MODEL_FOLIAGE || surface.model == MODEL_CLUTTER)
     {
         // Vegetation transmits backlighting through the least occluded regions.
         float unoccluded = 1.0 - detail;
@@ -113,7 +113,7 @@ float3 ShadeProfileLight(DeferredSurface surface, LightSample light)
         narrow = NarrowLobe(surface, alignment, intensity);
         broad = StandardLobe(surface, alignment, intensity);
     }
-    else if (surface.profile == 3)
+    else if (surface.model == MODEL_SKIN)
     {
         // Skin adds a profile-colored term scaled by the sampled thickness.
         float strength = cb_profiles.arrSkin[index].fSubdermalStrength;
@@ -132,7 +132,7 @@ float3 ShadeProfileLight(DeferredSurface surface, LightSample light)
         edge *= edge;
         broad = (min(1.0, abs(grazing) * edge) * gloss) * intensity;
     }
-    else if (surface.profile == 4)
+    else if (surface.model == MODEL_HAIR)
     {
         // Hair uses the angle of the strand relative to the viewer and the light.
         float compensation = cb_profiles.arrHair[index].fDiffuseCompensation;
@@ -146,7 +146,7 @@ float3 ShadeProfileLight(DeferredSurface surface, LightSample light)
         diffuse += (albedo * light.rawColor) * (transmission * saturate(light.intensity));
         broad = StandardLobe(surface, alignment, intensity);
     }
-    else if (surface.profile == 5)
+    else if (surface.model == MODEL_TRANSLUCENT)
     {
         float thicknessSquared = detail * detail;
         narrow = NarrowLobe(surface, alignment, intensity);
@@ -159,7 +159,7 @@ float3 ShadeProfileLight(DeferredSurface surface, LightSample light)
         response = light.intensity * response * 0.75;
         broad = StandardLobe(surface, alignment, response);
     }
-    else if (surface.profile == 6)
+    else if (surface.model == MODEL_METAL)
     {
         float2 axes = cb_profiles.arrMetal[index].vAnisotropy;
         float exponent = specular * cb_profiles.arrMetal[index].fShininess;
@@ -170,7 +170,7 @@ float3 ShadeProfileLight(DeferredSurface surface, LightSample light)
         tint += average * cb_profiles.arrMetal[index].fDiffuseCompensation;
         broad = AnisotropicBroadLobe(surface, alignment, intensity, exponent);
     }
-    else [branch] if (surface.profile == 7)
+    else [branch] if (surface.model == MODEL_VOXEL_TERRAIN)
     {
         float aspect = (1.0 - specular) * gloss;
         float2 axes = float2(1.0, aspect * -0.9 + 1.0);

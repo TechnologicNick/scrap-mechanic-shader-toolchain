@@ -5,12 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .material import MeshPipeline, apply_material_recipe
+from .material import GBUFFER_HELPERS, MeshPipeline, apply_material_recipe
 
 SURFACE = MeshPipeline(
     "terrain_surface_varyings",
     ("main_terrain_surface_vertex",),
-    ("material_targets", "terrain_surface_common", "main_terrain_surface_pixel"),
+    (*GBUFFER_HELPERS, "terrain_surface_common", "main_terrain_surface_pixel"),
 )
 
 

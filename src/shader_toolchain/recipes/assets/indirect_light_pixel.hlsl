@@ -56,23 +56,23 @@ IndirectSample PrepareIndirectSample(float2 screenUv, float2 scaledUv, uint2 pix
     // A shadow footprint covers a quad. Probe lighting uses the first tag
     // and the material response at the selected full-resolution texel.
 #if PS_REFLECTION || PS_SSS_COUNT
-    uint4 tags = uint4(tMaterial.GatherAlpha(PointClampClamp, scaledUv) * 255.0 + 0.5);
-    uint4 models = tags & 7u;
+    uint4 tags = DecodeMaterialQuad(tMaterial.GatherAlpha(PointClampClamp, scaledUv));
+    uint4 models = tags & MATERIAL_MODEL_MASK;
 #endif
 #if PS_SSS_COUNT
-    result.surface.clutter = any(models == 2u);
+    result.surface.clutter = any(models == MODEL_CLUTTER);
 #endif
 #if PS_REFLECTION
     result.material.tag = tags.x;
-    result.material.metal = models.x == 6u;
-    result.material.terrain = models.x == 7u;
+    result.material.metal = models.x == MODEL_METAL;
+    result.material.terrain = models.x == MODEL_VOXEL_TERRAIN;
 #endif
     float4 response = tMaterial.Load(int3(pixel, 0));
 #if SM_SCREEN_GI
-    result.gi.deferred = response.w >= 240.0 / 255.0;
+    result.gi.deferred = response.w >= WATER_REFLECTION_TAG;
     bool lit = !result.gi.deferred;
 #else
-    bool lit = response.w < 240.0 / 255.0;
+    bool lit = response.w < WATER_REFLECTION_TAG;
 #endif
 #if PS_REFLECTION
     result.material.specular = response.x;
@@ -86,7 +86,7 @@ IndirectSample PrepareIndirectSample(float2 screenUv, float2 scaledUv, uint2 pix
 #if SM_SCREEN_GI
     result.gi.traceEnabled = depth < cb_hdr.fMaxDepth;
     float gloss = IndirectShininess(result.material.specular, result.material.roughness);
-    result.gi.water = response.w == 240.0 / 255.0;
+    result.gi.water = response.w == WATER_REFLECTION_TAG;
     result.gi.response = GiMaterialResponse(gloss);
     result.gi.spread = GiSpread(result.surface, result.gi.history, result.gi.response);
     result.surface.spatialNoise = result.surface.noise;

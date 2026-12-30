@@ -8,6 +8,6 @@ GBuffer mainPS(ClutterBillboard input)
     GBuffer output;
     output.albedoGlow = float4(diffuse.rgb * input.tint, 0);
     output.viewNormal = EncodeViewNormal(normalize(input.viewNormal));
-    output.material = float4(0.07, 0.28, saturate(input.occlusion), 2.0 / 255.0);
+    output.material = float4(0.07, 0.28, saturate(input.occlusion), EncodeMaterialTag(MODEL_CLUTTER, 0u));
     return output;
 }

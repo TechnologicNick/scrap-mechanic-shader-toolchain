@@ -15,7 +15,7 @@ float3 TintMetalReflection(float3 color, float3 diffuse, uint tag, bool isMetal)
 {
     if (isMetal)
     {
-        uint index = (tag >> 3) & 31u;
+        uint index = MaterialProfileIndex(tag);
         float4 metal = cb_profiles.arrMetal[index].vSpecularColor;
         float3 specular = lerp(diffuse, metal.rgb, metal.a);
         float darkness = abs(dot(1.0 - specular, 1.0 / 3.0));

@@ -5,10 +5,10 @@ struct CompositionOutput
 };
 
 #if PS_CASCADE
-float CascadeOcclusion(float2 cascade, uint materialFlags)
+float CascadeOcclusion(float2 cascade, uint model)
 {
     float farAo = clamp(cascade.y, 0.3, 1.0);
-    float scale = (materialFlags == 1 || materialFlags == 2) ? 1.25 : 1.0;
+    float scale = (model == MODEL_FOLIAGE || model == MODEL_CLUTTER) ? 1.25 : 1.0;
     float base = farAo * scale;
     return saturate(cascade.x * (1.0 - base) + base);
 }
@@ -18,7 +18,7 @@ float3 EvaluateReflection(int3 pixel, float3 viewPosition, float4 material)
 {
 #if PS_REFLECTION_MULTI
     // Materials above the last reflection profile skip indirect lighting.
-    if (!(material.w < 240.0 / 255.0))
+    if (!(material.w < WATER_REFLECTION_TAG))
         return 0.0;
 #endif
     float3 normal = DecodeOctNormal(tNor.Load(pixel));
@@ -78,9 +78,9 @@ CompositionOutput mainPS(float4 position : SV_Position, float2 uv : UNSCALED_UV0
 #endif
 #if PS_CASCADE
     float2 cascade = tCascadeAo.Load(pixel);
-    uint flags = uint(material.w * 255.0 + 0.5) & 7;
-    if (flags != 1)
-        lit *= CascadeOcclusion(cascade, flags);
+    uint model = MaterialModel(DecodeMaterialTag(material.w));
+    if (model != MODEL_FOLIAGE)
+        lit *= CascadeOcclusion(cascade, model);
 #endif
 
 #if PS_UNDER_WATER_FOG

@@ -11,6 +11,7 @@ from .common import asset, emit_validated_module, ensure_asset_include
 from .material_bindings import feature_header
 
 LIGHT_PASSES = (
+    "material_tags",
     "material_cluster",
     "shadow_filter", "material_shadows",
     "main_light_surface",

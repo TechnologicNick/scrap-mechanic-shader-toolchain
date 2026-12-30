@@ -5,13 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .material import MeshPipeline, apply_material_recipe
+from .material import GBUFFER_HELPERS, MeshPipeline, apply_material_recipe
 
 TERRAIN = MeshPipeline(
     "main_voxel_terrain_varyings",
     ("material_ground_normal", "main_voxel_terrain_vertex"),
     (
-        "material_targets", "main_voxel_terrain_projection", "main_voxel_terrain_parallax",
+        *GBUFFER_HELPERS, "main_voxel_terrain_projection", "main_voxel_terrain_parallax",
         "main_voxel_terrain_sampling", "main_voxel_terrain_palette", "main_voxel_terrain_pixel",
     ),
 )

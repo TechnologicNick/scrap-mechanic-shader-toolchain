@@ -41,7 +41,7 @@ GBuffer mainPS(ImpostorVaryings input)
     GBuffer output;
     output.albedoGlow = float4(lerp(paint.rgb, diffuse.rgb, diffuse.a), 0);
     output.viewNormal = EncodeViewNormal(normal);
-    output.material = float4(surface.zw, 0, 0);
+    output.material = float4(surface.zw, 0, EncodeMaterialTag(MODEL_DEFAULT, 0u));
     return output;
 }
 #endif

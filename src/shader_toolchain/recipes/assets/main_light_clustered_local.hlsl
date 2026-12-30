@@ -73,7 +73,7 @@ float3 PointLights(MaterialCluster cluster, DeferredSurface surface, inout float
             float distance = length(offset);
             float3 direction = offset / max(0.001, distance);
             float facing = dot(direction, surface.normal);
-            if (!(surface.profile == 0 && facing < -0.25))
+            if (!(surface.model == MODEL_DEFAULT && facing < -0.25))
             {
                 float radius = saturate(distance * cb_arrPoint[id].fRcpRadius);
                 float diffuse = DiffuseWrap(facing, radius);
@@ -168,7 +168,7 @@ void ShadeSpot(uint id, DeferredSurface surface, float3 neighbor, float4 screenS
     if (!(cone > 0.0)) return;
 
     float facing = dot(direction, surface.normal);
-    if (surface.profile == 0 && facing < -0.25) return;
+    if (surface.model == MODEL_DEFAULT && facing < -0.25) return;
 
     float visibility = SpotVisibility(id, surface, neighbor, facing, cone, screenShadows);
     if (visibility > 0.0)

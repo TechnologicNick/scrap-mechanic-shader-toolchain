@@ -5,12 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .material import MeshPipeline, apply_material_recipe
+from .material import GBUFFER_HELPERS, MeshPipeline, apply_material_recipe
 
 IMPOSTOR = MeshPipeline(
     "main_impostor_varyings",
     ("main_impostor_frames", "main_impostor_vertex"),
-    ("material_paint", "material_ground_normal", "material_targets", "main_impostor_pixel"),
+    ("material_paint", "material_ground_normal", *GBUFFER_HELPERS, "main_impostor_pixel"),
 )
 
 

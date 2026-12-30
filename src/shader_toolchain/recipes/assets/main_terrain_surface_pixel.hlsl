@@ -58,6 +58,6 @@ GBuffer mainPS(TerrainSurface input)
     GBuffer output;
     output.albedoGlow = float4((diffuse * input.color.rgb) * 1.3, asg.y);
     output.viewNormal = EncodeViewNormal(SurfaceNormal(input, normal));
-    output.material = float4(asg.zx, 0, 0);
+    output.material = float4(asg.zx, 0, EncodeMaterialTag(MODEL_DEFAULT, 0u));
     return output;
 }

@@ -5,7 +5,7 @@ struct DeferredSurface
     int3 pixel;
     float4 albedo;
     float4 material;
-    uint profile;
+    uint model;
     uint profileIndex;
     float linearDepth;
     float cameraRange;
@@ -77,12 +77,12 @@ void ResolveVisibility(inout DeferredSurface surface)
 #if PS_TEMPORAL_AO_CASCADE
     float2 ao = tAo.Load(surface.pixel).xy;
 #endif
-    bool foliage = surface.profile == 2 || surface.profile == 1;
+    bool foliage = surface.model == MODEL_CLUTTER || surface.model == MODEL_FOLIAGE;
 #if PS_TEMPORAL_AO_CASCADE
     visibility = ao.x;
     [branch] if (foliage)
         visibility = min(1.0, surface.material.z * ao.x + 0.5);
-    else [branch] if (surface.profile == 5)
+    else [branch] if (surface.model == MODEL_TRANSLUCENT)
         visibility = min(1.0, 0.35 + ao.x);
 #else
     [branch] if (foliage)
@@ -112,14 +112,14 @@ void PrepareSpecular(inout DeferredSurface surface)
 {
     float specular = surface.material.x;
     float gloss = surface.material.y;
-    bool metal = surface.profile == 6 || surface.profile == 7;
+    bool metalOrTerrain = surface.model == MODEL_METAL || surface.model == MODEL_VOXEL_TERRAIN;
     // Metal and terrain use a fixed grazing offset and exponent scale.
-    float2 curve = metal ? float2(0.5, 2.4) : float2(1.0, specular * 1.2 + 0.5);
+    float2 curve = metalOrTerrain ? float2(0.5, 2.4) : float2(1.0, specular * 1.2 + 0.5);
     // Only metal and hair store a tangent angle in the material texture.
     // The terrain highlight uses the fixed up axis.
     surface.tangent = float3(0, 1, 0);
 #if PS_SHADER_QUALITY_HIGH
-    [branch] if (surface.profile == 6 || surface.profile == 4)
+    [branch] if (surface.model == MODEL_METAL || surface.model == MODEL_HAIR)
         surface.tangent = DecodeTangent(surface.normal, surface.material.z);
 #endif
     float inverseSpecular = 1.0 - specular;
@@ -150,9 +150,9 @@ DeferredSurface ReadDeferredSurface(float2 uv)
     surface.worldPosition = mul(viewToWorld, float4(surface.viewPosition, 1)).xyz;
     surface.viewDirection = normalize(-surface.viewPosition);
     surface.cameraRange = surface.linearDepth * cb_vInverseCameraRange.x;
-    uint packed = (uint)(surface.material.w * 255.0 + 0.5);
-    surface.profileIndex = (packed >> 3) & 31u;
-    surface.profile = packed & 7u;
+    uint tag = DecodeMaterialTag(surface.material.w);
+    surface.profileIndex = MaterialProfileIndex(tag);
+    surface.model = MaterialModel(tag);
     PrepareSpecular(surface);
     ResolveVisibility(surface);
     return surface;

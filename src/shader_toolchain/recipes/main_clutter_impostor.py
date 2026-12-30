@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .material import MeshPipeline, apply_material_recipe
+from .material import GBUFFER_HELPERS, MeshPipeline, apply_material_recipe
 
 CLUTTER_IMPOSTOR = MeshPipeline(
     "main_clutter_impostor_varyings",
@@ -13,7 +13,7 @@ CLUTTER_IMPOSTOR = MeshPipeline(
         "material_paint", "material_ground_normal", "material_clutter",
         "material_noise", "main_clutter_impostor_vertex",
     ),
-    ("material_targets", "main_clutter_impostor_pixel"),
+    (*GBUFFER_HELPERS, "main_clutter_impostor_pixel"),
 )
 
 

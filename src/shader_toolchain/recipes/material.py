@@ -11,6 +11,8 @@ from .abi_names import ReflectedNames
 from .common import asset, emit_validated_module, ensure_asset_include
 from .material_bindings import feature_header
 
+GBUFFER_HELPERS = ("material_tags", "material_targets")
+
 PIXEL_PASSES = (
     "material_paint",
     "material_features",
@@ -21,7 +23,7 @@ PIXEL_PASSES = (
     "material_visualization",
     "material_grunge",
     "material_surface",
-    "material_targets",
+    *GBUFFER_HELPERS,
     "material_gbuffer",
     "material_impostor",
     "shadow_filter", "material_shadows",
@@ -42,7 +44,7 @@ PIXEL_PASSES = (
     "material_pixel",
 )
 CLUTTER_PASSES = (
-    "material_features", "material_normals", "material_targets", "main_clutter_pixel",
+    "material_features", "material_normals", *GBUFFER_HELPERS, "main_clutter_pixel",
 )
 
 

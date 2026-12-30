@@ -5,12 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .material import MeshPipeline, apply_material_recipe
+from .material import GBUFFER_HELPERS, MeshPipeline, apply_material_recipe
 
 TEXT = MeshPipeline(
     "main_text_varyings",
     ("main_text_vertex",),
-    ("material_targets", "material_overlay", "main_text_pixel",),
+    (*GBUFFER_HELPERS, "material_overlay", "main_text_pixel"),
     "commonPS",
 )
 
