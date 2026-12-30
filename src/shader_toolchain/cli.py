@@ -136,6 +136,30 @@ def build_parser() -> argparse.ArgumentParser:
     compare_parser.add_argument("candidate", type=Path)
     compare_parser.add_argument("--report", type=Path)
     compare_parser.add_argument("--diff-dir", type=Path)
+    prove = commands.add_parser(
+        "prove", help="recompile HLSL and prove DXBC equivalence for all input words in the SM5 model",
+    )
+    prove.add_argument("corpus", type=Path)
+    prove.add_argument("-m", "--module", action="append", help="select a module (repeatable)")
+    prove.add_argument("--selector", help="full SM_SHADER_ selector or 16-digit hex ID")
+    prove.add_argument("--stage", choices=("vertex", "pixel", "compute"))
+    prove.add_argument("--define", action="append", help="require an exact definition (repeatable)")
+    prove.add_argument("--without", action="append", help="exclude an exact definition (repeatable)")
+    add_source_options(prove)
+    prove.add_argument("-j", "--jobs", type=int, help="compiler and solver processes (default up to 8)")
+    prove.add_argument("--timeout-ms", type=int, default=5000, help="per solver check (default 5000)")
+    prove.add_argument(
+        "--ordered-only", action="store_true",
+        help="require ordered floating-point operands and memory events without extra assumptions",
+    )
+    prove.add_argument("--report", type=Path, help="write all results to a new JSON file")
+    prove.add_argument(
+        "--evidence", type=Path, metavar="DIR",
+        help="save the source, both DXBC files, SMT-LIB queries and results in a new directory",
+    )
+    prove.add_argument(
+        "--proof-tree", action="store_true", help="also save full Z3 refutations under --evidence",
+    )
     fuzz_parser = commands.add_parser(
         "gpu-fuzz", help="differentially fuzz exact and semantic shaders on D3D11"
     )
@@ -252,6 +276,33 @@ def main() -> int:
             )
             print(json.dumps(summary, indent=2, sort_keys=True))
             return 0
+        if args.command == "prove":
+            from .proof.batch import prove_corpus
+
+            def progress(done: int, total: int) -> None:
+                if total > 1 and (done % 100 == 0 or done == total):
+                    print(f"checked {done}/{total}", file=sys.stderr)
+
+            result = prove_corpus(
+                args.corpus, modules=args.module, stage=args.stage, selector=args.selector,
+                required_defines=args.define, excluded_defines=args.without,
+                library=args.library, shared=args.shared, jobs=args.jobs, timeout_ms=args.timeout_ms,
+                ordered_only=args.ordered_only, keep_proof=args.proof_tree, report=args.report,
+                evidence=args.evidence, progress=progress,
+            )
+            summary = result["summary"]
+            if summary["variants"] == 1:
+                display = result["shaders"][0]
+            else:
+                display = {k: v for k, v in summary.items() if k != "by_module"}
+                if summary["unresolved"]:
+                    from .proof.solver import SUCCESS
+                    display["unresolved_examples"] = [
+                        {k: r[k] for k in ("selector", "status", "reason", "abi_differences") if k in r}
+                        for r in result["shaders"] if r["status"] not in SUCCESS
+                    ][:8]
+            print(json.dumps(display, indent=2, sort_keys=True))
+            return 2 if summary["unresolved"] else 0
         if args.command == "gpu-fuzz":
             sources = manifest = None
             if args.library or args.shared:

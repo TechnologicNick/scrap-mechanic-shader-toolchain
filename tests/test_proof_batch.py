@@ -1,0 +1,118 @@
+"""End-to-end source selection, proof replay and failure reporting."""
+
+import hashlib
+import json
+import sys
+
+import pytest
+import z3
+
+from shader_toolchain.cli import main
+from shader_toolchain.export import export_library
+from shader_toolchain.hlsl import hlsl_token_sha256, render_shared_module
+from shader_toolchain.materialize import expand_semantic_records
+from shader_toolchain.proof.batch import prove_corpus
+from shader_toolchain.reconstruct import ToolchainError
+from shader_toolchain.sbc import D3DCompiler
+
+
+@pytest.fixture
+def demo(tmp_path):
+    root = tmp_path / "corpus"
+    (root / "semantic").mkdir(parents=True)
+    (root / "dxbc").mkdir()
+    source = """// SM_BINDINGS_BEGIN
+// SM_BINDINGS_END
+float shade(nointerpolation float2 p : TEXCOORD) : SV_Target {
+#ifdef SWAP
+    return p.y * p.x;
+#else
+    return p.x * p.y;
+#endif
+}"""
+    file = root / "semantic/demo.hlsl"
+    file.write_text(render_shared_module("demo", source))
+    rows = [{
+        "selector": f"SM_SHADER_{n:016X}", "stage": "pixel", "entry_point": "shade",
+        "source_name": "demo", "defines": ["PIXEL_SHADER", *(["SWAP"] if n == 11 else [])],
+        "semantic_hlsl_path": "semantic/demo.hlsl", "semantic_module_kind": "shared",
+        "dxbc_path": f"dxbc/{n}.dxbc",
+    } for n in (10, 11)]
+    compiler = D3DCompiler()
+    expanded = expand_semantic_records(root, rows)
+    for row in rows:
+        code = compiler.compile_variant(source, row)
+        (root / row["dxbc_path"]).write_bytes(code)
+        row["dxbc_sha256"] = hashlib.sha256(code).hexdigest()
+        row["semantic_hlsl_token_sha256"] = hlsl_token_sha256(expanded[row["selector"]])
+    (root / "manifest.json").write_text(json.dumps({"shaders": rows}))
+    return root
+
+
+def test_recompile_both_variants_and_replay_saved_evidence(demo, tmp_path):
+    dest = tmp_path / "evidence"
+    report = tmp_path / "report.json"
+    result = prove_corpus(demo, jobs=2, evidence=dest, report=report, keep_proof=True)
+    assert result == json.loads(report.read_bytes()) == json.loads((dest / "report.json").read_bytes())
+    summary = result["summary"]
+    assert summary["statuses"] == {"dxbc-exact": 1, "conditional": 1}
+    assert summary["assumptions"] == {"symmetric-mul": 1}
+    assert summary["unresolved"] == 0
+    assert not (dest / "000000000000000A/query.smt2").exists()
+    entry = dest / "000000000000000B"
+    row = json.loads((entry / "result.json").read_bytes())
+    for name, kind in [
+        ("input.hlsl", "source"), ("original.dxbc", "original"), ("rebuilt.dxbc", "rebuilt"),
+        ("query.smt2", "query"), ("z3.proof", "proof"),
+    ]:
+        assert hashlib.sha256((entry / name).read_bytes()).hexdigest() == row[kind + "_sha256"]
+    assert (entry / "rebuilt.dxbc").read_bytes() == D3DCompiler().compile_variant(
+        (entry / "input.hlsl").read_text(), row,
+    )
+    solver = z3.Solver()
+    solver.from_file(str(entry / "query.smt2"))
+    assert solver.check() == z3.unsat
+    with pytest.raises(ToolchainError, match="already exists"):
+        prove_corpus(demo, evidence=dest)
+    with pytest.raises(ToolchainError, match="already exists"):
+        prove_corpus(demo, report=report)
+
+
+def test_cli_can_refuse_added_assumptions(demo, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", [
+        "sm-shaders", "prove", str(demo), "-m", "demo", "--selector", "000000000000000b",
+        "--stage", "pixel", "--define", "SWAP", "--without", "OTHER", "--ordered-only",
+    ])
+    assert main() == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "inconclusive" and result["ordered_only"]
+    assert "countermodel" in result
+
+
+def test_standalone_edits_and_shared_compile_errors_never_fall_back(demo, tmp_path):
+    library = tmp_path / "library"
+    export_library(demo, library, excluded_defines=["SWAP"])
+    file = library / json.loads((library / "index.json").read_bytes())["shaders"][0]["source"]
+    file.write_text(file.read_text().replace("p.x * p.y", "p.x + p.y"))
+    result = prove_corpus(demo, library=library)
+    assert result["summary"]["variants"] == result["summary"]["unresolved"] == 1
+    assert result["shaders"][0]["status"] == "inconclusive"
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "demo.hlsl").write_text(render_shared_module("demo", "syntax error"))
+    result = prove_corpus(demo, shared=shared, selector="SM_SHADER_000000000000000A")
+    failure = result["shaders"][0]
+    assert failure["status"] == "compile-error" and "D3DCompile" in failure["reason"]
+    assert "rebuilt_sha256" not in failure
+
+
+def test_reject_stale_dx_and_invalid_selections(demo, tmp_path):
+    with pytest.raises(ToolchainError, match="no shaders"):
+        prove_corpus(demo, stage="compute")
+    with pytest.raises(ToolchainError, match="requires"):
+        prove_corpus(demo, keep_proof=True)
+    (demo / "dxbc/11.dxbc").write_bytes(b"edited")
+    directory = tmp_path / "invalid"
+    with pytest.raises(ToolchainError, match="DXBC hash differs"):
+        prove_corpus(demo, jobs=1, evidence=directory)
+    assert not directory.exists()
