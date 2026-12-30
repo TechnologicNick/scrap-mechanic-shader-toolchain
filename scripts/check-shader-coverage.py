@@ -554,7 +554,7 @@ CMP_DEPTH_BOUNDS_PROBES = [
     ("stage previous faces", "SM_SHADER_181D0405ADE60281",
      "- bounds[cb_index.uIndex].minimum", "+ bounds[cb_index.uIndex].minimum"),
     ("translated origin", "SM_SHADER_181D0405ADE60281",
-     "viewToWorld._m03_m13_m23 + bounds", "float3(0,0,0) + bounds"),
+     "origin + bounds", "float3(0,0,0) + bounds"),
     ("earlier face", "SM_SHADER_181D0405ADE60281",
      "bounds[cb_index.uIndex].maximum;", "bounds[0].maximum;"),
 ]

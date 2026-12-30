@@ -26,8 +26,9 @@ Measurements ReadMeasurements()
     Measurements result;
     float pixelCount = max(1.0, float(cb_uDispatchCount * 255u));
     float sampleCount = max(1.0, float(cb_uDispatchCount));
-    result.averageColor = float3(
-        sbHDRFeedback[0], sbHDRFeedback[1], sbHDRFeedback[2]) / pixelCount;
+    result.averageColor.r = (float)sbHDRFeedback[0] / pixelCount;
+    result.averageColor.g = (float)sbHDRFeedback[1] / pixelCount;
+    result.averageColor.b = (float)sbHDRFeedback[2] / pixelCount;
     result.average = result.averageColor.x + result.averageColor.y;
     result.average += result.averageColor.z;
     result.average *= (1.0 / 3.0);

@@ -118,10 +118,11 @@ void mainCS(
         bounds[cb_index.uIndex].maximum.y = extent;
 #else
         bounds[cb_index.uIndex].minimum.y = extent;
-        stagedBounds[cb_index.uIndex].minimum =
-            viewToWorld._m03_m13_m23 - bounds[cb_index.uIndex].minimum;
-        stagedBounds[cb_index.uIndex].maximum =
-            viewToWorld._m03_m13_m23 + bounds[cb_index.uIndex].maximum;
+        float3 origin = viewToWorld._m03_m13_m23;
+        float3 worldMin = origin - bounds[cb_index.uIndex].minimum;
+        float3 worldMax = origin + bounds[cb_index.uIndex].maximum;
+        stagedBounds[cb_index.uIndex].minimum = worldMin;
+        stagedBounds[cb_index.uIndex].maximum = worldMax;
 #endif
     }
 }

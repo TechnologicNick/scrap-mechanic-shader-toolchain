@@ -146,10 +146,10 @@ void WriteHdrFeedback(uint4 q)
     float minimum = min(
         min(sharedMinimum[q.x], sharedMinimum[q.y]),
         min(sharedMinimum[q.z], sharedMinimum[q.w]));
+    InterlockedAdd(sbFeedback[3], (uint)(minimum * 255.0));
     float maximum = max(
         max(sharedMaximum[q.x], sharedMaximum[q.y]),
         max(sharedMaximum[q.z], sharedMaximum[q.w]));
-    InterlockedAdd(sbFeedback[3], (uint)(minimum * 255.0));
     InterlockedAdd(sbFeedback[4], (uint)(maximum * 255.0));
     if (dot(colorAverage, 1.0 / 3.0) <= 0.1)
         InterlockedAdd(sbFeedback[5], 1);
