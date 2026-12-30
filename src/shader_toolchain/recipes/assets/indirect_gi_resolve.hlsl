@@ -102,10 +102,10 @@ ScreenBounce ResolveScreenGi(IndirectSurface surface, float materialTag, float s
         float mismatch = min(1.0, abs(estimated - history.hitCache));
         float agreement = saturate((border - mismatch) + 1.0);
         float stable = saturate((1.0 - abs(history.volatility)) + border);
-        float strength = vignette * (agreement * (stable * (visibility * valid)));
+        float strength = visibility * valid * stable * agreement * vignette;
         float base = materialTag >= 240.0 / 255.0 ? 0.0 : 1.0;
         strength = max((base - search.farLimit) + 1.0, strength);
-        result.color = search.fade * (strength * bounce);
+        result.color = bounce * strength * search.fade;
         result.probeWeight = 1.0 - saturate(search.fade * (density * FourthPower(proximity)));
 
 #if SM_INDIRECT_AO

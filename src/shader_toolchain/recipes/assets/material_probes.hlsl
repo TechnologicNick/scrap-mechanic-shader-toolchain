@@ -128,7 +128,7 @@ ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 
                     float valid = float(score > 0.0);
                     blend.localWeight += score * weight;
                     blend.coverage += weight * valid;
-                    blend.local += ((weight * score) * probe.rgb) * valid;
+                    blend.local += probe.rgb * (weight * score) * valid;
                 }
 #if PS_PROBE_GI
                 if (cb_reflections.vecProbes[id].fGiEnable != 0.0)
