@@ -1,8 +1,8 @@
 // SM_BINDINGS_BEGIN
-#include "include/compute_cluster_abi.hlsl"
+#include "include/cluster_abi.hlsl"
 
-StructuredBuffer<uint> voxelLightIds : register(t0);
-RWStructuredBuffer<uint> volumetricIds : register(u0);
+StructuredBuffer<uint> sbVoxelLightIds : register(t0);
+RWStructuredBuffer<uint> sbVolumetricIds : register(u0);
 // SM_BINDINGS_END
 
 // Merge every depth slice for this XY cell. Volumetrics use point and
@@ -24,23 +24,23 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     {
         uint voxelIndex = depth * cb_cluster.uClusterSliceSize + sliceIndex;
         uint recordOffset = voxelIndex * 33;
-        uint activeWords = (voxelLightIds[recordOffset] >> 8) & 0xffff;
+        uint activeWords = (sbVoxelLightIds[recordOffset] >> 8) & 0xffff;
         header |= activeWords;
         uint firstWord = recordOffset + 9;
         while (activeWords != 0)
         {
             uint word = firstbitlow(activeWords);
             activeWords ^= 1u << word;
-            masks[word] |= voxelLightIds[firstWord + word];
+            masks[word] |= sbVoxelLightIds[firstWord + word];
         }
     }
 
     uint outputOffset = sliceIndex * 17;
-    volumetricIds[outputOffset] = header;
+    sbVolumetricIds[outputOffset] = header;
     while (header != 0)
     {
         uint word = firstbitlow(header);
         header ^= 1u << word;
-        volumetricIds[outputOffset + 1 + word] = masks[word];
+        sbVolumetricIds[outputOffset + 1 + word] = masks[word];
     }
 }

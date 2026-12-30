@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from graphlib import TopologicalSorter
 from pathlib import Path
 
+from ..features import specialize_features
 from ..hlsl import BINDINGS_BEGIN, BINDINGS_END, FEATURE_MARKER, hlsl_tokens, module_variants
 from ..specialize_calls import SPECIALIZE_MARKER
 from ..slice_hlsl import ENTRY_MARKER
@@ -28,8 +29,8 @@ _DECLARATION = re.compile(
 )
 _MATERIAL_SLOT = re.compile(r"\s*:\s*register\(b[012]\)")
 
-# The same light and cluster structures occur at different slots in other
-# passes. Only share the complete, fixed-slot layouts observed here.
+# Graphics passes use these bindings. A compute dispatch can bind the
+# same cluster layout at another slot selected by its feature flags.
 _SHARED_BUFFERS = {
     ("CB_AO_SETTINGS", "0"): "ao_settings_abi.hlsl",
     ("CB_PROJECTION", "5"): "projection_abi.hlsl",
@@ -200,7 +201,12 @@ def share_binding_layouts(
         filename = _SHARED_BUFFERS.get((match[1], match[2]))
         if not filename:
             return declaration
-        if filename == "projection_abi.hlsl":
+        if filename == "cluster_abi.hlsl" and names:
+            graphics = specialize_features(asset(filename), {"graphics": []})["graphics"]
+            if hlsl_tokens(declaration) != hlsl_tokens(graphics):
+                return declaration
+            ensure_asset_include(staging, filename)
+        elif filename == "projection_abi.hlsl":
             # Some passes declare a shorter projection buffer at the same
             # slot. Leave it local, regardless of which pass was seen first.
             if hlsl_tokens(declaration) != hlsl_tokens(asset(filename)):

@@ -552,11 +552,11 @@ CMP_DEPTH_BOUNDS_PROBES = [
     ("ceiling", "SM_SHADER_1E8782AB0F92C988",
      "min(64.0, abs(worldAxis))", "min(40.0, abs(worldAxis))"),
     ("stage previous faces", "SM_SHADER_181D0405ADE60281",
-     "- bounds[cb_index.uIndex].minimum", "+ bounds[cb_index.uIndex].minimum"),
+     "- sbBounds[cb_index.uIndex].vMin", "+ sbBounds[cb_index.uIndex].vMin"),
     ("translated origin", "SM_SHADER_181D0405ADE60281",
-     "origin + bounds", "float3(0,0,0) + bounds"),
+     "origin + sbBounds", "float3(0,0,0) + sbBounds"),
     ("earlier face", "SM_SHADER_181D0405ADE60281",
-     "bounds[cb_index.uIndex].maximum;", "bounds[0].maximum;"),
+     "sbBounds[cb_index.uIndex].vMax;", "sbBounds[0].vMax;"),
 ]
 
 CMP_HZB_HDR_PROBES = [
@@ -643,7 +643,7 @@ CMP_CLUSTER_TO_VOLUMETRICS_PROBES = [
     ("point and spot bytes", "SM_SHADER_D38867F9D72FEACA",
      "recordOffset] >> 8", "recordOffset] >> 16"),
     ("union across slices", "SM_SHADER_D38867F9D72FEACA",
-     "masks[word] |= voxelLightIds", "masks[word] = voxelLightIds"),
+     "masks[word] |= sbVoxelLightIds", "masks[word] = sbVoxelLightIds"),
     ("skip inactive words", "SM_SHADER_D38867F9D72FEACA",
      "while (header != 0)", "header |= 1; while (header != 0)"),
 ]

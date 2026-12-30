@@ -1,5 +1,5 @@
 // SM_BINDINGS_BEGIN
-#include "include/compute_cluster_abi.hlsl"
+#include "include/cluster_abi.hlsl"
 
 cbuffer ClusterCulling : register(b1)
 {
@@ -7,7 +7,7 @@ cbuffer ClusterCulling : register(b1)
     float4 cb_arrCullData[3066];
 }
 
-RWStructuredBuffer<uint> clusteredLightIds : register(u0);
+RWStructuredBuffer<uint> sbLightIds : register(u0);
 // SM_BINDINGS_END
 
 static const uint CLUSTER_RECORD_WORDS = 33;
@@ -49,7 +49,7 @@ void FlushMasks(uint firstWord, uint active, bool clearForNextFamily)
     {
         uint word = firstbitlow(active);
         active ^= 1u << word;
-        clusteredLightIds[firstWord + word] = familyMasks[word];
+        sbLightIds[firstWord + word] = familyMasks[word];
         if (clearForNextFamily) familyMasks[word] = 0;
     }
 }
@@ -193,5 +193,5 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         ClusterBounds bounds = BuildClusterBounds(slice, threadId.xy);
         header = CullCluster(bounds, ranges, base);
     }
-    clusteredLightIds[base] = header;
+    sbLightIds[base] = header;
 }

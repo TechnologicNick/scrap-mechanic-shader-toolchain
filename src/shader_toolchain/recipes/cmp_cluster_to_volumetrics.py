@@ -17,7 +17,7 @@ def apply_cmp_cluster_to_volumetrics_recipe(
     return apply_compute_recipe(
         staging, records, blobs, compiler, name="cmp_cluster_to_volumetrics",
         kernel="cmp_cluster_to_volumetrics_compute",
-        includes=("compute_cluster_abi",),
+        includes=("cluster_abi",),
         dispatch=ComputePass(
             "cluster-merge", constants={0: "cluster"}, inputs={0: (64 * 4 * 33, "random")},
             outputs={0: (64 * 17, "zero")},

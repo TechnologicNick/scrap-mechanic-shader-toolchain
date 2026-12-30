@@ -4,11 +4,11 @@
 #include "include/compute_feedback_abi.hlsl"
 
 #if SHADOW_FEEDBACK
-#include "include/compute_cluster_abi.hlsl"
+#include "include/cluster_abi.hlsl"
 
 cbuffer FeedbackProps : register(b2)
 {
-    struct SpotFeedbackProperties
+    struct FeedbackSpotLightProps
     {
         float3 vPosition;
         float fRcpRange;
@@ -16,7 +16,7 @@ cbuffer FeedbackProps : register(b2)
         uint uEnabled;
         float fCutoffOffset;
         float fCutoffScale;
-        float2 _padding;
+        float2 __padd1;
         float4x4 xClip;
     } cb_arrSpot[255];
 }

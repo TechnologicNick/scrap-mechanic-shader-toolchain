@@ -21,7 +21,7 @@ void RecordSpot(uint id, float3 toLight, float3 world, float3 otherWorld)
 
 void TestSpot(uint id, float3 view, float3 world, float3 otherWorld)
 {
-    SpotFeedbackProperties spot = cb_arrSpot[id];
+    FeedbackSpotLightProps spot = cb_arrSpot[id];
     if (!spot.uEnabled) return;
 
     float3 toLight = spot.vPosition - view;

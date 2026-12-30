@@ -3,10 +3,10 @@
 
 struct BoundsFeedbackBuffer
 {
-    float3 minimum;
-    float minimumPadding;
-    float3 maximum;
-    float maximumPadding;
+    float3 vMin;
+    float _padding0;
+    float3 vMax;
+    float _padding1;
 };
 
 cbuffer CB_INDEX : register(b0)
@@ -18,10 +18,10 @@ cbuffer CB_INDEX : register(b0)
     } cb_index;
 }
 
-Texture2D<float> depthTexture : register(t0);
-RWStructuredBuffer<BoundsFeedbackBuffer> bounds : register(u0);
+Texture2D<float> tDepthIn : register(t0);
+RWStructuredBuffer<BoundsFeedbackBuffer> sbBounds : register(u0);
 #if defined(CS_Y_NEG_5)
-RWStructuredBuffer<BoundsFeedbackBuffer> stagedBounds : register(u1);
+RWStructuredBuffer<BoundsFeedbackBuffer> sbBoundsStageing : register(u1);
 #endif
 // SM_BINDINGS_END
 
@@ -31,7 +31,7 @@ groupshared float tileExtrema[1024];
 
 float ReconstructAxisExtent(uint2 pixel)
 {
-    float encodedDepth = depthTexture.Load(uint3(pixel, 0));
+    float encodedDepth = tDepthIn.Load(uint3(pixel, 0));
     float viewDepth = cb_xViewToProjection._m23
         / (cb_xViewToProjection._m22 + encodedDepth);
     float2 uv = float2(pixel) / 128.0;
@@ -107,22 +107,22 @@ void mainCS(
     {
         float extent = AverageFour(GatherExtents(groupThread.xy, 16));
 #if defined(CS_X_0)
-        bounds[cb_index.uIndex].maximum.x = extent;
+        sbBounds[cb_index.uIndex].vMax.x = extent;
 #elif defined(CS_X_NEG_1)
-        bounds[cb_index.uIndex].minimum.x = extent;
+        sbBounds[cb_index.uIndex].vMin.x = extent;
 #elif defined(CS_Z_2)
-        bounds[cb_index.uIndex].maximum.z = extent;
+        sbBounds[cb_index.uIndex].vMax.z = extent;
 #elif defined(CS_Z_NEG_3)
-        bounds[cb_index.uIndex].minimum.z = extent;
+        sbBounds[cb_index.uIndex].vMin.z = extent;
 #elif defined(CS_Y_4)
-        bounds[cb_index.uIndex].maximum.y = extent;
+        sbBounds[cb_index.uIndex].vMax.y = extent;
 #else
-        bounds[cb_index.uIndex].minimum.y = extent;
+        sbBounds[cb_index.uIndex].vMin.y = extent;
         float3 origin = viewToWorld._m03_m13_m23;
-        float3 worldMin = origin - bounds[cb_index.uIndex].minimum;
-        float3 worldMax = origin + bounds[cb_index.uIndex].maximum;
-        stagedBounds[cb_index.uIndex].minimum = worldMin;
-        stagedBounds[cb_index.uIndex].maximum = worldMax;
+        float3 worldMin = origin - sbBounds[cb_index.uIndex].vMin;
+        float3 worldMax = origin + sbBounds[cb_index.uIndex].vMax;
+        sbBoundsStageing[cb_index.uIndex].vMin = worldMin;
+        sbBoundsStageing[cb_index.uIndex].vMax = worldMax;
 #endif
     }
 }

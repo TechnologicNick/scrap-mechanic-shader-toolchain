@@ -27,7 +27,7 @@ def apply_cmp_hzb_hdr_recipe(
     return apply_compute_recipe(
         staging, records, blobs, compiler, name="cmp_hzb_hdr",
         includes=(
-            "projection_abi", "compute_tile", "compute_feedback_abi", "compute_cluster_abi",
+            "projection_abi", "compute_tile", "compute_feedback_abi", "cluster_abi",
             "material_cluster", "view_position", "cmp_hzb_shadow", "ao_depth",
         ),
         dispatch=_tiles,

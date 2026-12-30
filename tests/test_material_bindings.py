@@ -162,6 +162,25 @@ def test_fixed_and_feature_passes_have_to_agree_on_the_buffer(tmp_path: Path) ->
     assert frame in (tmp_path / "semantic/include/perframe_abi.hlsl").read_text()
 
 
+def test_cluster_layout_shared_across_three_slots_only_with_matching_reflection(tmp_path):
+    source = asset("cluster_abi.hlsl")
+    graphics, compute, feedback = specialize_features(source, {
+        "p": ["PIXEL_SHADER"], "c": ["COMPUTE_SHADER"],
+        "f": ["COMPUTE_SHADER", "SHADOW_FEEDBACK"],
+    }).values()
+    assert graphics.replace("b6", "b0") == compute
+    assert graphics.replace("b6", "b1") == feedback
+    fields = graphics.split("{", 1)[1].split("};", 1)[0]
+    anonymous = (
+        "cbuffer Cluster : register(b6)\n{\n"
+        "    struct {" + fields + "    } cb_cluster : packoffset(c0);\n}"
+    )
+    names = ReflectedNames(records={("Cluster", "cb_cluster"): "ClusterInfo"})
+    assert share_binding_layouts(tmp_path, anonymous, names).strip() == '#include "cluster_abi.hlsl"'
+    other = anonymous.replace("uVoxelCount", "otherCount")
+    assert "otherCount" in share_binding_layouts(tmp_path, other, names)
+
+
 def test_shorter_projection_layout_stays_local_regardless_of_recipe_order(tmp_path):
     local = _buffer("CB_PROJECTION", 5)
     assert share_binding_layouts(tmp_path, local) == local
