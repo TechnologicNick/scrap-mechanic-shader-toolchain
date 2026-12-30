@@ -133,7 +133,8 @@ void SpotLights(MaterialCluster cluster, MaterialSurface surface, LightReceiver 
 // Reflections use the same voxel as the local lights. The caller applies
 // its material's specular response to the returned probe radiance.
 void AccumulateClusterLights(MaterialVaryings input, MaterialSurface surface, float3 view,
-                             float depth, inout MaterialLighting lights, out float3 probe)
+                             float depth, float normalizedDepth, inout MaterialLighting lights,
+                             out float3 probe)
 {
     probe = 0.0;
     if (depth < cb_cluster.fClusterMaxFarTotal)
@@ -141,9 +142,6 @@ void AccumulateClusterLights(MaterialVaryings input, MaterialSurface surface, fl
         LightReceiver receiver;
         receiver.viewPosition = input.viewPosition;
         receiver.view = view;
-#if PS_WATER
-        float range = cb_vInverseCameraRange.x * depth;
-#endif
 #if PS_WATER && PS_REFLECTION_MULTI
         // Water prepares reflection and ambient lighting together. Glass
         // computes the same ray after its point and spot highlights.
@@ -153,7 +151,7 @@ void AccumulateClusterLights(MaterialVaryings input, MaterialSurface surface, fl
         receiver.world = world;
         receiver.neighbor = world + ddx_coarse(world) + ddy_coarse(world);
 #if PS_WATER
-        float fade = AmbientFade(range);
+        float fade = AmbientFade(normalizedDepth);
 #endif
         MaterialCluster cluster = FindMaterialCluster(input, depth);
 #if PS_WATER

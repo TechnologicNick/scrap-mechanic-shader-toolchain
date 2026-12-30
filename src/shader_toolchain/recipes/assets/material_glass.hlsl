@@ -132,7 +132,8 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
                                        occlusion, visibility);
 #if SM_CLUSTERED
     float3 probe;
-    AccumulateClusterLights(input, surface, view, -input.viewPosition.z, lights, probe);
+    float normalizedDepth = cb_vInverseCameraRange.x * eye.depth;
+    AccumulateClusterLights(input, surface, view, eye.depth, normalizedDepth, lights, probe);
 #endif
 #if PS_REFLECTION_MULTI && SM_CLUSTERED
     float3 reflection = probe * surface.specular;

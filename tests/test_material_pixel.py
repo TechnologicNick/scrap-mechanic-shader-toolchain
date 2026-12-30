@@ -439,6 +439,62 @@ SamplerState LinearWrapWrap : register(s3);
     assert "tFlowMap" not in body
 
 
+@pytest.mark.parametrize("underwater", [False, True])
+def test_water_refraction_preserves_the_critical_angle_and_index_ratio(underwater: bool) -> None:
+    source = """
+struct MaterialVaryings {
+    float3 tangent, bitangent, normal, worldPosition, viewPosition;
+};
+Texture2D<float2> tWaterNormal;
+SamplerState LinearWrapWrap;
+float2 cb_vContainerPixelSize, cb_vRenderScale, cb_vWaterScroll;
+float3 cb_vDirectionalLightToWaterWorld;
+float cb_fProjectionScale, cb_fWaterMapPatchSize, cb_fMipBias, cb_fDirectionalLightIntensity;
+float4x4 viewToWorld;
+""" + asset("material_waves.hlsl") + asset("material_refraction.hlsl") + """
+float2 main(float4 eyeParams : TEXCOORD0, float2 direction : TEXCOORD1,
+            float4 waves : TEXCOORD2) : SV_Target {
+    WaterView eye = (WaterView)0;
+    eye.nDotV = eyeParams.x;
+    eye.depth = eyeParams.y;
+    eye.fade.x = eyeParams.z;
+    eye.toEye.xy = direction;
+    WaterWaves water = (WaterWaves)0;
+    water.normal.xy = waves.xy;
+    water.combined.xy = waves.zw;
+    return RefractWater(eyeParams.ww, eye, water);
+}
+"""
+    flags = ["TERRAIN_WATER", "SM_DETAILED_LIGHTING", "SM_CLUSTERED"]
+    if underwater:
+        flags.append("TERRAIN_WATER_UNDER_SURFACE")
+    body = specialize_features(source, {"test": flags})["test"]
+    code = D3DCompiler().compile(body, "main", "ps_5_0", release=True)
+    terms = Terms()
+    result = execute(terms, decode(parse(code)), "fxc", {"o0.x": "u", "o0.y": "v"})
+    app, word = terms.app, terms.word
+    facing = app("$input_v0.x")
+    one = word(0x3F800000)
+    sin2 = app("mad", app("fneg", facing), facing, one)
+    # The critical angle uses 1 / 1.33². Underwater, the square root uses
+    # the square of the already rounded index, one ULP above float(1.33²).
+    critical = word(0x3F10B903)
+    squared = word(0x3FE26B52) if underwater else critical
+    transmitted = app("sqrt", app("mad", app("fneg", sin2), squared, one))
+    eta = 0x3FAA3D71 if underwater else 0x3F407B30
+    bend = app("mad", facing, word(eta | 0x80000000), app("fneg", transmitted))
+    for lane in "xy":
+        normal = app("$input_v2." + lane)
+        ray = app("mad", app("$input_v1." + lane), word(eta), app("mul", bend, normal))
+        if underwater:
+            ray = app("and", ray, app("ge", critical, sin2))
+        # The ray is masked before adding wave distortion to the offset.
+        _, (pixels, _, _) = terms.nodes[result.outputs["o0." + lane]]
+        _, (offset, _) = terms.nodes[pixels]
+        op, (actual, _, _) = terms.nodes[offset]
+        assert op == "mad" and actual == ray
+
+
 def test_shadow_filter_preserves_comparison_gathers_and_offsets() -> None:
     declarations = """
 float3 cb_vDirectionalLightDirectionWorld;

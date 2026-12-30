@@ -86,7 +86,9 @@ ForwardOutput ShadeWater(MaterialVaryings input)
     MaterialLighting lights = (MaterialLighting)0;
     lights.strongest = cb_vDirectionalLightColor;
     float3 probe;
-    AccumulateClusterLights(input, surface, view, -input.viewPosition.z, lights, probe);
+    float depth = -input.viewPosition.z;
+    float normalizedDepth = cb_vInverseCameraRange.x * depth;
+    AccumulateClusterLights(input, surface, view, depth, normalizedDepth, lights, probe);
 #if PS_REFLECTION_MULTI
     reflection = probe * surface.specular;
 #endif

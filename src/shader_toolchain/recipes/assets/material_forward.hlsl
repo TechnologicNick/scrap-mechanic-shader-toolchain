@@ -25,8 +25,8 @@ ForwardOutput AccumulateBehind(float3 color, float alpha, float depth, float3 we
     float3 contrast = abs(weightColor.xxy - weightColor.zyz);
     float weight = (depth + (contrast.x + contrast.y + contrast.z)) * alpha;
     ForwardOutput output;
-    output.weightedColor = weight * color;
-    output.coverageWeight = float2(weight * alpha, weight);
+    output.weightedColor = color * weight;
+    output.coverageWeight = float2(alpha * weight, weight);
     return output;
 }
 #else

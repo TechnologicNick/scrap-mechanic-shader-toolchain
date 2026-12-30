@@ -106,12 +106,14 @@ ASSET_PROBES = [
      "noise < input.dither", "false"),
     ("water caustics", TERRAIN_WATER,
      "WaterCaustics(worldBed.xy, height) * frame", "0.0"),
+    ("caustic layer blend", TERRAIN_WATER,
+     "CausticScale(layer + 1.0)", "CausticScale(layer)"),
     ("shoreline", TERRAIN_WATER, "foam * foamTint", "0.0 * foamTint"),
     ("distant glint", TERRAIN_WATER, "glint * palette.y", "0.0"),
     ("underwater refraction", "SM_SHADER_AD0796C7D2B7263F",
      "screen.z < refractedZ ? screen.xy : refracted", "screen.xy"),
     ("water behind glass", "SM_SHADER_03E7C2D68FD32A61",
-     "color * 0.5, opacity", "color, opacity"),
+     "color *= 0.5;", "color *= 1.0;"),
 ]
 
 BLOCK_PROBES = [
