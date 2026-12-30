@@ -401,6 +401,76 @@ For a failed check, a SAT model pinpoints an obligation in the abstraction.
 If a solver times out, a verified closed assignment can still witness SAT.
 An unsuccessful search for a witness never establishes equivalence.
 
+## Restoring operand order
+
+There are two distinct claims. The default result always describes a direct
+FXC compilation. For a conditional program, `--restore-order` also asks whether
+FXC's instructions can be emitted in the operand order used by the game. The
+second result needs no floating-point swap hypothesis. It still assumes common
+deterministic instruction semantics, including the same interpretation of
+identical ordered arithmetic operations. A driver could choose different
+contractions or precision based on surrounding instructions.
+
+The optional backend requires [vkd3d-shader](https://gitlab.winehq.org/wine/vkd3d)
+1.7 or later for its public `vkd3d_shader_serialize_dxbc` API. On x64 Windows,
+`scripts/get-dxbc-writer.ps1` downloads pinned [Fedora MinGW binaries](https://packages.fedoraproject.org/pkgs/vkd3d/mingw64-vkd3d/fedora-44.html)
+and their runtime dependencies. It verifies both the archive and DLL hashes
+and keeps them under `build/vkd3d`. Alternatively, set `SM_VKD3D_SHADER` to
+the path of an existing compatible library. The browser and Node checker
+read saved bytes without this dependency.
+
+```powershell
+.\scripts\get-dxbc-writer.ps1
+uv run --extra cvc5 sm-shaders prove output --selector 02B6320EEE89A166 `
+  --restore-order --proof-tree --evidence build\part-check --cvc5
+uv run --extra cvc5 sm-shaders replay build\part-check --corpus output --cvc5
+uv run sm-shaders gpu-fuzz output --shader main_part `
+  --selector SM_SHADER_02B6320EEE89A166 --restore-order --bitwise
+```
+
+The compiler pass has three steps.
+
+1. [Propose permutations](../src/shader_toolchain/proof/order.py) from a
+   separate symbolic execution. Keep each physical occurrence of arithmetic
+   distinct, even if common subexpressions have the same value. Group live
+   lanes by opcode and source value numbers. Where the original uses both
+   orders, try pairing equal-sized groups in instruction order. This can
+   guess wrong. The proposal contributes no proof premise.
+2. [Emit the candidate](../src/shader_toolchain/operand_order.py) using only
+   the FXC binary and ascending pairs of **FXC program DWORD offset** and
+   **destination mask** (bits 1, 2, 4 and 8 for x, y, z and w). A whole
+   exchange moves the two encoded sources including modifiers and addressing.
+   The addend of `mad` stays in place. A partial exchange can interleave
+   swizzles of one register. Otherwise two disjoint writes must preserve the
+   old values read by the second instruction. Reject cyclic dependencies.
+   The writer updates the program length and the two relevant `STAT` counters
+   for splits. It cannot copy game instructions, literals, signatures or
+   reflection. Unchanged programs retain the freshly compiled bytes.
+3. Decode the serialized candidate again and run the complete checker against
+   the original, with arithmetic swap hypotheses disabled. If a conditional
+   shader cannot be restored and proved, the command fails. A cache build
+   with this flag recompiles all shaders, requires ABI preservation, and
+   disallows fallback. The build uses Z3. Request `--cvc5` on `prove`,
+   `replay` or `export --viewer` for the independent second solver.
+
+The top-level status, assumptions, SMT query and `rebuilt.dxbc` still refer
+to raw FXC. A changed variant has a nested `restored` record with a separate
+binary hash, proof result and `operand_order` plan. A saved evidence directory
+contains the extra binary and any proof files in a `restored/` subdirectory.
+The `summary.restored` totals include all unchanged shaders once. The count of
+reordered instructions can differ from the number of scalar hypotheses.
+One exchange can affect four lanes, and one expression can occur repeatedly.
+
+Use **Proof summary → Restored order** in a library exported with
+`--restore-order`. For example, open `#02B6320EEE89A166/diff/restored`.
+**Evidence** lists the FXC and reordered instructions and links to each
+location. **Replay bundle** includes both outputs. A local check on the
+restored result verifies the original FXC proof, the exact token edits,
+unchanged chunks, the recorded splits and the new proof. Run
+`node src/shader_toolchain/reader/check-library.js --restored build/library`
+for the same checks across the export. Python replay recompiles the source
+and rederives the plan without trusting a supplied list of edits.
+
 ## Reproduce the complete cache check
 
 Use the same original cache used to reconstruct `output`. The optional
@@ -419,6 +489,19 @@ uv run --extra cvc5 sm-shaders replay build\library --corpus output `
   --cvc5 --fp32 -j 8 --report build\replayed.json
 uv run --extra cvc5 sm-shaders prove-fp32 --cvc5 --proof-tree --evidence build\laws
 ```
+
+To check both builds in one run, also build the ordered cache.
+
+```powershell
+uv run sm-shaders build output build\ordered.sbc --restore-order --jobs 8
+uv run --extra cvc5 sm-shaders prove output --restore-order --cvc5 --require-all `
+  --original-cache $original --rebuilt-cache build\compiled.sbc `
+  --restored-cache build\ordered.sbc --report build\both.json -j 8
+```
+
+`--restored-cache` also works with `replay` on evidence containing both
+outputs. Passing a restored cache as `--rebuilt-cache` will fail if the
+packed program disagrees with ordinary FXC output.
 
 `report.json` in the evidence directory (or `proofs.json` in a library)
 records each descriptor, flags, source and binary digests, result and

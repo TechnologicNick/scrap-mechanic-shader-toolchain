@@ -166,6 +166,28 @@ extra assumptions. Read the [validation guide](docs/TRANSLATION-VALIDATION.md)
 before interpreting the results as claims about a particular driver. GPU
 testing remains a separate check.
 
+### Restore operand order when it matters
+
+The optional `--restore-order` backend preserves the HLSL and adds a second
+result for each conditional FXC program. It can exchange two source operands
+or split a vector operation into disjoint lanes. Each output must pass a new
+proof without arithmetic swap assumptions. Plain FXC remains the default.
+
+```powershell
+.\scripts\get-dxbc-writer.ps1
+uv run --extra cvc5 sm-shaders prove output --selector 02B6320EEE89A166 `
+  --restore-order --cvc5 --evidence build\ordered-part
+uv run sm-shaders build output build\ordered.sbc --restore-order --jobs 8
+uv run --extra cvc5 sm-shaders export output build\ordered-library `
+  --viewer --restore-order --fp32 --cvc5 -j 8
+node src/shader_toolchain/reader/check-library.js --restored build/ordered-library
+```
+
+In **DXBC diff**, switch between **Raw FXC** and **Restored order**.
+Open **Evidence** to see the individual edits and verify them locally.
+Read [how the backend works](docs/TRANSLATION-VALIDATION.md#restoring-operand-order)
+for dependencies, replay and checks on the packed cache.
+
 ### GPU differential fuzzing
 
 Build the native D3D11 runner together with the decompiler dependencies, or by
