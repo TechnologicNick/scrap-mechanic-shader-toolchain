@@ -164,9 +164,9 @@ float4 mainPS(float4 position : SV_Position0, float2 uv : UNSCALED_UV0)
         float4 sampleValue = SampleProbeLinear(sampleDirection);
         float weight = SampleWeight(sampleValue, accumulatedDistance);
         float distance = DecodeProbeDepth(sampleValue.a);
-        totalWeight = weight + totalWeight;
-        accumulatedDistance = distance * weight + accumulatedDistance;
-        accumulatedColor = accumulatedColor + sampleValue.rgb * weight;
+        totalWeight += weight;
+        accumulatedDistance += distance * weight;
+        accumulatedColor += sampleValue.rgb * weight;
     }
 
     float normalization = max(0.001, totalWeight);

@@ -44,13 +44,13 @@ float2 mainPS(
         return float2(EncodeCascadeIndirect(0.0), 1.0);
     }
 
+    float2 pixel = cb_vDownScaleing * cb_vPixelSizeMipUp;
     IndirectWeights weights;
     weights.glowScale = saturate(0.5 * cb_hdr.fHDRSignal) * 64.0 + 32.0;
     weights.chromaRange = cb_hdr.fHDRSignal * 1.5 + 0.5;
-    weights.maximum = (cb_fTodFactor + cb_fTodFactor) * cb_hdr.fHDRSignal + 4.5;
+    weights.maximum = cb_hdr.fHDRSignal * (cb_fTodFactor + cb_fTodFactor) + 4.5;
     weights.minimum = cb_fTodFactor * 0.5 + 0.5;
 
-    float2 pixel = cb_vDownScaleing * cb_vPixelSizeMipUp;
     float3 north = WeightedColor(uv + pixel * float2(0, -2), weights);
     float3 west = WeightedColor(uv + pixel * float2(-2, 0), weights);
     float3 east = WeightedColor(uv + pixel * float2(2, 0), weights);

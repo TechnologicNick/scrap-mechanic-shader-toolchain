@@ -54,7 +54,7 @@ float4 commonPS(BillboardVaryings input) : SV_Target0
     bool occluded = BehindGeometry(input.position.z, screenUv, input.depthOffset);
     float alpha = (occluded ? input.alphaScale * diffuse.a : diffuse.a) * color.a;
 #else
-    float alpha = (diffuse.a * float(packedColor >> 24)) * 0.00392156886;
+    float alpha = (float(packedColor >> 24) * diffuse.a) * 0.00392156886;
 #endif
     return float4(rgb, alpha);
 #endif

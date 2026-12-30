@@ -18,7 +18,7 @@ float4 mainPS(
     float4 foreground = sampleTexture.SampleLevel(
         sampleSampler, textureCoordinates, 0.0
     );
-    float3 tintedForeground = tint.rgb * foreground.rgb;
+    float3 tintedForeground = foreground.rgb * tint.rgb;
     if (foreground.a < vViewportMixfactor.z)
     {
         return float4(tintedForeground, tint.a * foreground.a);

@@ -32,7 +32,7 @@ BloomSample SampleBloom(
 
     float linearGlow = min(1.0, 2.00803 * glow);
     float curvedGlow = saturate(2.00803 * (glow - 0.5));
-    float glowWeight = (linearGlow + cb_bloom.fGlowCurveMax * curvedGlow) * distanceScale;
+    float glowWeight = (linearGlow + curvedGlow * cb_bloom.fGlowCurveMax) * distanceScale;
 
     float luminance = dot(sample.color, float3(0.2126, 0.7152, 0.0722));
     float thresholdWeight = max(0.0, luminance - threshold) * inverseThreshold;

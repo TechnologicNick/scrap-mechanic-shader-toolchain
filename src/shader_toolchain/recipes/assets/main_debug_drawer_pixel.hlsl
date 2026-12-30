@@ -3,7 +3,7 @@ float StripePattern(float2 uv)
 {
     float stripe = abs(sin(450.0 * (uv.x * cb_fViewportAspect + uv.y)));
     float square = stripe * stripe;
-    return square * square * stripe;
+    return stripe * (square * square);
 }
 #endif
 
@@ -19,7 +19,7 @@ float4 mainPS(DebugVaryings input) : SV_TARGET0
     float distancePastStart = abs(input.viewPosition.z) - (cb_vNearFarViewCorner.x + 6.0);
     float farFade = 1.0 - saturate(0.01 * distancePastStart);
     float depthFade = 1.0 - saturate(0.1 * (viewDepth - sceneDepth - 0.1));
-    float stripedAlpha = StripePattern(input.screen.xy) * (depthFade * farFade) * 0.33;
+    float stripedAlpha = (depthFade * farFade) * StripePattern(input.screen.xy) * 0.33;
     bool occluded = sceneDepth < viewDepth - 0.0125;
     return float4(input.color.rgb, occluded ? stripedAlpha : 0.33);
 #else

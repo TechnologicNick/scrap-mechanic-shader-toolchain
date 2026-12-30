@@ -33,8 +33,8 @@ ProbeResult mainPS(
     float3 bitangent;
     BuildHemisphereBasis(normal, tangent, bitangent);
 
-    float minimumColorScale = cb_fTodFactor * 0.5 + 0.5;
     float maximumColorScale = (cb_fTodFactor * 2.0 + 4.0) * 0.5 + 4.5;
+    float minimumColorScale = cb_fTodFactor * 0.5 + 0.5;
     float colorScaleRange = maximumColorScale - minimumColorScale;
     float minimumSampleWeight = cb_fTodFactor * cb_fTodFactor * -0.5 + 0.5;
     float3 weightedColorSum = 0.0;

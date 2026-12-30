@@ -844,7 +844,7 @@ POST_BLUR_PROBES = [
 POST_DEPTH_TO_PUSHMAP_PROBES = [
     ("gradient ring", "SM_SHADER_2BC089033084690C", "tap < 5", "tap < 4"),
     ("previous direction decay", "SM_SHADER_2BC089033084690C",
-     "previousDirection - decay", "previousDirection + decay"),
+     "sign(previousDirection), -decay", "sign(previousDirection), decay"),
     ("depth history", "SM_SHADER_2BC089033084690C",
      "max(encodedPreviousDepth, centerDepth)", "centerDepth"),
 ]

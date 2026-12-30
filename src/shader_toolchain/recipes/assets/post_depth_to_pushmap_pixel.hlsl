@@ -74,7 +74,7 @@ float3 mainPS(
         float2 decayedDirection = 0.0;
         if (dot(previousDirection, previousDirection) > decay * decay)
         {
-            decayedDirection = previousDirection - decay * sign(previousDirection);
+            decayedDirection = mad(sign(previousDirection), -decay, previousDirection);
         }
         if (missingCurrentDepth)
         {
