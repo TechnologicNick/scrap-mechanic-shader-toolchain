@@ -58,7 +58,8 @@ BillboardVaryings mainVS(
     float3 shiftedPosition = output.viewPosition;
     shiftedPosition.z += depthData.x * depthData.y;
     float2 shiftedDepth = mul(cb_xViewToProjection, float4(shiftedPosition, 1.0)).zw;
-    output.position.z = output.position.w * (shiftedDepth.x / shiftedDepth.y);
+    float ndcDepth = shiftedDepth.x / shiftedDepth.y;
+    output.position.z = ndcDepth * output.position.w;
 #endif
     return output;
 }

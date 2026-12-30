@@ -74,11 +74,11 @@ ImpostorVaryings mainVS(ImpostorVertex vertex)
     float3 up = mul(basis, normalize(vertical) * radius);
     float3 offset = right * corner.x + up * corner.y;
 
-    float yawAngle = saturate(polar / (0.5 * ringAngle)) * (view.delta * azimuthStep[ring]);
+    float yawAngle = (view.delta * azimuthStep[ring]) * saturate(polar / (0.5 * ringAngle));
     float3x3 yaw = RotateAround(normalize(basis._m01_m11_m21), yawAngle);
     float3 pitchAxis = mul(yaw, normalize(mul(basis, horizontal)));
     float3x3 pitch = RotateAround(normalize(pitchAxis), -(tilt * ringAngle));
-    float3 world = mul(pitch, mul(yaw, offset)) + center;
+    float3 world = center + mul(pitch, mul(yaw, offset));
     float3 cameraAxis = viewToWorld._m02_m12_m22;
 
     ImpostorVaryings output;
