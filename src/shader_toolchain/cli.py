@@ -137,6 +137,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="deprecated alias for --recompile-all",
     )
+    build_parser.add_argument(
+        "--restore-order", action="store_true",
+        help="compile every shader and require an ordered proof after optional operand swaps",
+    )
     compare_parser = commands.add_parser(
         "compare", help="compare shader assembly and runtime ABI between two caches"
     )
@@ -246,6 +250,10 @@ def build_parser() -> argparse.ArgumentParser:
     fuzz_parser.add_argument(
         "--prove", action="store_true", help="also require translation validation of the tested bytes",
     )
+    fuzz_parser.add_argument(
+        "--restore-order", action="store_true",
+        help="test the strictly verified ordered backend output on the device",
+    )
     device = fuzz_parser.add_mutually_exclusive_group()
     device.add_argument("--warp", action="store_true")
     device.add_argument(
@@ -323,6 +331,7 @@ def main() -> int:
                 args.corpus,
                 args.output,
                 recompile_all=args.recompile_all or args.strict,
+                restore_order=args.restore_order,
                 allow_dxbc_fallback=args.allow_dxbc_fallback,
                 allow_interface_changes=args.allow_interface_changes,
                 library=args.library,
@@ -439,6 +448,7 @@ def main() -> int:
                 warp=args.warp,
                 driver_defaults=args.driver_defaults,
                 prove=args.prove,
+                restore_order=args.restore_order,
                 verify_corpus=not args.skip_corpus_verification,
                 manifest=manifest,
                 expanded_sources=sources,

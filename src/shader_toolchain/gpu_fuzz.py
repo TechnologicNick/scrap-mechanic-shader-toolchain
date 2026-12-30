@@ -1034,6 +1034,7 @@ def fuzz_semantic_shader(
     bitwise: bool = False,
     verify_corpus: bool = True,
     prove: bool = False,
+    restore_order: bool = False,
     source_replacements: dict[str, str] | None = None,
     manifest: dict[str, Any] | None = None,
     expanded_sources: dict[str, str] | None = None,
@@ -1222,6 +1223,13 @@ def fuzz_semantic_shader(
             source = source.replace(marker, replacement)
             applied_replacements.append(marker)
     candidate = compiler.compile_variant(source, shader)
+    order_validation = None
+    if restore_order:
+        from .proof.order import validated_output
+
+        candidate, order_validation = validated_output(
+            shader["selector"], baseline_path.read_bytes(), candidate,
+        )
     harness_path = (
         harness
         or repository_root() / "build" / "gpu_diff" / "sm-gpu-diff.exe"
@@ -1364,7 +1372,14 @@ def fuzz_semantic_shader(
             "absolute_tolerance": absolute_tolerance,
             "relative_tolerance": relative_tolerance,
         }
-    if prove:
+    if order_validation:
+        report.update(order_validation)
+        if (
+            report["validation"]["original_sha256"] != report["baseline_dxbc_sha256"]
+            or report["validation"]["rebuilt_sha256"] != report["candidate_dxbc_sha256"]
+        ):
+            raise ToolchainError("ordered shader hashes changed during the comparison")
+    elif prove:
         from .proof.solver import verify_bytecodes
 
         # Use the very same compiled candidate that was given to D3D11,

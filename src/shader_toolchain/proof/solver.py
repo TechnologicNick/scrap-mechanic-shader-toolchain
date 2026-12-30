@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from dataclasses import dataclass
-from functools import cache
 
 import z3
 
@@ -33,10 +33,15 @@ class Evidence:
     previous: dict | None = None
 
 
-@cache
+_local = threading.local()
+
+
 def _context() -> z3.Context:
-    # Each worker process has its own solver, including on Windows spawn.
-    return z3.Context(proof=True)
+    # Native Z3 objects must never cross threads, including when a caller
+    # validates the candidate immediately before dispatching it to a device.
+    if not hasattr(_local, "context"):
+        _local.context = z3.Context(proof=True)
+    return _local.context
 
 
 def refutation(solver: z3.Solver) -> z3.ExprRef:

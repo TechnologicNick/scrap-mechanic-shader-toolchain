@@ -11,6 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from .. import dxbc, operand_order
+from ..reconstruct import ToolchainError
 from ..reflect import ShaderReflector
 from .control import execute
 from .relation import relate, swap
@@ -127,3 +128,21 @@ def restore(
     if proof.proof:
         row["proof_sha256"] = hashlib.sha256(proof.proof.encode()).hexdigest()
     return Restoration(emitted.bytecode, proof, emitted.locations(locations))
+
+
+def validated_output(selector: str, original: bytes, fxc: bytes) -> tuple[bytes, dict]:
+    """Strict build/device path. Never substitute reference bytes on failure."""
+    reflector = ShaderReflector()
+    raw = verify_bytecodes(original, fxc, reflector=reflector).record
+    if raw["status"] in {"dxbc-exact", "program-exact", "proved"}:
+        return fxc, {"validation": raw}
+    if raw["status"] != "conditional":
+        raise ToolchainError(
+            f"{selector}: cannot restore order after {raw['status']} "
+            + raw.get("reason", "FXC validation failed")
+        )
+    try:
+        ordered = restore(original, fxc, reflector=reflector)
+    except Unsupported as error:
+        raise ToolchainError(f"{selector}: {error}") from error
+    return ordered.bytecode, {"fxc_validation": raw, "validation": ordered.evidence.record}

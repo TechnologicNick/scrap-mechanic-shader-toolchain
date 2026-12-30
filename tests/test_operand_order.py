@@ -6,10 +6,12 @@ from pathlib import Path
 import pytest
 
 from shader_toolchain import dxbc, operand_order
+from shader_toolchain.build import _ordered_shader, build_cache
 from shader_toolchain.proof import order
 from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.proof.tokens import Unsupported, decode
 from shader_toolchain.reflect import ShaderReflector
+from shader_toolchain.reconstruct import ToolchainError
 from shader_toolchain.sbc import D3DCompiler
 
 
@@ -115,3 +117,24 @@ def test_dependency_check_includes_read_after_write_and_the_mad_addend():
     first, second = operand_order._permute(dxbc.Instruction(2, one_way), 1)
     assert first[1] & 0xF0 == 0x10 and second[1] & 0xF0 == 0x20
     assert first[-2:] == second[-2:] == one_way[-2:]
+
+
+@needs_writer
+def test_build_comparison_is_about_the_final_blob_and_the_compiler_output_is_retained():
+    a, b = pixel("v.x * v.y"), pixel("v.y * v.x")
+    final, report = _ordered_shader("example", a, b)
+    assert final == a and report["dxbc_exact"]
+    assert report["fxc_validation"]["status"] == "conditional"
+    assert report["fxc_validation"]["rebuilt_sha256"] == hashlib.sha256(b).hexdigest()
+    assert report["validation"]["status"] == "dxbc-exact"
+
+
+def test_ordered_build_refuses_fallback_or_changed_programs(tmp_path):
+    a = pixel("v.x * v.y")
+    final, report = _ordered_shader("example", a, a)
+    assert final == a and report["validation"]["status"] == "dxbc-exact"
+    with pytest.raises(ToolchainError, match="cannot restore order"):
+        _ordered_shader("example", a, pixel("v.x * v.w"))
+    for unsafe in ("allow_dxbc_fallback", "allow_interface_changes"):
+        with pytest.raises(ToolchainError, match="restore-order"):
+            build_cache(tmp_path, tmp_path / "out.sbc", restore_order=True, **{unsafe: True})
