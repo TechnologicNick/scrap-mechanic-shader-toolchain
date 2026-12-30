@@ -7,6 +7,7 @@
   <title>Scrap Mechanic · Shader library</title>
   <link rel="stylesheet" href="_reader/viewer.css">
   <script defer src="_reader/code.js"></script>
+  <script defer src="_reader/diff.js"></script>
   <script defer src="_reader/viewer.js"></script>
   <script defer src="_reader/catalog.js"></script>
 </head>
@@ -34,6 +35,7 @@
       </div>
       <div id="stages" aria-label="Stage"></div>
       <select id="group" aria-label="Pass or feature group"></select>
+      <select id="validation" aria-label="Validation result"></select>
       <div id="linked" hidden></div>
     </div>
     <div class="count"><span id="matches" aria-live="polite"></span><button id="reset">Reset</button></div>
@@ -67,6 +69,7 @@
           <button id="copy" title="Copy the active file">Copy</button>
           <a id="file" target="_blank" rel="noopener" title="Open the exported file">File ↗</a>
         </div>
+        <button id="verdict" title="Open the DXBC validation evidence" hidden></button>
       </div>
       <div id="sharedPath" hidden>
         <button id="sharedRoot" title="Return to the shared module"></button>
@@ -77,9 +80,38 @@
     <div id="editor" role="region" aria-label="Source listing" tabindex="0">
       <pre id="code">Loading the shader index…</pre>
     </div>
+    <section id="delta" aria-label="Original and recompiled DXBC" hidden>
+      <div id="diffBar" hidden>
+        <select id="diffMode" aria-label="DXBC representation">
+          <option value="asm">Instructions</option>
+          <option value="hex">Hex literals</option>
+          <option value="words">Token words</option>
+          <option value="reflection">Reflection</option>
+          <option value="container">DXBC bytes</option>
+        </select>
+        <select id="chunk" aria-label="DXBC chunk" hidden></select>
+        <button id="context" aria-pressed="false" title="Show changes with three lines of context">Changes only</button>
+        <button id="unified" aria-pressed="false" title="Stack the original and rebuilt lines">Unified</button>
+        <div class="hunks">
+          <button id="previous" title="Previous change (Shift+F7)" aria-label="Previous change">↑</button>
+          <span id="hunk" aria-live="polite"></span>
+          <button id="next" title="Next change (F7)" aria-label="Next change">↓</button>
+        </div>
+      </div>
+      <div id="diffHead" hidden><div id="before"></div><div id="after"></div></div>
+      <div id="diffCode" tabindex="0" role="region" aria-label="Bytecode differences"></div>
+    </section>
     <footer><span id="status"></span><span id="location"></span></footer>
   </main>
   <div id="toast" role="status" hidden></div>
+  <dialog id="evidence" aria-labelledby="evidenceTitle">
+    <div class="dialogHead">
+      <h2 id="evidenceTitle">Validation evidence</h2>
+      <button id="closeEvidence" aria-label="Close validation evidence">×</button>
+    </div>
+    <div id="proofInfo"></div>
+    <div id="downloads"></div>
+  </dialog>
   <noscript>Enable JavaScript to browse the local index, or open the HLSL files directly.</noscript>
 </body>
 </html>

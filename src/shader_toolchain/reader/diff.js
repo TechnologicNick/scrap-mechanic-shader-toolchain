@@ -1,0 +1,412 @@
+"use strict";
+
+const DIFF = -1;
+const verdicts = {
+  "dxbc-exact": "Identical DXBC",
+  "program-exact": "Identical program",
+  proved: "Proved in model",
+  conditional: "Conditional proof",
+  "interface-changed": "Interface changed",
+  "compile-error": "Compile error",
+  unsupported: "Unsupported",
+  inconclusive: "Inconclusive",
+  unknown: "Solver unknown",
+};
+
+function unpack64(text) {
+  return Uint8Array.from(atob(text), ch => ch.charCodeAt(0));
+}
+
+function hex(value, width = 8) {
+  return value.toString(16).padStart(width, "0");
+}
+
+function instructionRows(side, mode) {
+  const [offset, size] = side.chunks[side.program];
+  const view = new DataView(side.bytes.buffer, offset, size);
+  return side.offsets.map((start, i) => {
+    const end = side.offsets[i + 1] ?? size / 4;
+    const words = [];
+    for (let j = start; j < end; j++) words.push(hex(view.getUint32(4 * j, true)));
+    const raw = words.join(" ");
+    const [decimal, exact = decimal] = side.listing[i] || [raw];
+    const location = side.program + " · DWORD " + start;
+    const text = mode === "words" ? raw : mode === "hex" ? exact : decimal;
+    // The program length and version share the first line. Include the
+    // length in the display so a size change never looks like a false hit.
+    return {
+      line: mode === "words" ? start : i + 1,
+      key: i ? raw : side.program + raw,
+      op: i ? view.getUint32(4 * start, true) & 2047 : -1,
+      text: i || mode === "words" ? text : text + "  // " + side.program + " · " + size / 4 + " DWORDs",
+      exact, raw, location,
+    };
+  });
+}
+
+function byteRows(side, tag) {
+  const [start, length] = tag ? side.chunks[tag] || [0, 0] : [0, side.bytes.length];
+  const rows = [];
+  for (let i = 0; i < length; i += 16) {
+    const bytes = side.bytes.subarray(start + i, start + Math.min(i + 16, length));
+    const key = Array.from(bytes, x => hex(x, 2)).join(" ");
+    const ascii = Array.from(bytes, x => x >= 32 && x <= 126 ? String.fromCharCode(x) : ".").join("");
+    rows.push({line: hex(i, 4), key, text: key.padEnd(47) + "  " + ascii,
+      location: "File offset 0x" + hex(start + i)});
+  }
+  return rows;
+}
+
+// Align whole instructions by exact tokens first. In the gaps, align
+// replacements by opcode. This second pass never decides equality.
+function alignRows(left, right, field = "key") {
+  const rows = [];
+  const matches = lineDiff(left.map(v => v[field]), right.map(v => v[field]), 24000000);
+  let i = 0, j = 0;
+  let a = [], b = [];
+  function flush() {
+    if (a.length && b.length && field === "key" && a[0].op != null) {
+      rows.push(...alignRows(a, b, "op"));
+    } else {
+      for (let k = 0; k < Math.max(a.length, b.length); k++) rows.push([a[k], b[k]]);
+    }
+    a = [];
+    b = [];
+  }
+  for (const {kind} of matches) {
+    if (kind === "remove") a.push(left[i++]);
+    else if (kind === "add") b.push(right[j++]);
+    else {
+      flush();
+      rows.push([left[i++], right[j++]]);
+    }
+  }
+  flush();
+  return rows;
+}
+
+function displayRows(left, right, mode, chunk) {
+  if (mode === "container") {
+    // At a fixed byte offset, never align away a changed padding byte.
+    const a = byteRows(left, chunk), b = byteRows(right, chunk);
+    return Array.from({length: Math.max(a.length, b.length)}, (_, i) => [a[i], b[i]]);
+  }
+  if (mode === "reflection") {
+    const comments = s => s.reflection.map((text, i) => ({text, key: text, line: i + 1}));
+    return alignRows(comments(left), comments(right));
+  }
+  const aligned = alignRows(instructionRows(left, mode), instructionRows(right, mode));
+  for (const [a, b] of aligned) {
+    if (!a || !b || a.key === b.key || a.text !== b.text) continue;
+    // D3DDisassemble can round adjacent float bit patterns to the same
+    // decimal. Reveal the differing bits even in the friendly listing.
+    for (const item of [a, b]) {
+      item.text = a.exact === b.exact ? item.raw : item.exact;
+      item.location += " · identical printed text, showing exact bits";
+    }
+  }
+  return aligned;
+}
+
+function changes(rows) {
+  const starts = [];
+  let previous = false;
+  rows.forEach(([a, b], i) => {
+    const different = a?.key !== b?.key;
+    if (different && !previous) starts.push(i);
+    previous = different;
+  });
+  return starts;
+}
+
+function markedPair(left, right) {
+  const parts = s => s.match(/\s+|0x[\da-f]+|[+-]?\d+\.\d+(?:e[+-]?\d+)?|\w+|./gi) || [];
+  const output = ["", ""];
+  // Escape every token. Reflected names and the ASCII in byte dumps are
+  // shader data, even when they happen to contain markup.
+  for (const {kind, text} of lineDiff(parts(left), parts(right), 200000)) {
+    const token = escapeCode(text);
+    const html = kind && text.trim() ? "<mark>" + token + "</mark>" : token;
+    if (kind !== "add") output[0] += html;
+    if (kind !== "remove") output[1] += html;
+  }
+  return output;
+}
+
+function diffRow(pair, i, mode) {
+  const [a, b] = pair;
+  const changed = a?.key !== b?.key;
+  const highlightAsm = mode === "asm" || mode === "hex";
+  const marked = changed && a && b ? markedPair(a.text, b.text) : null;
+  const cells = pair.map((line, side) => {
+    if (!line) return '<div class="blank"></div>';
+    const html = marked ? marked[side] : highlightAsm
+      ? highlight(line.text, null, true, {}) : escapeCode(line.text);
+    const prefix = changed ? (side ? "+" : "−") : "";
+    const css = changed ? (side ? "add" : "remove") : "";
+    return '<div class="' + css + '"><span class="gutter" title="'
+      + escapeCode(line.location || "").replaceAll('"', "&quot;") + '">' + prefix + line.line
+      + '</span><code>' + html + '</code></div>';
+  });
+  return '<div class="diffRow ' + (changed ? "changed" : "equal") + '" data-index="' + i
+    + '">' + cells.join("") + "</div>";
+}
+
+function diffHTML(rows, mode, fold) {
+  const html = [];
+  let i = 0;
+  while (i < rows.length) {
+    if (!fold || rows[i][0]?.key !== rows[i][1]?.key) {
+      html.push(diffRow(rows[i], i, mode));
+      i++;
+      continue;
+    }
+    let end = i + 1;
+    while (end < rows.length && rows[end][0]?.key === rows[end][1]?.key) end++;
+    const first = i ? i + 3 : i;
+    const last = end === rows.length ? end : end - 3;
+    if (last > first + 1) {
+      for (; i < first; i++) html.push(diffRow(rows[i], i, mode));
+      html.push('<button class="gap" data-from="' + first + '" data-to="' + last
+        + '">Show ' + (last - first) + ' unchanged lines</button>');
+      i = last;
+    }
+    for (; i < end; i++) html.push(diffRow(rows[i], i, mode));
+  }
+  return html.join("");
+}
+
+let diffData, diffLines, starts, focusIndex;
+const loadingDiffs = new Set();
+
+function diffError(message) {
+  $("diffCode").textContent = message;
+  $("status").textContent = "Comparison unavailable";
+}
+
+function requestDiff(row) {
+  $("diffBar").hidden = $("diffHead").hidden = $("verdict").hidden = true;
+  $("diffCode").textContent = "Loading DXBC comparison…";
+  $("status").textContent = "Checking the saved export";
+  $("location").textContent = "";
+  if (diffData?.record.selector === row.selector) {
+    showDiff();
+    return;
+  }
+  if (loadingDiffs.has(row.id)) return;
+  loadingDiffs.add(row.id);
+  const script = document.createElement("script");
+  script.src = "_reader/diff/" + row.id + ".js";
+  script.onload = () => script.remove();
+  script.onerror = () => {
+    script.remove();
+    loadingDiffs.delete(row.id);
+    if (tab === DIFF && current === row) {
+      diffError("Cannot load this comparison. Keep the _reader/diff folder beside the other reader files.");
+    }
+  };
+  document.head.append(script);
+}
+
+async function loadShaderDiff({id, gzip}) {
+  try {
+    if (tab !== DIFF || current.id !== id) return;
+    if (typeof DecompressionStream === "undefined") {
+      throw new Error("Open this page in a browser with gzip stream support.");
+    }
+    const stream = new Blob([unpack64(gzip)]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const data = await new Response(stream).json();
+    if (tab !== DIFF || current.id !== id) return;
+    if (data.record.selector !== current.selector) throw new Error("The selector does not match.");
+    for (const side of [data.original, data.rebuilt]) {
+      if (side) side.bytes = unpack64(side.binary);
+    }
+    diffData = data;
+    showDiff();
+  } catch (error) {
+    if (tab === DIFF && current.id === id) diffError("Cannot open this comparison. " + error.message);
+  } finally {
+    loadingDiffs.delete(id);
+  }
+}
+
+function showDiff() {
+  const {record, original, rebuilt} = diffData;
+  const status = verdicts[record.status];
+  $("verdict").hidden = false;
+  $("verdict").dataset.result = record.status;
+  $("verdict").textContent = status + "  ·  Evidence ↗";
+  $("status").textContent = record.dxbc_exact ? "Every byte matches"
+    : record.chunks_exact ? "Chunk contents match · Container layout differs"
+    : record.changed_chunks ? "Changed chunks · " + record.changed_chunks.join(", ") : status;
+  if (!rebuilt) {
+    $("diffCode").textContent = record.reason;
+    return;
+  }
+  $("diffBar").hidden = $("diffHead").hidden = false;
+  const count = v => (v.offsets.length - 1).toLocaleString("en-US");
+  $("before").textContent = "Original DXBC · " + count(original) + " instructions";
+  $("after").textContent = "Recompiled HLSL · " + count(rebuilt) + " instructions";
+  const tags = new Set([...Object.keys(original.chunks), ...Object.keys(rebuilt.chunks)]);
+  const chunk = $("chunk");
+  const old = chunk.value;
+  chunk.replaceChildren(new Option("Whole file", ""));
+  for (const tag of tags) chunk.add(new Option(tag + (record.changed_chunks.includes(tag) ? "  Δ" : ""), tag));
+  if (tags.has(old)) chunk.value = old;
+  renderDiff();
+}
+
+function renderDiff(keepFocus = false) {
+  const mode = $("diffMode").value;
+  $("chunk").hidden = mode !== "container";
+  diffLines = displayRows(diffData.original, diffData.rebuilt, mode, $("chunk").value);
+  starts = changes(diffLines);
+  focusIndex = keepFocus && focusIndex < starts.length ? focusIndex : -1;
+  $("context").disabled = $("next").disabled = $("previous").disabled = !starts.length;
+  const code = $("diffCode");
+  code.innerHTML = diffHTML(diffLines, mode, starts.length && $("context").ariaPressed === "true");
+  if (!diffLines.length) code.textContent = "No entries in this view.";
+  let minus = 0, plus = 0;
+  for (const [a, b] of diffLines) {
+    if (a?.key !== b?.key) {
+      if (a) minus++;
+      if (b) plus++;
+    }
+  }
+  $("location").textContent = starts.length ? "−" + minus + "   +" + plus
+    : mode === "container" ? "Identical bytes" : mode === "reflection" ? "Identical listing" : "Identical program";
+  $("hunk").textContent = starts.length ? starts.length + (starts.length === 1 ? " change" : " changes") : "No changes";
+  code.scrollTo(0, 0);
+  if (focusIndex >= 0) gotoChange(0);
+}
+
+function gotoChange(direction) {
+  if (!starts?.length || $("diffBar").hidden) return;
+  if (focusIndex < 0 && direction < 0) focusIndex = 0;
+  focusIndex = (focusIndex + direction + starts.length) % starts.length;
+  const target = $("diffCode").querySelector('[data-index="' + starts[focusIndex] + '"]');
+  $("diffCode").querySelector(".focus")?.classList.remove("focus");
+  target.classList.add("focus");
+  target.scrollIntoView({block: "center", inline: "nearest"});
+  $("hunk").textContent = (focusIndex + 1) + " / " + starts.length;
+}
+
+function explainLaw(name) {
+  if (name === "independent-memory-slots") return "The reordered memory slots are independent and do not alias.";
+  if (name.startsWith("stable-reads-")) return "No concurrent changes to " + name.slice(13) + " during reordered loads.";
+  if (name.startsWith("symmetric-")) {
+    const op = name.slice(10);
+    const args = op === "mad" ? "the two factors" : "the operands";
+    return "Swapping " + args + " of " + op + " leaves all result bits unchanged.";
+  }
+  return name;
+}
+
+function downloadFile(label, suffix, bytes) {
+  const link = document.createElement("a");
+  link.textContent = label + " ↓";
+  link.download = current.id + "-" + suffix;
+  link.href = URL.createObjectURL(new Blob([bytes], {type: "application/octet-stream"}));
+  $("downloads").append(link);
+}
+
+function showEvidence() {
+  const {record: r, original, rebuilt, query, input} = diffData;
+  const panel = $("proofInfo");
+  panel.replaceChildren();
+  function add(tag, text, parent = panel) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+  add("strong", verdicts[r.status]).dataset.result = r.status;
+  add("p", r.source_name + " · " + r.entry_point + " · " + r.profile + " · " + r.compiler_flags);
+  if (r.dxbc_exact) add("p", "FXC produced the same bytes across the entire DXBC file.");
+  else if (r.status === "program-exact") {
+    add("p", "The executable token stream and runtime interface match. The container differs.");
+  } else if (r.status === "interface-changed") {
+    add("p", "The runtime interface changed. " + r.abi_differences.join(", "));
+  } else if (r.reason) add("pre", r.reason);
+  if (r.changed_chunks?.length) add("p", "Changed chunks · " + r.changed_chunks.join(", "));
+  if (query) {
+    add("h3", r.solver + " · " + r.logic + " · " + r.solver_result.toUpperCase());
+    add("p", r.solver_result === "unsat"
+      ? "No input or loop state violates the obligations in this model. The solver returned a refutation."
+      : "This check did not establish equivalence. A model of the abstraction can differ from GPU behavior.");
+    add("p", "Inputs are arbitrary 32-bit words. Both programs share deterministic operations for floating-point math and resource access. Matched memory and quad operations receive the same arbitrary replies after checking their operands and guards.");
+    const stats = add("dl", "");
+    for (const [label, value] of [
+      ["SSA values", r.ssa_values], ["Obligations", r.obligations], ["Output lanes", r.output_lanes],
+      ["Loops", r.loops], ["Invariants", r.invariants], ["Memory events", r.memory_events],
+      ["Quad operations", r.quad_calls],
+    ]) {
+      add("dt", label, stats);
+      add("dd", value.toLocaleString("en-US"), stats);
+    }
+    if (r.loops) add("p", "Loop invariants are checked at entry and across a step from arbitrary related states.");
+    if (r.assumptions.length) {
+      add("h3", "Required assumptions");
+      const list = add("ul", "");
+      for (const item of r.assumptions) add("li", explainLaw(item), list);
+      if (r.assumptions.some(x => x.startsWith("symmetric-"))) {
+        add("p", "NaN payloads, signed zero and hardware-specific arithmetic can make operand order matter.");
+      }
+    }
+    if (r.countermodel) {
+      add("h3", "Countermodel in the abstraction");
+      add("pre", JSON.stringify(r.countermodel, null, 2));
+    }
+    const goals = add("details", "");
+    add("summary", "Inspect obligations", goals);
+    add("pre", query.split("\n").filter(line => line.startsWith("  (distinct ")).join("\n"), goals);
+  }
+  const hashes = add("details", "");
+  add("summary", "SHA-256 fingerprints", hashes);
+  for (const [key, name] of [["source", "FXC input"], ["original", "Original"], ["rebuilt", "Rebuilt"], ["query", "SMT-LIB"]]) {
+    const value = r[key + "_sha256"];
+    if (value) add("pre", name + "\n" + value, hashes);
+  }
+  add("p", "This evidence describes the files when the library was exported. Recompile after editing.");
+  $("downloads").replaceChildren();
+  if (query) downloadFile("SMT-LIB", "query.smt2", query);
+  downloadFile("Result", "result.json", JSON.stringify(r, null, 2) + "\n");
+  downloadFile("FXC input", "input.hlsl", input);
+  downloadFile("Original", "original.dxbc", original.bytes);
+  if (rebuilt) downloadFile("Rebuilt", "rebuilt.dxbc", rebuilt.bytes);
+  const all = add("a", "All results ↗", $("downloads"));
+  all.href = "proofs.json";
+  all.target = "_blank";
+  all.rel = "noopener";
+  $("evidence").showModal();
+  panel.scrollTop = 0;
+}
+
+function initDiff() {
+  $("evidence").onclose = () => {
+    for (const link of $("downloads").querySelectorAll("[download]")) URL.revokeObjectURL(link.href);
+  };
+  $("closeEvidence").onclick = () => $("evidence").close();
+  $("verdict").onclick = showEvidence;
+  $("previous").onclick = () => gotoChange(-1);
+  $("next").onclick = () => gotoChange(1);
+  $("context").onclick = () => {
+    $("context").ariaPressed = String($("context").ariaPressed !== "true");
+    renderDiff(true);
+  };
+  $("unified").onclick = () => {
+    $("unified").ariaPressed = String($("delta").classList.toggle("unified"));
+    if (focusIndex >= 0) gotoChange(0);
+  };
+  $("diffMode").onchange = $("chunk").onchange = () => renderDiff();
+  $("diffCode").onpointerdown = () => document.body.classList.remove("browsing");
+  $("diffCode").onclick = e => {
+    const gap = e.target.closest(".gap");
+    if (!gap) return;
+    let html = "";
+    for (let i = Number(gap.dataset.from); i < Number(gap.dataset.to); ++i) {
+      html += diffRow(diffLines[i], i, $("diffMode").value);
+    }
+    gap.outerHTML = html;
+  };
+}

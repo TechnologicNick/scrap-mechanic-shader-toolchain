@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections import defaultdict
+from contextlib import closing
 from importlib.resources import files
 from pathlib import Path
 
 from .compare import normalized_assembly
 from .features import specialize_features
 from .hlsl import FEATURE_MARKER, LOCAL_INCLUDE, SharedModule
-from .reconstruct import ToolchainError
+from .proof.batch import DEFAULT_WORKERS, comparisons, summarize
 from .reflect import ShaderReflector, linkage_mismatch
 from .sbc import D3DCompiler
+from .viewer_diff import diff_payload, exported_source
 
 
 class _Module:
@@ -121,21 +122,36 @@ def _shared_sources(module: _Module, source: SharedModule, variants: list[dict])
     ]
 
 
-def write_viewer(corpus: Path, root: Path, records: list[dict], rows: list[dict]) -> None:
-    """Prepare a catalogue and one lazily loaded source bundle per module."""
+def write_viewer(
+    corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
+) -> dict:
+    """Prepare lazy source bundles and validate the on-disk export via FXC."""
     assets = files("shader_toolchain").joinpath("reader")
     data = root / "_reader"
     data.mkdir()
-    for path in (root / "index.html", data / "viewer.css", data / "code.js", data / "viewer.js"):
+    (data / "diff").mkdir()
+    for path in (root / "index.html", *(data / p for p in ("viewer.css", "code.js", "diff.js", "viewer.js"))):
         path.write_bytes(assets.joinpath(path.name).read_bytes())
 
-    compiler = D3DCompiler()
-    reflector = ShaderReflector()
     originals = {s["selector"]: s for s in records}
     groups = defaultdict(list)
     for row in rows:
         groups[row["source_name"]].append(row)
-    catalog = []
+    sources = (
+        exported_source(corpus, root, originals[row["selector"]], row)
+        for variants in groups.values() for row in variants
+    )
+    if jobs is None:
+        jobs = DEFAULT_WORKERS if len(rows) >= DEFAULT_WORKERS else 1
+    with closing(comparisons(sources, jobs=min(jobs, len(rows)))) as results:
+        return _publish(corpus, root, originals, groups, results)
+
+
+def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results) -> dict:
+    data = root / "_reader"
+    compiler = D3DCompiler()
+    reflector = ShaderReflector()
+    catalog, proofs = [], []
     for name, variants in groups.items():
         module = _Module()
         shared = []
@@ -143,16 +159,17 @@ def write_viewer(corpus: Path, root: Path, records: list[dict], rows: list[dict]
             shared = _shared_sources(module, SharedModule.read(corpus / "semantic", name), variants)
         for column, row in enumerate(variants):
             selector = row["selector"]
-            original = originals[selector]
-            path = (corpus / original["dxbc_path"]).resolve()
-            if not path.is_relative_to(corpus / "dxbc"):
-                raise ToolchainError(f"{selector} references bytecode outside the DXBC directory")
-            bytecode = path.read_bytes()
-            if hashlib.sha256(bytecode).hexdigest() != original["dxbc_sha256"]:
-                raise ToolchainError(f"DXBC hash differs for {selector}")
-
+            item = next(results)
+            bytecode = item.source.original
+            proof = item.evidence.record
+            if proof["selector"] != selector:
+                raise RuntimeError("DXBC comparisons returned in the wrong order")
+            proofs.append(proof)
             abi = reflector.abi(bytecode, include_bindings=True)
-            assembly = normalized_assembly(bytecode, compiler).splitlines()
+            listing = normalized_assembly(bytecode, compiler)
+            _script(data / "diff" / f"{selector[10:]}.js", "loadShaderDiff",
+                    diff_payload(item, compiler, listing))
+            assembly = listing.splitlines()
             first = next((i for i, line in enumerate(assembly)
                           if line.strip() and not line.startswith("//")), len(assembly))
             paths = [row["source"], row["bindings"], *row["libraries"]]
@@ -165,9 +182,18 @@ def write_viewer(corpus: Path, root: Path, records: list[dict], rows: list[dict]
                 **{k: v for k, v in row.items() if not k.endswith("sha256")},
                 "signature": module.signature(row["stage"], abi),
                 "column": column,
+                "validation": proof["status"],
+                "assumptions": proof["assumptions"],
             })
         _script(data / f"module-{name}.js", "loadShaderModule", {
             "name": name, "lines": list(module.lines), "code": module.code, "links": module.links(),
             "shared": shared,
         })
     _script(data / "catalog.js", "loadShaderCatalog", catalog)
+    summary = summarize(proofs)
+    summary["source"] = "standalone"
+    (root / "proofs.json").write_text(
+        json.dumps({"format_version": 1, "summary": summary, "shaders": proofs}, indent=2)
+        + "\n", encoding="utf-8", newline="\n",
+    )
+    return summary

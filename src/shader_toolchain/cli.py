@@ -80,8 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
     export_parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
     export_parser.add_argument(
         "--viewer", action="store_true",
-        help="add an offline source browser with reflected stage links and DXBC listings",
+        help="add an offline browser with original vs rebuilt DXBC diffs and proofs",
     )
+    export_parser.add_argument("-j", "--jobs", type=int, help="compiler and solver processes for --viewer")
     export_parser.add_argument(
         "--define", action="append", help="require a recovered definition (repeatable)"
     )
@@ -214,6 +215,7 @@ def main() -> int:
             result = export_library(
                 args.corpus, args.output, modules=args.module, stage=args.stage,
                 required_defines=args.define, excluded_defines=args.without, viewer=args.viewer,
+                jobs=args.jobs,
             )
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0

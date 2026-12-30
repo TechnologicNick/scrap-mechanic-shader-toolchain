@@ -41,7 +41,7 @@ function sharedSymbols(files, lines, offset, column) {
 // Keep long vendor headers responsive. Bound the LCS table after removing
 // common lines from either end. Every changed line remains visible even if
 // a pair of very different files exceeds the table limit.
-function lineDiff(before, after) {
+function lineDiff(before, after, maxCells = 3000000) {
   const rows = [];
   let i = 0, j = 0;
   let endA = before.length, endB = after.length;
@@ -56,7 +56,7 @@ function lineDiff(before, after) {
   const start = i;
   const width = endB - j + 1;
   const size = width * (endA - i + 1);
-  if (size <= 3000000 && i < endA && j < endB) {
+  if (size <= maxCells && i < endA && j < endB) {
     const table = new Uint16Array(size);
     for (let a = endA - 1; a >= start; --a) {
       for (let b = endB - 1; b >= start; --b) {

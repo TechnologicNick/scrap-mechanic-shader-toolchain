@@ -113,7 +113,10 @@ function searchResults() {
   const inStage = scope.filter(row => !stage || stage === row.stage);
   choices($("group"), counts(inStage, "group"), "All passes and features", label);
   const group = $("group").value;
-  results = inStage.filter(row => (!group || row.group === group) && terms.every(term => {
+  const inGroup = inStage.filter(row => !group || row.group === group);
+  choices($("validation"), counts(inGroup, "validation"), "All validation results", key => verdicts[key]);
+  const validation = $("validation").value;
+  results = inGroup.filter(row => (!validation || row.validation === validation) && terms.every(term => {
     const negative = term.startsWith("-");
     const word = negative ? term.slice(1) : term;
     if (!word) return true;
@@ -162,7 +165,7 @@ function showMore() {
         const position = [editor.scrollLeft, editor.scrollTop];
         navigate(row, sharedTab(row) + tab - sharedTab(current), hashState().line);
         editor.scrollTo(...position);
-      } else navigate(row);
+      } else selectVariant(row);
     }, "variant");
     b.dataset.id = row.id;
     b.setAttribute("aria-current", String(current === row));
@@ -175,8 +178,12 @@ function showMore() {
     id.textContent = row.id.slice(0, 8);
     const sub = document.createElement("small");
     sub.textContent = $("module").value ? detail(row) : title(row) + " · " + detail(row);
-    b.title = row.selector + "\n" + row.defines.join(" ");
-    b.append(mark, name, id, sub);
+    const verdict = document.createElement("span");
+    verdict.className = "validation";
+    verdict.dataset.result = row.validation;
+    verdict.textContent = verdicts[row.validation];
+    b.title = row.selector + "\n" + row.defines.join(" ") + "\n" + verdict.textContent;
+    b.append(mark, name, id, sub, verdict);
     fragment.append(b);
   }
   if (end < results.length) fragment.append(button("Show more", showMore, "more"));
@@ -197,6 +204,7 @@ function filterByFlag(flag) {
 
 function clearFilters() {
   $("group").value = "";
+  $("validation").value = "";
   $("query").value = "";
   stage = "";
   linked = null;
@@ -223,7 +231,7 @@ function unpin() {
 function compare() {
   if (pinned) unpin();
   else {
-    if (tab >= sharedTab(current)) navigate(current);
+    if (tab === DIFF || tab >= sharedTab(current)) navigate(current);
     clearFilters();
     pinned = current;
     stage = current.stage;
@@ -245,6 +253,9 @@ function loadShaderModule(data) {
 }
 
 function loadSource(row) {
+  $("verdict").hidden = true;
+  $("delta").hidden = true;
+  $("editor").hidden = false;
   const data = loaded.get(row.source_name);
   if (data) {
     moduleData = data;
@@ -306,6 +317,35 @@ function draw() {
   const files = moduleData.shared;
   const shared = files[tab - offset];
   if (tab >= offset && !shared) tab = 0;
+  const diff = tab === DIFF;
+  const buttons = tabs.map((name, index) => {
+    const b = button(name, () => navigate(current, index));
+    b.setAttribute("aria-pressed", String((shared ? offset : tab) === index));
+    return b;
+  });
+  const compareDXBC = button("DXBC diff", () => navigate(current, DIFF));
+  compareDXBC.title = "Original shader versus a fresh FXC compile of this HLSL";
+  compareDXBC.setAttribute("aria-pressed", String(diff));
+  buttons.splice(offset - 1, 0, compareDXBC);
+  $("tabs").replaceChildren(...buttons);
+  const selectedTab = $("tabs").querySelector('[aria-pressed=true]');
+  if (selectedTab) selectedTab.scrollIntoView({block: "nearest", inline: "nearest"});
+  const matches = variants.filter(row => related(row, current));
+  $("peers").hidden = !matches.length;
+  $("peers").textContent = (current.stage === "pixel" ? "VS" : "PS") + " matches · " + matches.length;
+  $("delta").hidden = !diff;
+  $("editor").hidden = $("tools").hidden = diff;
+  $("sharedPath").hidden = !shared;
+  $("verdict").hidden = true;
+  if (diff) {
+    const entry = symbolsIn(readLines(current, 0), 0).get(current.entry_point);
+    $("entry").disabled = !entry;
+    $("entry").onclick = () => navigate(current, 0, entry.line);
+    $("code").replaceChildren();
+    activeLines = [];
+    requestDiff(current);
+    return;
+  }
   const file = fileList(current)[tab];
   const listing = !file && !shared;
   activeLines = shared ? shared.lines.map(i => moduleData.lines[i]) : readLines(current, tab);
@@ -327,7 +367,6 @@ function draw() {
   const before = pinned && pinned !== current && baseTab >= 0 ? readLines(pinned, baseTab) : null;
   const {html, added, removed} = renderLines(activeLines, before, targets, listing);
   $("code").innerHTML = html;
-  $("sharedPath").hidden = !shared;
   if (shared) {
     const inactive = inactiveLines(shared, current.column);
     for (const line of $("code").children) {
@@ -353,12 +392,6 @@ function draw() {
       token.onclick = () => navigate(current, index);
     }
   }
-  $("tabs").replaceChildren(...tabs.map((name, index) => {
-    const b = button(name, () => navigate(current, index));
-    b.setAttribute("aria-pressed", String((shared ? offset : tab) === index));
-    return b;
-  }));
-  $("tools").hidden = false;
   $("file").hidden = !file;
   if (file) {
     $("file").href = file;
@@ -393,9 +426,6 @@ function draw() {
       }
     }
   }
-  const matches = variants.filter(row => related(row, current));
-  $("peers").hidden = !matches.length;
-  $("peers").textContent = (current.stage === "pixel" ? "VS" : "PS") + " matches · " + matches.length;
   let status = "Exported source";
   if (shared) status = "Shared HLSL · " + shared.path;
   else if (listing) status = "Original DXBC · " + (tab === offset - 1 ? "Compiler declarations" : "Instruction listing");
@@ -412,26 +442,32 @@ function draw() {
 }
 
 function hashState() {
-  const match = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})(?:\/(shared))?(?:\/(\d+))?(?:\/L(\d+))?$/i);
+  const match = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})(?:\/(shared|diff))?(?:\/(\d+))?(?:\/L(\d+))?$/i);
   if (!match) return {};
   const row = shaders.get(match[1].toUpperCase());
+  if (match[2]?.toLowerCase() === "diff") return {row, tab: DIFF};
   const offset = match[2] && row ? sharedTab(row) : 0;
   return {row, tab: offset + (Number(match[3]) || 0), line: Number(match[4]) || 0};
 }
 
+function selectVariant(row) {
+  navigate(row, tab === DIFF ? DIFF : 0);
+}
+
 function navigate(row, file = 0, line = 0, restore = false) {
   if (!row) return;
+  if ($("evidence").open) $("evidence").close();
   const offset = sharedTab(row);
-  const path = file >= offset ? "/shared" + (file > offset ? "/" + (file - offset) : "")
+  const path = file === DIFF ? "/diff" : file >= offset ? "/shared" + (file > offset ? "/" + (file - offset) : "")
     : (file || line ? "/" + file : "");
   const hash = "#" + row.id + path + (line ? "/L" + line : "");
   if (!restore && hash !== location.hash) history.pushState(null, "", hash);
   document.body.classList.remove("browsing");
   if (!restore && current === row && tab === file && moduleData) {
-    selectLine(line);
+    if (file !== DIFF) selectLine(line);
     return;
   }
-  if (pinned && (row.stage !== pinned.stage || row.source_name !== pinned.source_name || file >= offset)) {
+  if (pinned && (row.stage !== pinned.stage || row.source_name !== pinned.source_name || file >= offset || file === DIFF)) {
     unpin();
   }
   if (restore || ($("module").value && $("module").value !== row.source_name)) {
@@ -469,7 +505,8 @@ function loadShaderCatalog(catalog) {
     row.flags = row.defines.map(s => s.toLowerCase());
     row.transfers = row.flags.filter(s => s.startsWith("transfer_"));
     row.search = [row.source_name, row.selector, row.entry_point, row.group, title(row), detail(row),
-      row.stage, stages[row.stage], "0x" + row.id, "#" + row.bundle_index, ...row.defines].join(" ").toLowerCase();
+      row.stage, stages[row.stage], "0x" + row.id, "#" + row.bundle_index, row.validation,
+      ...row.assumptions, ...row.defines].join(" ").toLowerCase();
     shaders.set(row.id, row);
   }
   variants.sort((a, b) => (ranks.get(a.id) ?? 100) - (ranks.get(b.id) ?? 100)
@@ -484,14 +521,16 @@ function loadShaderCatalog(catalog) {
   navigate(state.row || variants[0], state.tab || 0, state.line || 0, true);
 }
 
+initDiff();
 $("module").onchange = () => {
   unpin();
   clearFilters();
   searchResults();
-  if ($("module").value) navigate(results[0]);
+  if ($("module").value) selectVariant(results[0]);
   else draw();
 };
 $("group").onchange = searchResults;
+$("validation").onchange = searchResults;
 $("query").oninput = () => {
   const id = $("query").value.trim().toUpperCase().replace(/^(?:SM_SHADER_|0X)/, "");
   if (shaders.has(id)) {
@@ -500,11 +539,11 @@ $("query").oninput = () => {
     $("module").value = shaders.get(id).source_name;
     $("query").value = id;
     searchResults();
-    navigate(shaders.get(id));
+    selectVariant(shaders.get(id));
   } else searchResults();
 };
 $("query").onkeydown = event => {
-  if (event.key === "Enter" && results.length) navigate(results[0]);
+  if (event.key === "Enter" && results.length) selectVariant(results[0]);
 };
 $("reset").onclick = () => {
   unpin();
@@ -546,6 +585,11 @@ $("open").onclick = () => document.body.classList.add("browsing");
 $("close").onclick = () => document.body.classList.remove("browsing");
 $("editor").onpointerdown = () => document.body.classList.remove("browsing");
 document.onkeydown = event => {
+  if ($("evidence").open) return;
+  if (tab === DIFF && event.key === "F7") {
+    event.preventDefault();
+    gotoChange(event.shiftKey ? -1 : 1);
+  }
   if (event.key === "Escape") document.body.classList.remove("browsing");
   if (event.key === "/" && !event.ctrlKey && !event.metaKey && event.target !== $("query")) {
     event.preventDefault();

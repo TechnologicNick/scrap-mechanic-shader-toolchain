@@ -1,3 +1,5 @@
+import base64
+import gzip
 import hashlib
 import json
 import shutil
@@ -5,18 +7,26 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import z3
 
 from shader_toolchain.export import export_library
 from shader_toolchain.hlsl import SharedModule, render_factored_module, render_shared_module
 from shader_toolchain.reconstruct import ToolchainError
 from shader_toolchain.sbc import D3DCompiler
 from shader_toolchain.viewer import _Module, _shared_sources
+from shader_toolchain.viewer_diff import _instructions, _side
 
 
 def payload(path, function):
     text = path.read_text(encoding="utf-8")
     assert text.startswith(function + "(") and text.endswith(");\n")
     return json.loads(text[len(function) + 1:-3])
+
+
+def diff(directory, selector):
+    row = payload(directory / f"_reader/diff/{selector[10:]}.js", "loadShaderDiff")
+    assert row["id"] == selector[10:]
+    return json.loads(gzip.decompress(base64.b64decode(row["gzip"])))
 
 
 def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
@@ -51,10 +61,12 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
     dest = tmp_path / "library"
     summary = export_library(corpus, dest, viewer=True)
     assert Path(summary["viewer"]) == dest / "index.html"
-    for name in ("code.js", "viewer.js", "catalog.js", "viewer.css"):
+    for name in ("code.js", "diff.js", "viewer.js", "catalog.js", "viewer.css"):
         assert (dest / "_reader" / name).is_file()
         assert name in (dest / "index.html").read_text(encoding="utf-8")
     rows = payload(dest / "_reader/catalog.js", "loadShaderCatalog")
+    assert summary["statuses"] == {"dxbc-exact": 3}
+    assert json.loads(Path(summary["report"]).read_bytes())["summary"]["unresolved"] == 0
     module = dest / "_reader/module-demo.js"
     assert "<script>" not in module.read_text()
     data = payload(module, "loadShaderModule")
@@ -62,6 +74,11 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
     assert data["links"] == {str(first): [pixel], str(pixel): [first]}
     assert second != first
     for row in rows:
+        item = diff(dest, row["selector"])
+        assert item["record"]["status"] == row["validation"] == "dxbc-exact"
+        assert item["original"] == item["rebuilt"]
+        assert base64.b64decode(item["rebuilt"]["binary"]) == compiler.compile_variant(item["input"], row)
+        assert item["query"] == ""
         sources = [[data["lines"][line] for line in file] for file in data["code"][row["selector"]]]
         for k, lines in zip(("source", "bindings"), sources):
             assert lines == (dest / row[k]).read_text().splitlines()
@@ -145,4 +162,89 @@ const files = [
 ];
 assert.deepEqual(sharedSymbols(files,lines,4,0).get("f"), {file:4, line:2});
 assert.deepEqual(sharedSymbols(files,lines,4,1).get("f"), {file:5, line:1});
+""", check=True, encoding="utf-8")
+
+
+def test_viewer_recompiles_an_edit_hidden_by_decimal_disassembly(tmp_path):
+    root, dest = tmp_path / "corpus", tmp_path / "library"
+    (root / "dxbc").mkdir(parents=True)
+    (root / "semantic").mkdir()
+    row = {
+        "selector": "SM_SHADER_ABCDEF0123456789", "source_name": "demo", "stage": "pixel",
+        "entry_point": "shade", "defines": [], "semantic_hlsl_path": "semantic/demo.hlsl",
+        "semantic_module_kind": "shared", "dxbc_path": "dxbc/one.dxbc",
+    }
+    source = (
+        "// SM_BINDINGS_BEGIN\n// SM_BINDINGS_END\n"
+        "float shade(): SV_Target { return asfloat(0x3f800000u); }"
+    )
+    compiler = D3DCompiler()
+    original = compiler.compile_variant(source, row)
+    (root / row["dxbc_path"]).write_bytes(original)
+    row["dxbc_sha256"] = hashlib.sha256(original).hexdigest()
+    (root / "manifest.json").write_text(json.dumps({"shaders": [row]}))
+    path = root / row["semantic_hlsl_path"]
+    path.write_text(render_shared_module("demo", source.replace("0000u", "0001u")))
+    assert export_library(root, dest, viewer=True)["unresolved"] == 1
+    item = diff(dest, row["selector"])
+    record = item["record"]
+    assert record["status"] == "inconclusive" and record["countermodel"]["mismatches"]
+    assert record["changed_chunks"] == ["SHEX"]
+    assert record["source_sha256"] == hashlib.sha256(item["input"].encode()).hexdigest()
+    a, b = [item[name]["listing"] for name in ("original", "rebuilt")]
+    assert a != b and [line[0] for line in a] == [line[0] for line in b]
+    solver = z3.Solver()
+    solver.from_string(item["query"])
+    assert solver.check() == z3.sat
+
+    path.write_text(render_shared_module("demo", source.replace("asfloat", "missing")))
+    failure = tmp_path / "failure"
+    assert export_library(root, failure, viewer=True)["statuses"] == {"compile-error": 1}
+    item = diff(failure, row["selector"])
+    assert item["rebuilt"] is None and item["query"] == ""
+    assert "missing" in item["record"]["reason"]
+
+
+def test_multiline_constants_and_unrecognized_disassembly_layouts():
+    example = "ps_5_0\ndcl_immediateConstantBuffer { { 1, 0, 0, 0 },\n { 2, 0, 0, 0 } }\nret\n"
+    assert len(_instructions(example)) == 3
+    c = D3DCompiler()
+    code = c.compile("float main():SV_Target {return 1;}", "main", "ps_5_0")
+    side = _side(code, c, "unknown format")
+    assert side["listing"] == []
+    offset, size = side["chunks"]["SHEX"]
+    assert code[offset-8:offset-4] == b"SHEX" and len(code[offset:offset+size]) == size
+    assert side["offsets"][:2] == [0, 2]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
+def test_reader_aligns_program_words_and_highlights_an_invisible_literal_change():
+    reader = Path(__file__).parents[1] / "src/shader_toolchain/reader"
+    code = "\n".join((reader / name).read_text(encoding="utf-8") for name in ("code.js", "diff.js"))
+    subprocess.run(["node", "-"], input=code + r"""
+const assert = require("node:assert/strict");
+const side = last => ({
+  bytes: new Uint8Array([80,0,0,0, 4,0,0,0, 54,0,0,2, last,0,128,63]),
+  chunks: {SHEX: [0,16]}, program: "SHEX", offsets: [0,2],
+  listing: [["ps_5_0"], ["mov r0.x, l(1.000000)", "mov r0.x, l(0x3f80000" + last + ")"]]
+});
+for (const mode of ["asm", "hex", "words"]) {
+  const rows = displayRows(side(0), side(1), mode, "");
+  assert.deepEqual(changes(rows), [1]);
+  const html = diffHTML(rows, mode, true);
+  assert(html.includes("<mark>"));
+  assert(html.includes("3f800001"));
+  assert.deepEqual(changes(displayRows(side(1), side(1), mode, "")), []);
+}
+assert.equal(displayRows(side(0), side(1), "container", "SHEX").length, 1);
+assert.deepEqual(changes(displayRows(side(0), side(1), "container", "SHEX")), [0]);
+assert(!markedPair("<script>", "a&b").join("").includes("<script>"));
+const operand = (key, op) => ({key, op, text:key, line:0});
+const a = Array.from({length: 35}, (_, i) => operand("a"+i, i));
+const b = [operand("new", 36), ...a.slice(0, 10), operand("changed", 10), ...a.slice(11, 34)];
+const rows = alignRows(a, b);
+assert.deepEqual(rows.flatMap(r=>r[0] || []), a);
+assert.deepEqual(rows.flatMap(r=>r[1] || []), b);
+assert.deepEqual(changes(rows), [0,11,35]);
+assert(diffHTML(rows, "asm", true).includes("unchanged lines"));
 """, check=True, encoding="utf-8")

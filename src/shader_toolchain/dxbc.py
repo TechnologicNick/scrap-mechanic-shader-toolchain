@@ -29,6 +29,7 @@ class Instruction:
 class Container:
     chunks: dict[str, bytes]
     program_tag: str
+    offsets: dict[str, int]
 
     @property
     def program(self) -> bytes:
@@ -66,6 +67,7 @@ def parse(bytecode: bytes) -> Container:
     if version != 1 or length != len(bytecode) or end > length:
         raise ValueError("invalid DXBC header or length")
     chunks = {}
+    offsets = {}
     for offset in sorted(struct.unpack_from(f"<{count}I", bytecode, 32)):
         if offset < end or offset + 8 > length:
             raise ValueError("overlapping or truncated DXBC chunk")
@@ -75,6 +77,7 @@ def parse(bytecode: bytes) -> Container:
         if tag in chunks or end > length:
             raise ValueError(f"duplicate or truncated {tag} chunk")
         chunks[tag] = bytecode[offset + 8 : end]
+        offsets[tag] = offset + 8
     programs = chunks.keys() & {"SHEX", "SHDR"}
     if len(programs) != 1:
         raise ValueError("expected one SHEX or SHDR program in DXBC")
@@ -82,7 +85,7 @@ def parse(bytecode: bytes) -> Container:
     data = chunks[tag]
     if len(data) < 8 or struct.unpack_from("<I", data, 4)[0] * 4 != len(data):
         raise ValueError(f"invalid {tag} program length")
-    return Container(chunks, tag)
+    return Container(chunks, tag, offsets)
 
 
 def binary_comparison(baseline: bytes, candidate: bytes) -> dict:
