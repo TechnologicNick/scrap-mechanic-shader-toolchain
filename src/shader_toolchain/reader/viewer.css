@@ -310,6 +310,27 @@ dialog::backdrop { background: #000a }
 #proofInfo .inspect { color: var(--blue); font-size: 12px; white-space: nowrap }
 #proofInfo li .inspect { margin-left: .55em }
 #proofInfo .inspect:hover { text-decoration: underline }
+.checkHere { margin-left: 12px; padding: 4px 10px; border: 1px solid #3b5068 }
+.localCount { display: block; margin-top: 16px }
+.openCheck { color: var(--gold) }
+.closedCheck { color: var(--green) }
+.localChoices {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  background: var(--bg); margin: 14px 0 8px; padding: 10px; border-radius: 6px;
+}
+.localChoices > span { margin-right: 4px }
+.localChoices button { padding: 5px 9px }
+.localChoices [aria-pressed] { border: 1px solid #434c5a; font: 12px var(--mono) }
+.localChoices [aria-pressed=true] { border-color: #476996; background: #20354d; color: #b7d8ff }
+.localChoices [aria-pressed=true]::before { content: "✓ " }
+.localChoices [aria-pressed=false]::before { content: "· " }
+.localGoals button {
+  display: grid; width: 100%; text-align: left; padding: 7px 10px; gap: 10px;
+  grid-template-columns: 58px minmax(0, 1fr) minmax(0, 35%); color: var(--text);
+}
+.localGoals button:nth-child(odd) { background: var(--bg) }
+.localGoals button:hover { background: #273446 }
+.localGoals code { font: 12px/1.5 var(--mono); color: var(--blue); text-align: right }
 .traceControls, .traceSource { display: flex; align-items: center; gap: 8px; margin-bottom: 8px }
 .traceControls > button { border: 1px solid #3b4655; padding: 6px 12px }
 .traceControls > input { flex: 1 }
@@ -328,6 +349,9 @@ dialog::backdrop { background: #000a }
   .traceControls { flex-wrap: wrap }
   .traceControls > input { flex: 1 0 100% }
   .traceControls > select { flex: 1 }
+  .localGoals button { grid-template-columns: 50px minmax(0, 1fr); gap: 3px 8px }
+  .localGoals code { grid-column: 2; text-align: left }
+  .checkHere { margin: 6px 6px 6px 0; display: block }
 }
 @media (max-width: 1130px) {
   .top { align-items: flex-start; flex-wrap: wrap; padding: 13px 15px 6px; gap: 8px }

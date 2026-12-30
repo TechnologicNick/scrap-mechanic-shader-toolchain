@@ -1,0 +1,110 @@
+"use strict";
+
+// Keep the exported result unchanged. Disabling a premise only changes the
+// local proof attempt. Each attempt starts from the original SMT-LIB.
+async function showLocalCheck(disabled = new Set(), selected = -1) {
+  const snapshot = diffData, panel = $("proofInfo");
+  const binary = snapshot.record.program_exact;
+  $("evidenceTitle").textContent = binary ? "Local byte comparison" : "Local proof check";
+  $("evidence").classList.toggle("tracing", !binary);
+  panel.replaceChildren();
+  panel.scrollTop = 0;
+  const root = traceElement(panel, "div", "", "localProof");
+  const header = traceElement(root, "div", "", "traceControls");
+  const back = traceElement(header, "button", "← Evidence", "inspect");
+  back.onclick = showEvidence;
+  back.focus({preventScroll: true});
+  const integrity = traceElement(header, "span", "Checking the saved files…");
+  let proof;
+  try {
+    proof = await checkShaderSnapshot(snapshot);
+    if (!root.isConnected) return;
+    if (!binary && proof.goals.length !== diffGraph.goals.length) throw new Error("Trace length mismatch");
+  } catch (error) {
+    integrity.textContent = "Local check unavailable";
+    traceElement(root, "p", error.message, "openCheck");
+    return;
+  }
+  integrity.textContent = "✓ SHA-256 fingerprints match the record";
+  integrity.className = "closedCheck";
+  if (binary) {
+    const unit = proof.exact ? "DXBC" : "program";
+    traceElement(root, "strong", "All " + proof.checkedBytes.toLocaleString("en-US") + " " + unit + " bytes match.");
+    if (!proof.exact) {
+      traceElement(root, "p", "Different chunks · " + snapshot.record.changed_chunks.join(", "));
+    }
+    traceElement(root, "p", "The browser read the chunk directories and compared the two saved binaries. The export checked the runtime interface. Use replay to recompile the HLSL.");
+    return;
+  }
+
+  const summary = traceElement(root, "strong", "", "localCount");
+  summary.setAttribute("role", "status");
+  const description = traceElement(root, "p");
+  const toggles = new Map(), ops = [...proof.laws.keys()].sort();
+  if (ops.length) {
+    const group = traceElement(root, "div", "", "localChoices");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Allowed operand swaps");
+    traceElement(group, "span", "Allow swaps");
+    for (const op of ops) {
+      const button = traceElement(group, "button", op + " · " + proof.laws.get(op));
+      button.setAttribute("aria-label", "Allow " + op + " swaps");
+      button.title = explainLaw("symmetric-" + op);
+      button.onclick = () => {
+        if (disabled.has(op)) disabled.delete(op);
+        else disabled.add(op);
+        run();
+      };
+      toggles.set(op, button);
+    }
+    traceElement(group, "button", "All", "inspect").onclick = () => { disabled.clear(); run(); };
+    traceElement(group, "button", "None", "inspect").onclick = () => { disabled = new Set(ops); run(); };
+    traceElement(root, "p", "Each number counts swap equations in the formula. Turn one off to restore DXBC operand order. The saved result and downloads stay unchanged.");
+  }
+
+  const details = traceElement(root, "details");
+  traceElement(details, "summary", "How this check works");
+  traceElement(details, "p", "The browser reads the full saved SMT formula. It gives the same ID to identical inputs and operations on equal arguments. It checks every swap, then applies exact bit and Boolean identities. If both sides of a check reduce to the same ID, they agree for every input under these assumptions.");
+  traceElement(details, "p", "This independent check covers the formula. It relies on the saved translation from DXBC. Use replay to repeat compilation, interface checks and translation with the native tools.");
+  const stats = traceElement(details, "p");
+  const rewrites = traceElement(details, "dl");
+  const heading = traceElement(root, "h3");
+  const goals = traceElement(root, "div", "", "localGoals");
+  function run() {
+    const result = disabled.size ? checkShaderQuery(snapshot.query, disabled) : proof;
+    const total = result.goals.length;
+    const open = result.goals.filter(item => !item.proved).length;
+    summary.textContent = (total - open) + " / " + total + " obligations proved locally";
+    summary.className = "localCount " + (open ? "openCheck" : "closedCheck");
+    const count = ops.length - disabled.size;
+    description.textContent = open
+      ? open + (open === 1 ? " check remains" : " checks remain") +
+        " open under this selection. An open check alone cannot show a difference on a GPU."
+      : count ? "All checks follow under the enabled arithmetic assumptions."
+        : "All checks follow with floating-point operands in DXBC order.";
+    for (const [op, button] of toggles) button.setAttribute("aria-pressed", String(!disabled.has(op)));
+    stats.textContent = result.definitions.toLocaleString("en-US") + " definitions · " +
+      result.terms.toLocaleString("en-US") + " distinct terms";
+    rewrites.replaceChildren();
+    rewrites.hidden = !result.rules.size;
+    for (const [rule, n] of result.rules) {
+      traceElement(rewrites, "dt", rule);
+      traceElement(rewrites, "dd", n.toLocaleString("en-US"));
+    }
+    heading.textContent = open ? "Trace obligations · Open checks first" : "Trace obligations";
+    goals.replaceChildren();
+    const rows = result.goals.map((goal, i) => ({...goal, i}));
+    for (const row of rows.sort((a, b) => a.proved - b.proved)) {
+      const button = traceElement(goals, "button");
+      button.dataset.index = row.i;
+      traceElement(button, "span", row.proved ? "Proved" : "Open", row.proved ? "closedCheck" : "openCheck");
+      traceElement(button, "span", row.label);
+      traceElement(button, "code", row.names.join(" = ") + " ↗");
+      button.onclick = () => showTrace("goals", "", "", {
+        index: row.i, back: () => showLocalCheck(disabled, row.i),
+      });
+    }
+  }
+  run();
+  if (selected >= 0) goals.querySelector('[data-index="' + selected + '"]')?.focus();
+}

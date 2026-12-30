@@ -142,14 +142,15 @@ function traceChoice(parent, label) {
   return select;
 }
 
-function showTrace(op = "", site = "", selected = "") {
+function showTrace(op = "", site = "", selected = "", local = null) {
   const graph = diffGraph;
   const panel = $("proofInfo");
   panel.replaceChildren();
   $("evidenceTitle").textContent = "SSA trace";
   $("evidence").classList.add("tracing");
   const controls = traceElement(panel, "div", "", "traceControls");
-  traceElement(controls, "button", "← Evidence", "inspect").onclick = showEvidence;
+  const back = traceElement(controls, "button", local ? "← Local check" : "← Evidence", "inspect");
+  back.onclick = local ? local.back : showEvidence;
   const kind = traceChoice(controls, "Trace type");
   const find = traceElement(controls, "input");
   find.type = "search";
@@ -276,7 +277,10 @@ function showTrace(op = "", site = "", selected = "") {
   };
   find.oninput = populate;
   populate();
-  if (selected) {
+  if (local) {
+    list.selectedIndex = local.index;
+    display();
+  } else if (selected) {
     const index = matches.findIndex(row => row.names[0] === selected);
     if (index >= 0) {
       list.selectedIndex = index;

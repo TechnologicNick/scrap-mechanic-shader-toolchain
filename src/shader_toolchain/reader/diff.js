@@ -525,6 +525,12 @@ function showEvidence() {
     return node;
   }
   add("strong", verdicts[r.status]).dataset.result = r.status;
+  const canReplay = rebuilt && ["dxbc-exact", "program-exact", "proved", "conditional"].includes(r.status);
+  if (canReplay) {
+    const check = add("button", r.program_exact ? "Compare bytes locally ↗" : "Check proof locally ↗");
+    check.className = "inspect checkHere";
+    check.onclick = () => showLocalCheck();
+  }
   add("p", r.source_name + " · " + r.entry_point + " · " + r.profile + " · " + r.compiler_flags);
   if (r.dxbc_exact) add("p", "FXC produced the same bytes across the entire DXBC file.");
   else if (r.status === "program-exact") {
@@ -594,7 +600,6 @@ function showEvidence() {
     if (value) add("pre", name + "\n" + value, hashes);
   }
   add("p", "This evidence describes the files when the library was exported. Recompile after editing.");
-  const canReplay = rebuilt && ["dxbc-exact", "program-exact", "proved", "conditional"].includes(r.status);
   if (canReplay) {
     const instructions = add("details", "");
     add("summary", "Recompile and verify the replay bundle", instructions);
