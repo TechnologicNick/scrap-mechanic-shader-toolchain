@@ -27,9 +27,15 @@ static const float4 corners[36] = {
 
 float2 RotateCorner(float2 corner, float2 size, float angle, uint flags, out float2 tangent)
 {
+    // Scale in the particle's local axes or in the rotated billboard axes.
     bool scaleAfter = (flags & 0x20000000u) != 0;
-    float2 local = scaleAfter ? corner : size * corner;
-    float2 scale = scaleAfter ? size : 1.0;
+    float2 scale = 1.0;
+    float2 local = size * corner;
+    if (scaleAfter)
+    {
+        scale = size;
+        local = corner;
+    }
     float sine, cosine;
     sincos(angle, sine, cosine);
     tangent = float2(sine, cosine);
@@ -76,7 +82,7 @@ float3 PlaceParticle(float3 center, float2 offset, float4 orientation, uint flag
         float3 up = viewToWorld._m01_m11_m21;
         float3 ray = normalize(center.zxy - camera.zxy).yzx;
         float3 right = cross(ray, up);
-        return center + (right * offset.x + up * offset.y);
+        return center + (offset.x * right + offset.y * up);
     }
 #if VS_TYPE_SPRITE
 #if VS_TYPE_AXIAL_SELF
@@ -90,7 +96,7 @@ float3 PlaceParticle(float3 center, float2 offset, float4 orientation, uint flag
     float3 axis = orientation.xyz;
     float3 side = normalize(cross(facing, axis));
     float angleFade = 6.0 - dot(facing, axis) * 6.0;
-    float fade = saturate(length(toCamera) * angleFade);
+    float fade = saturate(angleFade * length(toCamera));
     float4 faded = tint * fade;
     tint = flags & 0x00100000u ? float4(tint.rgb, faded.a) : faded;
     return center + (side * offset.x + axis * offset.y);
