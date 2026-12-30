@@ -2,7 +2,7 @@
 #include "include/projection_abi.hlsl"
 
 SamplerState LinearClampClamp : register(s6);
-Texture2D<float4> inputColor : register(t0);
+Texture2D<float4> tColor0 : register(t0);
 // SM_BINDINGS_END
 
 #include "include/luminance.hlsl"
@@ -13,7 +13,7 @@ static const float FXAA_SPAN_MAX = 8.0;
 
 float4 SampleInput(float2 uv)
 {
-    return inputColor.SampleLevel(LinearClampClamp, min(cb_vUvLimit, uv), 0.0);
+    return tColor0.SampleLevel(LinearClampClamp, min(cb_vUvLimit, uv), 0.0);
 }
 
 float4 mainPS(float4 position : SV_Position0, float4 interpolatedUv : UV0)

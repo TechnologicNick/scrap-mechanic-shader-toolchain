@@ -20,35 +20,35 @@ cbuffer cb : register(b0)
 #include "include/ffx_a.h"
 // SM_LIBRARY_END
 
-SamplerState LinearClamp : register(s6);
+SamplerState LinearClampClamp : register(s6);
 #if defined(HALF)
-Texture2D<AH4> inputTexture : register(t0);
+Texture2D<AH4> tIn : register(t0);
 #else
-Texture2D<float4> inputTexture : register(t0);
+Texture2D<float4> tIn : register(t0);
 #endif
-RWTexture2D<float4> outputTexture : register(u0);
+RWTexture2D<float4> tOut : register(u0);
 // SM_BINDINGS_END
 
 #if defined(EASU)
 #if defined(HALF)
 #define FSR_EASU_H 1
-AH4 FsrEasuRH(AF2 p) { return inputTexture.GatherRed(LinearClamp, min(cb_vUvLimit, p)); }
-AH4 FsrEasuGH(AF2 p) { return inputTexture.GatherGreen(LinearClamp, min(cb_vUvLimit, p)); }
-AH4 FsrEasuBH(AF2 p) { return inputTexture.GatherBlue(LinearClamp, min(cb_vUvLimit, p)); }
+AH4 FsrEasuRH(AF2 p) { return tIn.GatherRed(LinearClampClamp, min(cb_vUvLimit, p)); }
+AH4 FsrEasuGH(AF2 p) { return tIn.GatherGreen(LinearClampClamp, min(cb_vUvLimit, p)); }
+AH4 FsrEasuBH(AF2 p) { return tIn.GatherBlue(LinearClampClamp, min(cb_vUvLimit, p)); }
 #else
 #define FSR_EASU_F 1
-AF4 FsrEasuRF(AF2 p) { return inputTexture.GatherRed(LinearClamp, min(cb_vUvLimit, p)); }
-AF4 FsrEasuGF(AF2 p) { return inputTexture.GatherGreen(LinearClamp, min(cb_vUvLimit, p)); }
-AF4 FsrEasuBF(AF2 p) { return inputTexture.GatherBlue(LinearClamp, min(cb_vUvLimit, p)); }
+AF4 FsrEasuRF(AF2 p) { return tIn.GatherRed(LinearClampClamp, min(cb_vUvLimit, p)); }
+AF4 FsrEasuGF(AF2 p) { return tIn.GatherGreen(LinearClampClamp, min(cb_vUvLimit, p)); }
+AF4 FsrEasuBF(AF2 p) { return tIn.GatherBlue(LinearClampClamp, min(cb_vUvLimit, p)); }
 #endif
 #else
 #if defined(HALF)
 #define FSR_RCAS_H 1
-AH4 FsrRcasLoadH(ASW2 p) { return inputTexture.Load(ASW3(p, 0)); }
+AH4 FsrRcasLoadH(ASW2 p) { return tIn.Load(ASW3(p, 0)); }
 void FsrRcasInputH(inout AH1 r, inout AH1 g, inout AH1 b) {}
 #else
 #define FSR_RCAS_F 1
-AF4 FsrRcasLoadF(ASU2 p) { return inputTexture.Load(int3(p, 0)); }
+AF4 FsrRcasLoadF(ASU2 p) { return tIn.Load(int3(p, 0)); }
 void FsrRcasInputF(inout AF1 r, inout AF1 g, inout AF1 b) {}
 #endif
 #endif
@@ -76,7 +76,7 @@ void FilterPixel(uint2 pixel)
     FsrRcasF(color.r, color.g, color.b, pixel, Const0);
 #endif
 #endif
-    outputTexture[pixel] = float4(color, 1.0);
+    tOut[pixel] = float4(color, 1.0);
 }
 
 [numthreads(64, 1, 1)]

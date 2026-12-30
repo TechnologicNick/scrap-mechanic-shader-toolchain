@@ -24,7 +24,7 @@ float3 GaussianBlur(float2 center, bool vertical, bool inPixels)
         float2 uv = inPixels
             ? (center + offset) * cb_vContainerPixelSize
             : center + offset * cb_vContainerPixelSize;
-        color += inputColor.Sample(PointClampClamp, uv).rgb * BLUR_WEIGHTS[tap];
+        color += tColor0.Sample(PointClampClamp, uv).rgb * BLUR_WEIGHTS[tap];
     }
     return color;
 }

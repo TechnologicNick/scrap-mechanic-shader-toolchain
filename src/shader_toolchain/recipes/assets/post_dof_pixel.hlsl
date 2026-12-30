@@ -2,15 +2,15 @@
 #include "include/projection_abi.hlsl"
 
 SamplerState PointClampClamp : register(s1);
-Texture2D<float4> colorTexture : register(t0);
-Texture2D<float4> depthTexture : register(t1);
+Texture2D<float4> tColor : register(t0);
+Texture2D<float4> tDepth : register(t1);
 // SM_BINDINGS_END
 
 #include "include/luminance.hlsl"
 
 float ViewDepth(float2 uv)
 {
-    float deviceDepth = depthTexture.Sample(PointClampClamp, uv).r;
+    float deviceDepth = tDepth.Sample(PointClampClamp, uv).r;
     return cb_xViewToProjection._m23
         / (cb_xViewToProjection._m22 + deviceDepth);
 }
@@ -37,7 +37,7 @@ void AddTap(
 )
 {
     uv = min(cb_vUvLimit, uv);
-    float3 color = colorTexture.Sample(PointClampClamp, uv).rgb;
+    float3 color = tColor.Sample(PointClampClamp, uv).rgb;
     float viewDepth = min(centerDepth, ViewDepth(uv));
     float weight = Luminance(color) * FocusResponse(viewDepth, ring);
     float scaledWeight = kernelScale * weight;
@@ -52,7 +52,7 @@ float4 DepthOfField(float2 uv, float2 pixelStep)
     float weightSum = 0.0;
 
     AddTap(uv - pixelStep, centerDepth, 1.0, 0.5, colorSum, weightSum);
-    float3 centerColor = colorTexture.Sample(PointClampClamp, uv).rgb;
+    float3 centerColor = tColor.Sample(PointClampClamp, uv).rgb;
     float centerWeight = max(0.1, Luminance(centerColor));
     colorSum = centerColor * centerWeight + colorSum;
     weightSum = centerWeight + weightSum;

@@ -2,7 +2,7 @@
 #include "include/projection_abi.hlsl"
 
 SamplerState PointClampClamp : register(s1);
-Texture2D<float4> inputColor : register(t0);
+Texture2D<float4> tColor0 : register(t0);
 // SM_BINDINGS_END
 
 #include "include/gaussian_blur.hlsl"

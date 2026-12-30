@@ -713,7 +713,7 @@ BLUR_VOL_B_PROBES = [
 ]
 
 COMPILING_SHADERS_PROBES = [
-    ("animation", "SM_SHADER_5E01C1A67EDC70BA", "5.0 * parameters.time", "2.0 * parameters.time"),
+    ("animation", "SM_SHADER_5E01C1A67EDC70BA", "5.0 * cb_param.fTime", "2.0 * cb_param.fTime"),
 ]
 
 COPY_AUTO_HDR_PROBES = [
@@ -736,7 +736,7 @@ COPY_DEPTH_PROBES = [
 
 COPY_DEPTH_RECT_TO_COLOR_PROBES = [
     ("non-square rectangle", "SM_SHADER_9A05534FEEA6B143",
-     "rectangle.width, rectangle.height", "rectangle.width, rectangle.width"),
+     "cb_rect.width, cb_rect.height", "cb_rect.width, cb_rect.width"),
     ("source offset", "SM_SHADER_9A05534FEEA6B143", "uv * extent + origin", "uv * extent"),
 ]
 
@@ -868,7 +868,7 @@ POST_RESOLVE_TRANSPARENCY_PROBES = [
 ]
 
 SAVE_PAUSED_PROBES = [
-    ("pulse rate", "SM_SHADER_2862FD86C310D7AF", "4.0 * parameters.time", "2.0 * parameters.time"),
+    ("pulse rate", "SM_SHADER_2862FD86C310D7AF", "4.0 * cb_param.fTime", "2.0 * cb_param.fTime"),
 ]
 
 SSGI_PREPASS_PROBES = [
@@ -878,7 +878,7 @@ SSGI_PREPASS_PROBES = [
 ]
 
 UPRES_CLOUDS_PROBES = [
-    ("quarter pixel", "SM_SHADER_459550458732BE19", "0.25 * pixelSize", "0.5 * pixelSize"),
+    ("quarter pixel", "SM_SHADER_459550458732BE19", "0.25 * cb_vPixelSize", "0.5 * cb_vPixelSize"),
 ]
 
 PROBES = {

@@ -3,13 +3,13 @@
 
 SamplerState PointClampClamp : register(s1);
 SamplerState LinearClampClamp : register(s6);
-Texture2D<float3> lowResolutionBloom : register(t0);
-Texture2D<float> hierarchicalDepth : register(t1);
+Texture2D<float3> tIn : register(t0);
+Texture2D<float> tHzb : register(t1);
 // SM_BINDINGS_END
 
 float3 SampleBloom(float2 uv)
 {
-    return lowResolutionBloom.SampleLevel(
+    return tIn.SampleLevel(
         LinearClampClamp, min(cb_vUvLimitMipDown, uv), 0.0
     );
 }
@@ -26,7 +26,7 @@ float4 DepthWeights(
 
 float ReadDepth(float2 uv)
 {
-    return hierarchicalDepth.SampleLevel(PointClampClamp, uv, 1.0);
+    return tHzb.SampleLevel(PointClampClamp, uv, 1.0);
 }
 
 float3 mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
@@ -57,7 +57,7 @@ float3 mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
     corners += SampleBloom(uv + sw) * diagonal.z;
     corners += SampleBloom(uv + se) * diagonal.w;
     float cornerWeight = diagonal.x + diagonal.y + diagonal.z + diagonal.w;
-    float3 center = lowResolutionBloom.SampleLevel(LinearClampClamp, uv, 0.0);
+    float3 center = tIn.SampleLevel(LinearClampClamp, uv, 0.0);
     corners += 4.0 * center;
     cornerWeight += 4.0;
 

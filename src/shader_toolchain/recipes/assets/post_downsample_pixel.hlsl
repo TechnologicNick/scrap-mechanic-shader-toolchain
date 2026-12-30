@@ -3,7 +3,7 @@
 
 SamplerState PointClampClamp : register(s1);
 SamplerState LinearClampClamp : register(s6);
-Texture2D<float4> inputColor : register(t0);
+Texture2D<float4> tColor0 : register(t0);
 // SM_BINDINGS_END
 
 #include "include/gaussian_blur.hlsl"
@@ -12,14 +12,14 @@ float4 mainDownsamplePS(float4 position : SV_Position0, float2 uv : UV0)
     : SV_Target0
 {
     float2 offset = cb_vContainerPixelSize;
-    float3 sum = inputColor.SampleLevel(LinearClampClamp, uv - offset, 0.0).rgb;
-    sum = inputColor.SampleLevel(
+    float3 sum = tColor0.SampleLevel(LinearClampClamp, uv - offset, 0.0).rgb;
+    sum = tColor0.SampleLevel(
         LinearClampClamp, uv + float2(offset.x, -offset.y), 0.0
     ).rgb + sum;
-    sum = sum + inputColor.SampleLevel(
+    sum = sum + tColor0.SampleLevel(
         LinearClampClamp, uv + float2(-offset.x, offset.y), 0.0
     ).rgb;
-    sum = inputColor.SampleLevel(LinearClampClamp, uv + offset, 0.0).rgb + sum;
+    sum = tColor0.SampleLevel(LinearClampClamp, uv + offset, 0.0).rgb + sum;
     return float4(0.25 * sum, 1.0);
 }
 

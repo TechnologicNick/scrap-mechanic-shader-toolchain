@@ -2,18 +2,18 @@
 #include "projection_abi.hlsl"
 
 SamplerState LinearClampClamp : register(s6);
-Texture2D<float3> inputPushMap : register(t0);
+Texture2D<float3> tIn : register(t0);
 // SM_BINDINGS_END
 
 float GatherMaximumDepth(float2 uv)
 {
-    float4 depth = inputPushMap.GatherBlue(LinearClampClamp, uv);
+    float4 depth = tIn.GatherBlue(LinearClampClamp, uv);
     return max(max(depth.x, depth.y), max(depth.z, depth.w));
 }
 
 float2 ReadPush(float2 uv)
 {
-    return inputPushMap.SampleLevel(LinearClampClamp, uv, 0.0).xy;
+    return tIn.SampleLevel(LinearClampClamp, uv, 0.0).xy;
 }
 
 // Average the four displacements, but keep the closest of all 16 depth texels.

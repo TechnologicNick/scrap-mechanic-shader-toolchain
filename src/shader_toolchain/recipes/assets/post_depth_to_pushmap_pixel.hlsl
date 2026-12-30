@@ -11,7 +11,7 @@ cbuffer CB_PARAMS : register(b0)
         float fMaxDepth;
         float fMaxDepthRcp;
         float fDt;
-        float2 _padding;
+        float2 __padd0;
     } cb_params;
 }
 

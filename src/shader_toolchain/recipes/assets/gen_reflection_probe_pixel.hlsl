@@ -5,7 +5,7 @@ cbuffer CB_PARAMS : register(b0)
     {
         float fIndex;
         float fMipLevel;
-        float2 padding;
+        float2 __padd0;
     } cb_param;
 }
 
@@ -13,17 +13,17 @@ cbuffer CB_PARAMS : register(b0)
 SamplerState PointMirrorMirror : register(s2);
 SamplerState LinearMirrorMirror : register(s11);
 #if defined(PS_ARRAY)
-Texture2DArray<float4> probeTexture : register(t0);
+Texture2DArray<float4> taOctahedral : register(t0);
 #else
-Texture2D<float4> probeTexture : register(t0);
+Texture2D<float4> tOctahedral : register(t0);
 #endif
 #else
 SamplerState PointClampClamp : register(s1);
 SamplerState LinearClampClamp : register(s6);
 #if defined(PS_ARRAY)
-TextureCubeArray<float4> probeTexture : register(t0);
+TextureCubeArray<float4> taCubes : register(t0);
 #else
-TextureCube<float4> probeTexture : register(t0);
+TextureCube<float4> tCubes : register(t0);
 #endif
 #endif
 // SM_BINDINGS_END
@@ -88,17 +88,17 @@ float4 SampleProbePoint(float3 direction)
 #if defined(PS_OCTAHEDRAL)
     float2 uv = ProbeUv(direction);
 #if defined(PS_ARRAY)
-    return probeTexture.SampleLevel(PointMirrorMirror,
+    return taOctahedral.SampleLevel(PointMirrorMirror,
                                     float3(uv, cb_param.fIndex), 0.0);
 #else
-    return probeTexture.SampleLevel(PointMirrorMirror, uv, 0.0);
+    return tOctahedral.SampleLevel(PointMirrorMirror, uv, 0.0);
 #endif
 #else
 #if defined(PS_ARRAY)
-    return probeTexture.SampleLevel(PointClampClamp,
+    return taCubes.SampleLevel(PointClampClamp,
                                     float4(direction, cb_param.fIndex), 0.0);
 #else
-    return probeTexture.SampleLevel(PointClampClamp, direction, 0.0);
+    return tCubes.SampleLevel(PointClampClamp, direction, 0.0);
 #endif
 #endif
 }
@@ -108,17 +108,17 @@ float4 SampleProbeLinear(float3 direction)
 #if defined(PS_OCTAHEDRAL)
     float2 uv = ProbeUv(direction);
 #if defined(PS_ARRAY)
-    return probeTexture.SampleLevel(LinearMirrorMirror,
+    return taOctahedral.SampleLevel(LinearMirrorMirror,
                                     float3(uv, cb_param.fIndex), 0.0);
 #else
-    return probeTexture.SampleLevel(LinearMirrorMirror, uv, 0.0);
+    return tOctahedral.SampleLevel(LinearMirrorMirror, uv, 0.0);
 #endif
 #else
 #if defined(PS_ARRAY)
-    return probeTexture.SampleLevel(LinearClampClamp,
+    return taCubes.SampleLevel(LinearClampClamp,
                                     float4(direction, cb_param.fIndex), 0.0);
 #else
-    return probeTexture.SampleLevel(LinearClampClamp, direction, 0.0);
+    return tCubes.SampleLevel(LinearClampClamp, direction, 0.0);
 #endif
 #endif
 }

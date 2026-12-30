@@ -4,7 +4,7 @@ cbuffer CB_PARAMS : register(b0)
     struct
     {
         float fBlend;
-        float3 _padding;
+        float3 __padd0;
     } cb_param;
 }
 
