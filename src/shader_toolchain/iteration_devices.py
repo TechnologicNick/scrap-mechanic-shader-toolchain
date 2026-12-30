@@ -37,7 +37,7 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
     harness = repository_root() / "build/gpu_diff/sm-gpu-diff.exe"
     if not harness.is_file():
         raise ToolchainError("run scripts/build-gpu-harness.ps1 to enable device checks")
-    executable = key(digest(harness.read_bytes()),
+    executable = key(digest(harness.read_bytes()), digest(Path(__file__).read_bytes()),
                      digest(Path(__file__).with_name("gpu_fuzz.py").read_bytes()),
                      {p.name: digest(p.read_bytes()) for p in
                       (Path(__file__).parent / "recipes/assets").glob("*_fixture.hlsl")})
@@ -48,50 +48,70 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
     if preview:
         exported = {r["selector"]: r["source"] for r in
                     json.loads((preview / "index.json").read_bytes())["shaders"]}
-    for row in rows:
-        if row["status"] not in SUCCESS:
+    for primary, row, field in _candidates(rows):
+        if primary["status"] not in SUCCESS:
             summary["skipped"] += len(devices)
             continue
+        ordered = row is not primary
+        if ordered and (row["status"] not in SUCCESS - {"conditional"} or row["assumptions"]):
+            raise ToolchainError("ordered output lacks a proof without swaps")
         selector, module = row["selector"], row["source_name"]
         vertex, shader = select_fuzz_shader(manifest, module, selector)
         if vertex:
             Source.read(corpus, vertex, "")
-        row["devices"] = {}
+        primary[field] = {}
+        expanded = None
         for name, info in identities.items():
-            token = key(versions, executable, info, name, SEED, cases, module, selector,
-                        row["original_sha256"], row["rebuilt_sha256"], shader["defines"],
-                        shader.get("semantic_execution"), vertex and vertex["dxbc_sha256"])
+            token = key(versions and versions[0], executable, info, name, SEED, cases, module, selector,
+                        primary["rebuilt_sha256"], row["original_sha256"], row["rebuilt_sha256"],
+                        shader["defines"], shader.get("semantic_execution"),
+                        vertex and vertex["dxbc_sha256"])
             # Unknown driver version cannot authorize any cross-run reuse.
             reusable = store is not None and not info["id"].endswith("-0")
             result = store.read("device", token) if reusable else None
             hit = result is not None
             if not hit:
-                expanded = None
-                if preview:
-                    path = preview / exported[selector]
-                    expanded = {selector: resolve_local_includes(
-                        path.read_text(encoding="utf-8"), path, preview
-                    )}
-                elif shared:
-                    expanded = {selector: SharedModule.read(shared, module).compiler_source(shader["defines"])}
-                elif semantic:
-                    from .iteration import _bodies
-                    expanded = _bodies(SharedModule.read(semantic, module), [shader], False)
+                if expanded is None:
+                    if preview:
+                        path = preview / exported[selector]
+                        expanded = {selector: resolve_local_includes(
+                            path.read_text(encoding="utf-8"), path, preview
+                        )}
+                    elif shared:
+                        expanded = {selector: SharedModule.read(shared, module).compiler_source(shader["defines"])}
+                    elif semantic:
+                        from .iteration import _bodies
+                        expanded = _bodies(SharedModule.read(semantic, module), [shader], False)
                 report = fuzz_semantic_shader(
                     corpus, source_name=module, pixel_selector=selector, cases=cases, seed=SEED,
                     harness=harness, warp=name == "warp", bitwise=True, verify_corpus=False,
-                    manifest=manifest, expanded_sources=expanded,
+                    manifest=manifest, expanded_sources=expanded, restore_order=ordered,
                 )
+                fxc = report.get("fxc_validation", {}).get("rebuilt_sha256")
                 if (report["baseline_dxbc_sha256"] != row["original_sha256"]
-                        or report["candidate_dxbc_sha256"] != row["rebuilt_sha256"]):
+                        or report["candidate_dxbc_sha256"] != row["rebuilt_sha256"]
+                        or ordered and fxc != primary["rebuilt_sha256"]):
                     raise ToolchainError(f"{selector}: device inputs changed since validation")
                 result = report["comparison"]
-                if result.get("adapter", info["adapter"]) != info["adapter"]:
+                if result.get("adapter") != info["adapter"]:
                     raise ToolchainError("adapter changed during testing")
+                if result["passed"] and (
+                    not result.get("bitwise") or result.get("tested_cases") != cases
+                    or not result.get("compared_values")
+                    or result.get("exact_values") != result["compared_values"]
+                ):
+                    raise ToolchainError(f"{selector}: incomplete bitwise comparison")
                 if result["passed"] and reusable:
                     store.write("device", token, result)
             summary["hits" if hit else "executed"] += 1
             if not result["passed"]:
                 summary["failed"] += 1
-            row["devices"][name] = {"cached": hit, "comparison": result}
+            primary[field][name] = {"cached": hit, "comparison": result}
     return {**summary, "cases": cases, "seed": SEED, "adapters": identities}
+
+
+def _candidates(rows):
+    for primary in rows:
+        yield primary, primary, "devices"
+        if "restored" in primary:
+            yield primary, primary["restored"], "restored_devices"

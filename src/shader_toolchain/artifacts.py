@@ -53,6 +53,18 @@ def toolchain(strict: bool) -> tuple[str, str]:
     return fxc, validator
 
 
+@cache
+def order_writer() -> str:
+    """Keep raw FXC results reusable if only the optional writer changes."""
+    from .dxbc_writer import library_path
+
+    root = Path(__file__).parent
+    library = library_path()
+    return key(digest((root / "operand_order.py").read_bytes()),
+               digest((root / "dxbc_writer.py").read_bytes()),
+               digest(library.read_bytes()) if library.is_file() else None)
+
+
 class Artifacts:
     """One SQLite connection per process. Each write is a restart checkpoint."""
 

@@ -2,7 +2,7 @@ from shader_toolchain.iteration import check, representatives
 from shader_toolchain.artifacts import Artifacts
 from shader_toolchain.proof.batch import prove_corpus
 from shader_toolchain.reconstruct import ToolchainError
-from test_proof_batch import demo
+from test_proof_batch import demo, has_writer
 
 import pytest
 
@@ -46,6 +46,37 @@ def test_policies_and_original_bytes(demo, tmp_path):
     (demo / "dxbc/10.dxbc").write_bytes(b"edited")
     with pytest.raises(ToolchainError, match="hash differs"):
         check(demo, cache)
+
+
+@pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")
+def test_restored_edit_reuses_raw_proofs_and_replays_both_previews(demo, tmp_path):
+    from shader_toolchain.proof.replay import replay
+
+    cache = tmp_path / "cache.db"
+    raw = check(demo, cache, jobs=1)
+    with pytest.raises(ToolchainError, match="checks raw FXC"):
+        check(demo, cache, ordered_only=True, restore_order=True)
+    cold = check(demo, cache, jobs=1, restore_order=True)
+    assert cold["summary"]["work"] == {"compile_hits": 2, "proof_hits": 2, "restored": 1}
+    assert cold["summary"]["statuses"] == raw["summary"]["statuses"]
+    assert cold["summary"]["restored"]["statuses"] == {"dxbc-exact": 2}
+    assert check(demo, cache, jobs=1)["shaders"] == raw["shaders"]
+    assert check(demo, cache, jobs=1, restore_order=True)["summary"]["work"] == {"result_hits": 2}
+    first = check(demo, cache, jobs=2, restore_order=True, preview=tmp_path / "first")
+    second = check(demo, cache, jobs=1, restore_order=True, preview=tmp_path / "second")
+    assert second["summary"]["work"]["restoration_hits"] == 1
+    assert second["summary"]["work"]["diff_hits"] == 2
+    assert first["shaders"] == second["shaders"]
+    for folder in ("first", "second"):
+        summary = replay(tmp_path / folder, corpus=demo, jobs=1)["summary"]
+        assert summary["restored"]["changed"] == 1 and not summary["unresolved"]
+
+    # A new source location must be derived from this edit even on a plan hit.
+    hlsl = demo / "semantic/demo.hlsl"
+    hlsl.write_text("// edited\n" + hlsl.read_text())
+    third = check(demo, cache, jobs=1, restore_order=True, preview=tmp_path / "third")
+    assert third["summary"]["work"]["restoration_hits"] == 1
+    assert replay(tmp_path / "third", corpus=demo, jobs=1)["summary"]["unresolved"] == 0
 
 
 def test_damaged_artifact_misses(tmp_path):
@@ -111,7 +142,8 @@ def test_device_cache_requires_the_same_driver_and_case_count(demo, tmp_path, mo
         assert kwargs["bitwise"]
         return {"baseline_dxbc_sha256": expected["original_sha256"],
                 "candidate_dxbc_sha256": expected["rebuilt_sha256"],
-                "comparison": {"passed": passed}}
+                "comparison": {"passed": passed, "adapter": "fixture", "bitwise": True,
+                               "tested_cases": kwargs["cases"], "compared_values": 8, "exact_values": 8}}
 
     monkeypatch.setattr(devices, "fuzz_semantic_shader", fake)
 
@@ -127,6 +159,43 @@ def test_device_cache_requires_the_same_driver_and_case_count(demo, tmp_path, mo
     passed = False
     assert evaluate(10)["failed"] == 1
     assert evaluate(10)["executed"] == 1
+
+
+@pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")
+def test_ordered_device_checks_require_both_binaries(demo, tmp_path, monkeypatch):
+    from shader_toolchain import iteration_devices as devices
+
+    monkeypatch.setattr(devices, "repository_root", lambda: tmp_path)
+    binary = tmp_path / "build/gpu_diff/sm-gpu-diff.exe"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"fixture")
+    cache = tmp_path / "cache.db"
+    selector = "000000000000000B"
+    expected = check(demo, cache, jobs=1, selector=selector, restore_order=True)["shaders"][0]
+    monkeypatch.setattr(devices, "_identity", lambda *args: {"id": "test-1", "adapter": "fixture"})
+    monkeypatch.setattr(devices, "select_fuzz_shader", lambda m, *args: (None, m["shaders"][1]))
+    calls = []
+
+    def fake(*args, **kwargs):
+        calls.append(kwargs["restore_order"])
+        row = expected["restored"] if calls[-1] else expected
+        return {"baseline_dxbc_sha256": expected["original_sha256"],
+                "candidate_dxbc_sha256": row["rebuilt_sha256"],
+                "fxc_validation": {"rebuilt_sha256": fxc},
+                "comparison": {"passed": True, "bitwise": True, "adapter": "fixture",
+                               "tested_cases": kwargs["cases"], "compared_values": 8, "exact_values": 8}}
+
+    monkeypatch.setattr(devices, "fuzz_semantic_shader", fake)
+    settings = dict(selector=selector, device="warp", jobs=1)
+    fxc = expected["rebuilt_sha256"]
+    check(demo, cache, **settings)
+    both = check(demo, cache, restore_order=True, **settings)["shaders"][0]
+    assert calls == [False, True]
+    assert both["devices"]["warp"]["cached"] and not both["restored_devices"]["warp"]["cached"]
+    assert check(demo, cache, restore_order=True, **settings)["summary"]["devices"]["hits"] == 2
+    fxc = "changed"
+    with pytest.raises(ToolchainError, match="device inputs changed"):
+        check(demo, cache, restore_order=True, cases=100, **settings)
 
 
 def test_overlay_requires_complete_blocks_and_updates_every_consumer():

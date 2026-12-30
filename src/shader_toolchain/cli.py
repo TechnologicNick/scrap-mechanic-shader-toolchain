@@ -46,6 +46,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="fresh whole-module checks, both devices, viewer and HLSL ZIP")
     check.add_argument("--strict", action="store_true", help="require cvc5 as a second solver")
     check.add_argument("--ordered-only", action="store_true", help="reject floating-point swaps")
+    check.add_argument("--restore-order", action="store_true",
+                       help="also restore operand order and check the emitted program")
     check.add_argument("--timeout-ms", type=int, default=5000)
     check.add_argument("-j", "--jobs", type=int, default=4)
     check.add_argument("--preview", type=Path, help="new offline viewer directory (live with --watch)")

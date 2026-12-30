@@ -19,10 +19,14 @@ class _Section(C.Structure):
     _fields_ = [("tag", C.c_uint32), ("data", _Code)]
 
 
+def library_path() -> Path:
+    configured = os.environ.get("SM_VKD3D_SHADER")
+    return Path(configured) if configured else repository_root() / "build/vkd3d/libvkd3d-shader-1.dll"
+
+
 @cache
 def _library() -> C.CDLL:
-    configured = os.environ.get("SM_VKD3D_SHADER")
-    path = Path(configured) if configured else repository_root() / "build/vkd3d/libvkd3d-shader-1.dll"
+    path = library_path()
     try:
         lib = C.CDLL(str(path.resolve(strict=True)))
         lib.vkd3d_shader_serialize_dxbc.argtypes = [

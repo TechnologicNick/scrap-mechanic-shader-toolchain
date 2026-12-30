@@ -41,7 +41,7 @@ def release(args):
         viewer = root / "library"
         print("Compiling and checking the exported HLSL with both solvers", flush=True)
         export_library(corpus, viewer, modules=args.modules, viewer=True,
-                       jobs=args.jobs, cross_check=True, fp32=True)
+                       jobs=args.jobs, cross_check=True, fp32=True, restore_order=args.restore_order)
         report = json.loads((viewer / "proofs.json").read_bytes())
         rows = report["shaders"]
         if (len(rows) != len(selected)
@@ -49,19 +49,24 @@ def release(args):
                 or report["summary"]["fp32"]["conditional_remaining"]
                 or report["summary"]["unresolved"]):
             raise ToolchainError("missing or unresolved shaders in release")
+        changed = sum("restored" in row for row in rows)
+        if args.restore_order and changed != report["summary"]["statuses"].get("conditional", 0):
+            raise ToolchainError("some shaders still depend on operand swaps")
         independent = subprocess.run(
-            [node, str(Path(__file__).parent / "reader/check-library.js"), str(viewer)],
+            [node, str(viewer / "_reader/check-library.js"),
+             *(["--restored"] if args.restore_order else []), str(viewer)],
             capture_output=True, text=True, check=False,
         )
         if independent.returncode:
             raise ToolchainError("independent check failed: " + independent.stderr[:1000])
         checked = json.loads(independent.stdout)
-        if checked["open"] or checked["snapshots"] != len(rows):
+        if (checked["open"] or checked["snapshots"] != len(rows)
+                or args.restore_order and (checked["conditional"] or checked["restored"] != changed)):
             raise ToolchainError("independent checker left open obligations")
-        print(f"Testing {len(rows)} shaders on hardware and WARP", flush=True)
+        print(f"Testing {len(rows) + changed} programs on hardware and WARP", flush=True)
         devices = test_devices(None, corpus, manifest, rows, None, "both", args.cases,
                                None, viewer, None)
-        if devices.get("failed") or devices.get("executed") != 2 * len(rows):
+        if devices.get("failed") or devices.get("executed") != 2 * (len(rows) + changed):
             raise ToolchainError("incomplete or failed release device comparisons")
         archive = archive_sources(corpus, root / "sources.zip", modules=args.modules, standalone=True)
         with zipfile.ZipFile(root / "sources.zip") as packed:
@@ -76,11 +81,15 @@ def release(args):
             raise ToolchainError("corpus inputs changed during release")
         summary = {
             "variants": len(rows), "statuses": report["summary"]["statuses"],
+            "restore_order": args.restore_order, "changed": changed,
             "independent": checked, "devices": devices, "sources_sha256": archive["sha256"],
             "proofs_sha256": digest((viewer / "proofs.json").read_bytes()),
         }
         (root / "release.json").write_text(json.dumps({
             "summary": summary, "comparisons": {r["selector"]: r["devices"] for r in rows},
+            "restored_comparisons": {
+                r["selector"]: r["restored_devices"] for r in rows if "restored" in r
+            },
         }, indent=2) + "\n", encoding="utf-8")
         publish_new(root, target)
     print(json.dumps(summary, indent=2))

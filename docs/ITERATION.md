@@ -11,6 +11,7 @@ corpus or game.
 uv run sm-shaders check main_part --selector 0005E3CE8AA239F3
 uv run sm-shaders check main_part --quick
 uv run sm-shaders check main_part main_asset --quick 16 --watch
+uv run sm-shaders check main_part --quick 16 --restore-order --preview build/ordered-live --watch
 uv run sm-shaders check main_part --report build/material-check.json
 uv run --extra cvc5 sm-shaders check main_part --strict
 ```
@@ -29,6 +30,13 @@ whole corpus. A single selector can be given with or without `SM_SHADER_`.
 * `--strict` cross-checks symbolic proofs with cvc5. This still permits
   explicit floating-point symmetry assumptions. Add `--ordered-only` to
   reject those assumptions. Exact binary matches need no solver.
+* `--restore-order` checks the raw compiler result, then restores operand
+  order on conditional shaders and requires an ordered proof of each changed
+  binary. Use it separately from `--ordered-only`. Run
+  `./scripts/get-dxbc-writer.ps1` once for the optional writer. In a preview,
+  **Raw FXC** and **Restored order** show both comparisons. On edits to source
+  locations, cached plans are applied to the current bytes and source map.
+  The resulting bytes must match the hash in the cached proof.
 * `--watch` keeps up to four workers alive by default. Adjust with `-j`.
   Edit the HLSL and save to recheck. Stop with Ctrl+C. Restart after
   changing Python code, the native tools or installed dependencies.
@@ -82,6 +90,7 @@ numbered revision directory.
 ```powershell
 uv run --extra cvc5 sm-shaders replay build/material-live/1 --corpus output --cvc5
 node build/material-live/1/_reader/check-library.js build/material-live/1
+node build/ordered-live/1/_reader/check-library.js --restored build/ordered-live/1
 ```
 
 ## Device checks and releases
@@ -93,6 +102,7 @@ fixed seed and displays how many runs were reused.
 ```powershell
 uv run sm-shaders check main_part --quick --device both --cases 64
 uv run --extra cvc5 sm-shaders check post_fxaa --release build/fxaa-check --cases 256
+uv run --extra cvc5 sm-shaders check post_clouds --restore-order --release build/clouds-check
 ```
 
 `--device` accepts `warp`, `hardware` or `both`. Only candidates with
@@ -113,6 +123,13 @@ labels and reference-model restrictions. This check covers the exported HLSL.
 Use the separate [cache binding checks](TRANSLATION-VALIDATION.md) when
 shipping a rebuilt SBC. Refresh recipe edits into the corpus before release.
 
+With `--restore-order`, device checks compare raw FXC on every successful
+variant and repeat the comparison for each changed program. The release
+report stores the second set in `restored_comparisons`. The Node checker
+also verifies every permutation and the ordered result. For example, a
+three-variant module with two restored programs runs ten comparisons
+across two devices.
+
 ## Cache boundaries
 
 The SQLite database defaults to `build/iteration.sqlite3`. Use `--cache PATH`
@@ -127,6 +144,7 @@ the input trees and use a local drive. Successful writes survive interruptions.
 | `specialized_hits` | Sending an unchanged specialized input to a worker |
 | `compile_hits` | FXC compilation for the same source, profile, entry, flags and compiler |
 | `proof_hits` | Validation for identical DXBC pairs, verifier, solvers and options |
+| `restoration_hits` | Inferring an operand plan and proving its emitted bytes again |
 | `diff_hits` | Regenerating a preview's compressed DXBC comparison |
 
 The counters describe separate layers and can overlap. Failures are retried.

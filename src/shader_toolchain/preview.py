@@ -62,9 +62,9 @@ def render(destination, corpus, store, path, versions, options, records, selecte
             source, task = pending.popleft()
             result, counters = task.result() if pool else task
             stats.update(counters)
-            code, record, query, witness, locations = result
+            code, record, query, witness, locations, restored = result
             rows.append(record)
-            return Comparison(source, code, Evidence(record, query, witness=witness), locations)
+            return Comparison(source, code, Evidence(record, query, witness=witness), locations, restored)
 
         for source in sources:
             args = path, versions, source, options

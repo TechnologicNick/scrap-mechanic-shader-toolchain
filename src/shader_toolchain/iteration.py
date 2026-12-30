@@ -7,7 +7,7 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import cache
 from pathlib import Path
 
-from .artifacts import Artifacts, digest, frontend, key, toolchain
+from .artifacts import Artifacts, digest, frontend, key, order_writer, toolchain
 from .export import _selected_modules
 from .features import specialize_features
 from .hlsl import FEATURE_MARKER, SharedModule, _definition_preamble, semantic_module_variants
@@ -80,9 +80,33 @@ def _worker_store(path):
     return Artifacts(path)
 
 
+def _restoration(store, entry, source, code, options, reflector, locations, stats):
+    """Replay only the cached plan on the current FXC bytes and source map."""
+    from .operand_order import apply
+    from .proof.order import Restoration, restore
+    from .proof.tokens import Unsupported
+
+    hit = store.read("restoration", entry)
+    if hit:
+        record, query = hit
+        plan = tuple(map(tuple, record["operand_order"]["swaps"]))
+        emitted = apply(code, plan)
+        if digest(emitted.bytecode) == record["rebuilt_sha256"]:
+            stats["restoration_hits"] += 1
+            return Restoration(emitted.bytecode, Evidence(record, query), emitted.locations(locations))
+    try:
+        ordered = restore(source.original, code, reflector=reflector, locations=locations,
+                          timeout_ms=options["timeout_ms"], cross_check=options["cross_check"])
+    except Unsupported as error:
+        raise ToolchainError(f"{source.shader['selector']}: {error}") from error
+    stats["restored"] += 1
+    store.write("restoration", entry, [ordered.evidence.record, ordered.evidence.smt2])
+    return ordered
+
+
 def _evaluate(path, versions, source, options, store=None):
     store = store or _worker_store(path)
-    fxc, validator = versions
+    fxc, validator, writer = versions
     compiler, reflector = _native()
     shader = source.shader
     stats = Counter()
@@ -97,7 +121,7 @@ def _evaluate(path, versions, source, options, store=None):
             code = compiler.compile_variant(source.hlsl, shader)
         except RuntimeError as error:
             evidence = Evidence({**row, "status": "compile-error", "reason": str(error), "assumptions": []})
-            return None, evidence, None, stats
+            return None, evidence, None, None, stats
         store.put("fxc", compile_id, code)
     else:
         stats["compile_hits"] += 1
@@ -124,13 +148,19 @@ def _evaluate(path, versions, source, options, store=None):
             locations = source_map(compiler, shader, source.hlsl, code, source.files)
             if locations:
                 store.write("locations", location_id, locations)
-    return code, evidence, locations, stats
+    restored = None
+    if writer and evidence.record["status"] == "conditional":
+        restored = _restoration(store, key(proof_id, writer), source, code,
+                                options, reflector, locations, stats)
+        restored.evidence.record.update(row, ordered_only=True)
+        evidence.record["restored"] = restored.evidence.record
+    return code, evidence, locations, restored, stats
 
 
 def _run(path, versions, source, options, store=None):
-    code, evidence, locations, stats = _evaluate(path, versions, source, options, store)
+    code, evidence, locations, restored, stats = _evaluate(path, versions, source, options, store)
     if source.files:
-        return (code, evidence.record, evidence.smt2, evidence.witness, locations), stats
+        return (code, evidence.record, evidence.smt2, evidence.witness, locations, restored), stats
     return evidence.record, stats
 
 
@@ -164,9 +194,11 @@ def _bodies(module, rows, direct, store=None, stats=None):
 
 def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector=None,
           quick=None, strict=False, ordered_only=False, timeout_ms=5000, jobs=4, pool=None,
-          preview=None, device=None, cases=64, semantic=None):
+          preview=None, device=None, cases=64, semantic=None, restore_order=False):
     """Reuse a row only after checking its full dependency snapshot and original bytes."""
     start = time.perf_counter()
+    if ordered_only and restore_order:
+        raise ToolchainError("--ordered-only checks raw FXC. Use --restore-order alone to check both.")
     if cases < 1:
         raise ToolchainError("device case count must be positive")
     if jobs < 1 or timeout_ms < 1 or (quick is not None and quick < 1):
@@ -178,7 +210,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
     if selector:
         selector = "SM_SHADER_" + selector.upper().removeprefix("SM_SHADER_")
     records, groups = _selected_modules(corpus, modules)
-    versions = toolchain(strict)
+    versions = (*toolchain(strict), order_writer() if restore_order else None)
     options = dict(cross_check=strict, ordered_only=ordered_only, timeout_ms=timeout_ms)
     path = cache_path.resolve()
     if path.is_relative_to(corpus) or path.is_relative_to(root):
@@ -188,7 +220,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
     results = []
     pending = deque()
     owned = None
-    scope = key(str(corpus), str(shared), options)
+    scope = key(str(corpus), str(shared), options, restore_order)
     total = 0
     selected = []
 
@@ -282,7 +314,8 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
     results.sort(key=lambda r: r["selector"])
     summary = summarize(results)
     summary.update(eligible=total, sampled=len(results) < total, strict=strict,
-                   ordered_only=ordered_only, source="shared" if shared else "assets" if semantic else "semantic",
+                   ordered_only=ordered_only, restore_order=restore_order,
+                   source="shared" if shared else "assets" if semantic else "semantic",
                    work=dict(stats), seconds=round(time.perf_counter() - start, 3))
     if device:
         summary["devices"] = devices
@@ -351,6 +384,7 @@ def run(args):
                         args.corpus, args.cache, modules=args.modules, shared=args.shared,
                         selector=args.selector, quick=args.quick, strict=args.strict,
                         ordered_only=args.ordered_only, timeout_ms=args.timeout_ms,
+                        restore_order=args.restore_order,
                         jobs=args.jobs, pool=pool, preview=preview, semantic=semantic,
                         device=args.device, cases=args.cases,
                     )
