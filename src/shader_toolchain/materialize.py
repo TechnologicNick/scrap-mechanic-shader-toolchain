@@ -10,7 +10,7 @@ from typing import Any
 from .features import LIBRARY_BLOCK
 from .hlsl import FEATURE_MARKER, load_semantic_records, render_shared_module
 from .reconstruct import ToolchainError
-from .sbc import PROFILES, skip_variant_optimization
+from .sbc import PROFILES, variant_flags
 from .slice_hlsl import BINDINGS_BEGIN, BINDINGS_END, ENTRY_MARKER
 from .specialize_calls import LEGACY_MARKER, SPECIALIZE_MARKER
 
@@ -143,7 +143,7 @@ def write_semantic_source(
         files[include] = bindings.strip() + "\n"
         result["bindings"] = str(include)
         body = before + f'#include "{include.name}"\n\n' + after.lstrip()
-    flags = "/Ges /Od" if skip_variant_optimization(record) else "/Ges"
+    flags = variant_flags(record)
     files[output] = (
         f"// Materialized {source_name} {record['selector']}\n"
         f"// fxc /T {PROFILES[record['stage']]} /E {record['entry_point']} {flags}"

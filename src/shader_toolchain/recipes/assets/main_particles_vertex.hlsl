@@ -102,9 +102,10 @@ float3 PlaceParticle(float3 center, float2 offset, float4 orientation, uint flag
 float ParticleVisibility(float3 world)
 {
     float3 shadow = mul(cb_arrCascades[2], float4(world, 1)).xyz;
+    float visibility = 1.0;
     if (all(shadow < 1.0 && shadow > 0.0))
-        return 0.35 + 0.65 * FilterCascade(shadow, 2, 0.0);
-    return 1.0;
+        visibility = 0.35 + 0.65 * FilterCascade(shadow, 2, 0.0);
+    return visibility;
 }
 #endif
 

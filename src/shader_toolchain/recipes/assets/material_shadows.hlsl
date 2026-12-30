@@ -49,21 +49,28 @@ float FilterSpot(float2 atlasUv, float reference, float depth)
 #else
     const float limit = 12.0;
 #endif
+    float visibility;
     if (depth > limit)
-        return tShadowAtlas.SampleCmpLevelZero(sShadowSamplerLinear_s, atlasUv, reference);
-    float2 texel = atlasUv * cb_cluster.vShadowAtlasDims + 0.5;
-    float2 base = floor(texel);
-    float2 uv = base * cb_cluster.vShadowAtlasPixelSize;
-    float4 nw = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2(-2, -2));
-    float4 n  = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2( 0, -2));
-    float4 ne = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2( 2, -2));
-    float4 w  = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2(-2,  0));
-    float4 c  = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference);
-    float4 e  = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2( 2,  0));
-    float4 sw = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2(-2,  2));
-    float4 s  = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2( 0,  2));
-    float4 se = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2( 2,  2));
-    return FilterShadowQuads(texel - base, nw, n, ne, w, c, e, sw, s, se);
+    {
+        visibility = tShadowAtlas.SampleCmpLevelZero(sShadowSamplerLinear_s, atlasUv, reference);
+    }
+    else
+    {
+        float2 texel = atlasUv * cb_cluster.vShadowAtlasDims + 0.5;
+        float2 base = floor(texel);
+        float2 uv = base * cb_cluster.vShadowAtlasPixelSize;
+        float4 nw = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2(-2, -2));
+        float4 n  = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2( 0, -2));
+        float4 ne = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2( 2, -2));
+        float4 w  = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2(-2,  0));
+        float4 c  = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference);
+        float4 e  = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2( 2,  0));
+        float4 sw = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2(-2,  2));
+        float4 s  = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2( 0,  2));
+        float4 se = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, reference, int2( 2,  2));
+        visibility = FilterShadowQuads(texel - base, nw, n, ne, w, c, e, sw, s, se);
+    }
+    return visibility;
 }
 #endif
 

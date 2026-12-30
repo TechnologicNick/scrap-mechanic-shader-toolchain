@@ -71,3 +71,12 @@ def test_reflection_names_can_change_without_changing_program_bytes():
     assert result["program_exact"]
     assert not result["dxbc_exact"]
     assert result["changed_chunks"] == ["RDEF"]
+
+
+@pytest.mark.parametrize("defines,flags", [([], 0x48900), (["VS_SKIP_OPTIMIZATION"], 0x40904)])
+def test_release_compiler_flags_match_rdef(defines, flags):
+    code = D3DCompiler().compile_variant(
+        "float4 vs(float4 pos:POSITION):SV_Position { return pos; }",
+        {"stage": "vertex", "entry_point": "vs", "defines": defines},
+    )
+    assert struct.unpack_from("<I", dxbc.parse(code).chunks["RDEF"], 20)[0] == flags

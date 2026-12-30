@@ -211,6 +211,10 @@ def skip_variant_optimization(shader: dict[str, Any]) -> bool:
     return shader["stage"] == "vertex" and "VS_SKIP_OPTIMIZATION" in shader["defines"]
 
 
+def variant_flags(shader: dict[str, Any]) -> str:
+    return "/Ges /WX " + ("/Od" if skip_variant_optimization(shader) else "/O3")
+
+
 # d3dcompiler_47 can mix hexadecimal and decimal literals in a single
 # listing when D3DDisassemble calls overlap. The formatting state is shared
 # across DLL handles. Only serialize the native disassembly call.
@@ -323,16 +327,26 @@ class D3DCompiler:
         stage = shader["stage"]
         return self.compile(
             source, shader["entry_point"], PROFILES[stage],
-            skip_optimization=skip_variant_optimization(shader),
+            skip_optimization=skip_variant_optimization(shader), release=True,
         )
 
     def compile(
-        self, source: str, entry_point: str, profile: str, *, skip_optimization: bool = False
+        self, source: str, entry_point: str, profile: str, *,
+        skip_optimization: bool = False, release: bool = False,
     ) -> bytes:
         encoded = source.encode("utf-8")
         source_buffer = ctypes.create_string_buffer(encoded)
         bytecode = ctypes.c_void_p()
         errors = ctypes.c_void_p()
+        flags = 1 << 11  # D3DCOMPILE_ENABLE_STRICTNESS
+        if skip_optimization:
+            flags |= 1 << 2
+        if release:
+            # RDEF.Flags in both caches is 0x48900, or 0x40904 on the
+            # unoptimized vertices. FXC adds NO_PRESHADER (0x100) itself.
+            flags |= 1 << 18  # D3DCOMPILE_WARNINGS_ARE_ERRORS
+            if not skip_optimization:
+                flags |= 1 << 15  # D3DCOMPILE_OPTIMIZATION_LEVEL3
         result = self.compile_shader(
             source_buffer,
             len(encoded),
@@ -341,8 +355,7 @@ class D3DCompiler:
             None,
             entry_point.encode("ascii"),
             profile.encode("ascii"),
-            # D3DCOMPILE_SKIP_OPTIMIZATION or D3DCOMPILE_ENABLE_STRICTNESS.
-            (1 << 11) | ((1 << 2) if skip_optimization else 0),
+            flags,
             0,
             ctypes.byref(bytecode),
             ctypes.byref(errors),

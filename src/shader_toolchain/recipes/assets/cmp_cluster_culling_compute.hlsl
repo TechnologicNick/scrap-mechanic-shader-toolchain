@@ -143,35 +143,35 @@ uint CullCluster(ClusterBounds bounds, uint2 ranges, uint base)
     uint header = 0;
 
     uint2 ambient = LightRange(ranges, 0);
-    for (uint id = ambient.x; id < ambient.y; ++id)
+    for (uint ambientId = ambient.x; ambientId < ambient.y; ++ambientId)
     {
-        if (SphereIntersectsCluster(cb_arrCullData[id], bounds))
-            AddMaskBit(header, 0, id);
+        if (SphereIntersectsCluster(cb_arrCullData[ambientId], bounds))
+            AddMaskBit(header, 0, ambientId);
     }
     FlushMasks(base + 1, header, true);
 
     uint2 points = LightRange(ranges, 1);
     uint record = cb_cluster.uAmbient + points.x;
-    for (uint id = points.x; id < points.y; ++id, ++record)
+    for (uint pointId = points.x; pointId < points.y; ++pointId, ++record)
     {
         if (SphereIntersectsCluster(cb_arrCullData[record], bounds))
-            AddMaskBit(header, 8, id);
+            AddMaskBit(header, 8, pointId);
     }
     FlushMasks(base + 9, ExtractByte(header, 1), true);
 
     uint2 spots = LightRange(ranges, 2);
     record = cb_cluster.uAmbient_Point + spots.x * 4;
-    for (uint id = spots.x; id < spots.y; ++id, record += 4)
+    for (uint spotId = spots.x; spotId < spots.y; ++spotId, record += 4)
     {
-        CullSpot(bounds, record, id, header);
+        CullSpot(bounds, record, spotId, header);
     }
     FlushMasks(base + 17, ExtractByte(header, 2), true);
 
     uint2 probes = LightRange(ranges, 3);
     record = cb_cluster.uAmbient_Point_Spot + probes.x * 4;
-    for (uint id = probes.x; id < probes.y; ++id, record += 4)
+    for (uint probeId = probes.x; probeId < probes.y; ++probeId, record += 4)
     {
-        CullProbe(bounds, record, id, header);
+        CullProbe(bounds, record, probeId, header);
     }
     FlushMasks(base + 25, ExtractByte(header, 3), false);
     return header;

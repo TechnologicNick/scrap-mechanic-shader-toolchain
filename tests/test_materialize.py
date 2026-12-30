@@ -69,7 +69,7 @@ float4 mainVS(float4 p : POSITION) : SV_Position { return p; }
     output = tmp_path / "readable.hlsl"
     materialize_semantic_variant(tmp_path, "example", output, split_bindings=True)
     text = output.read_text()
-    assert 'fxc /T vs_5_0 /E mainVS /Ges /Od "readable.hlsl"' in text
+    assert 'fxc /T vs_5_0 /E mainVS /Ges /WX /Od "readable.hlsl"' in text
     assert "SM_ENTRY_POINTS" not in text and "SM_FEATURE_MODULE" not in text
     assert "#define VS_SKIP_OPTIMIZATION 1" in text
 

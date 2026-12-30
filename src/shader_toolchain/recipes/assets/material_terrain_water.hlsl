@@ -68,7 +68,7 @@ WaterLighting LightWater(MaterialVaryings input, float3 view, float3 normal, flo
     light.irradiance += ambient;
 #endif
 #elif PS_REFLECTION_OFF
-    light.reflection = cb_vSkyColor;
+    light.reflection = cb_vSkyColor.rgb;
 #endif
 
 #if SM_CLUSTERED
@@ -121,7 +121,7 @@ float3 WaterGlint(float3 ray, float3 color, WaterLighting light, float distance,
 #if TERRAIN_WATER_UNDER_SURFACE
     return lerp(color, reflection, min(1.0, weight));
 #else
-    reflection = lerp(reflection, cb_vSkyColor, min(1.0, distance * 0.00025));
+    reflection = lerp(reflection, cb_vSkyColor.rgb, min(1.0, distance * 0.00025));
 #if PS_SHADER_QUALITY_HIGH && SM_CLUSTERED
     float3 indirect = IndirectLight(screen);
     float average = dot(indirect, 1.0 / 3.0);

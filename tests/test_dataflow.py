@@ -406,10 +406,14 @@ def test_compile_policy_honors_recovered_skip_optimization() -> None:
     compiler = Mock()
     record = {"stage": "vertex", "entry_point": "mainVS", "defines": ["VS_SKIP_OPTIMIZATION"]}
     D3DCompiler.compile_variant(compiler, "source", record)
-    compiler.compile.assert_called_once_with("source", "mainVS", "vs_5_0", skip_optimization=True)
+    compiler.compile.assert_called_once_with(
+        "source", "mainVS", "vs_5_0", skip_optimization=True, release=True
+    )
     record.update(stage="pixel", entry_point="mainPS")
     D3DCompiler.compile_variant(compiler, "source", record)
-    compiler.compile.assert_called_with("source", "mainPS", "ps_5_0", skip_optimization=False)
+    compiler.compile.assert_called_with(
+        "source", "mainPS", "ps_5_0", skip_optimization=False, release=True
+    )
 
 
 def test_swapc_reads_both_sources_before_the_non_overlapping_writes() -> None:
