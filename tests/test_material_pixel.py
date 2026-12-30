@@ -177,6 +177,36 @@ def test_gbuffer_material_response_preserves_the_asg_channel_order() -> None:
     assert gloss.startswith(".y(sample_b:t1(")
 
 
+def test_diffuse_and_light_caps_share_the_view_space_lookup() -> None:
+    declarations = """
+cbuffer Frame : register(b5) { float cb_fMipBias; }
+Texture2D<float4> tDif : register(t0);
+Texture2D<float4> tAsg : register(t1);
+Texture2D<float4> tLightCap : register(t2);
+SamplerState LinearWrapWrap : register(s3);
+SamplerState LinearClampClamp : register(s6);
+"""
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
+    )
+    flags = [
+        "PIXEL_SHADER", "PS_PERM_GBUFFER", "PS_MAT_CAP_DIF", "PS_LIGHT_CAP_MASKED", "PS_ASG_TEX",
+        "TRANSFER_VIEW_POSITION", "TRANSFER_UV0", "TRANSFER_NORMAL",
+    ]
+    compiler = D3DCompiler()
+    body = specialize_features(source, {"test": flags})["test"]
+    code = compiler.compile(body, "commonPS", "ps_5_0")
+    graph = ValueGraph()
+    graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    (diffuse,) = [v for v in graph.values if v.operation.startswith("sample_b:t0(")]
+    (light,) = [v for v in graph.values if v.operation.startswith("sample:t2(")]
+    assert diffuse.operands[:2] == light.operands[:2]
+    for coord in light.operands[:2]:
+        expression = graph.format(coord, 20)
+        assert "NORMAL0." in expression and "VIEW_POSITION0." in expression
+        assert "UV0." not in expression
+
+
 @pytest.mark.parametrize("decal", [False, True])
 def test_impostor_bakes_rounded_paint_and_preserves_decal_alpha(decal) -> None:
     declarations = """

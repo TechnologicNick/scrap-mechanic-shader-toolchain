@@ -24,8 +24,13 @@ Impostor BakeImpostor(MaterialVaryings input)
 #endif
     float3 normal = MaterialNormal(input);
     float3 view = normalize(-input.viewPosition);
+#if PS_MAT_CAP_DIF || PS_MAT_CAP_MASKED_GLOW
+    float2 capUv = MaterialCapUv(normal, view);
+#endif
 #if PS_NO_DIF_TEX
     float4 diffuse = 0.0;
+#elif PS_MAT_CAP_DIF && !PS_FBDRF_DIF
+    float4 diffuse = SampleDiffuse(input, capUv);
 #else
     float4 diffuse = ReadDiffuse(input, normal, view);
 #endif
@@ -34,7 +39,6 @@ Impostor BakeImpostor(MaterialVaryings input)
         discard;
 #endif
 #if PS_MAT_CAP_MASKED_GLOW
-    float2 capUv = MaterialCapUv(normal, view);
     float3 cap = tMatCap.Sample(LinearClampClamp, capUv).rgb;
     diffuse.rgb = lerp(diffuse.rgb, cap, asg.b);
 #endif

@@ -94,8 +94,6 @@ float4 ReadDiffuse(MaterialVaryings input, float3 normal, float3 view)
 #endif
     float2 uv = float2(light * -0.5 + 0.5, facing);
     return SampleDiffuse(input, clamp(uv, 0.01, 0.99));
-#elif PS_MAT_CAP_DIF
-    return SampleDiffuse(input, MaterialCapUv(normal, view));
 #elif SM_FLOW && !PS_DIF_UV1
     FlowCoordinates flow = FlowUv(input.uv.xy);
     return lerp(SampleDiffuse(input, flow.first), SampleDiffuse(input, flow.second), flow.blend);
@@ -140,9 +138,9 @@ struct MaterialSurface
 
 #if !TERRAIN_WATER
 #if PS_LIGHT_CAP || PS_LIGHT_CAP_MASKED
-float4 ApplyLightCap(MaterialVaryings input, float3 normal, float3 view, float4 color)
+float4 ApplyLightCap(MaterialVaryings input, float2 capUv, float4 color)
 {
-    float4 cap = tLightCap.Sample(LinearClampClamp, MaterialCapUv(normal, view));
+    float4 cap = tLightCap.Sample(LinearClampClamp, capUv);
 #if PS_LIGHT_CAP_MASKED && !PS_GLOW_NEAR_FADE
     return lerp(float4(color.rgb, 0), cap, cap.a * color.a);
 #elif PS_GLOW_NEAR_FADE
@@ -195,6 +193,9 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #endif
 
     surface.normal = MaterialNormal(input);
+#if SM_CAP_UV
+    float2 capUv = MaterialCapUv(surface.normal, view);
+#endif
 #if SM_THICKNESS
     float2 transmission = TranslucentUv(input, surface.normal, view);
     surface.thickness = transmission.y;
@@ -203,6 +204,8 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     float4 diffuse = 0.0;
 #elif PS_TRANSLUCENT_MAP_DIF && !PS_FBDRF_DIF
     float4 diffuse = tDif.Sample(LinearClampClamp, transmission);
+#elif PS_MAT_CAP_DIF && !PS_FBDRF_DIF
+    float4 diffuse = SampleDiffuse(input, capUv);
 #else
     float4 diffuse = ReadDiffuse(input, surface.normal, view);
 #endif
@@ -220,7 +223,6 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     diffuse.rgb = UnpackPaint(input.accentColor).rgb;
 #endif
 #if PS_MAT_CAP_MASKED || PS_MAT_CAP_MASKED_GLOW
-    float2 capUv = MaterialCapUv(surface.normal, view);
     float3 cap = tMatCap.Sample(LinearClampClamp, capUv).rgb;
     diffuse.rgb = lerp(diffuse.rgb, cap, asg.b);
 #if PS_MAT_CAP_MASKED
@@ -280,7 +282,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #endif
 #endif
 #if PS_LIGHT_CAP || PS_LIGHT_CAP_MASKED
-    float4 lit = ApplyLightCap(input, surface.normal, view, float4(surface.albedo, surface.glow));
+    float4 lit = ApplyLightCap(input, capUv, float4(surface.albedo, surface.glow));
     surface.albedo = lit.rgb;
     surface.glow = lit.a;
 #endif
