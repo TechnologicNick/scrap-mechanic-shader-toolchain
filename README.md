@@ -13,6 +13,10 @@ for results, and the [cache format](docs/SHADERS-SBC-FORMAT.md) for what
 can be recovered. The cache contains optimized bytecode. HLSL names and
 structure absent from reflection are reconstructed.
 
+For a fast edit loop, run `uv run sm-shaders check main_part --quick`.
+See [Faster shader iteration](docs/ITERATION.md) for the local cache, live
+DXBC previews, tracked recipe edits and fresh release checks.
+
 ## Prerequisites
 
 - Windows 10 or 11
