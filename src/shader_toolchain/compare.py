@@ -10,14 +10,17 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from .dxbc import binary_comparison
 from .reconstruct import ToolchainError
 from .reflect import ShaderReflector
 from .sbc import D3DCompiler, parse_cache, parse_payload
 
 
-def normalized_assembly(bytecode: bytes, compiler: D3DCompiler) -> str:
+def normalized_assembly(
+    bytecode: bytes, compiler: D3DCompiler, *, hex_literals: bool = False
+) -> str:
     return (
-        compiler.to_assembly(bytecode)
+        compiler.to_assembly(bytecode, hex_literals=hex_literals)
         .decode("utf-8", errors="replace")
         .replace("\r\n", "\n")
         .replace("\r", "\n")
@@ -49,6 +52,7 @@ def compare_bytecodes(
     candidate_lines = executable_lines(candidate_assembly)
     differences = reflector.runtime_differences(baseline, candidate)
     result = {
+        **binary_comparison(baseline, candidate),
         "assembly_exact": baseline_assembly == candidate_assembly,
         "executable_exact": baseline_lines == candidate_lines,
         "opcode_sequence_exact": opcode_sequence(baseline_lines)
@@ -107,14 +111,23 @@ def compare_caches(
         }
         records.append(record)
         for field in (
+            "dxbc_exact",
+            "chunks_exact",
+            "program_exact",
             "assembly_exact",
             "executable_exact",
             "opcode_sequence_exact",
             "abi_compatible",
         ):
             counts[f"{field}_{str(comparison[field]).lower()}"] += 1
-        if diff_dir is not None and not comparison["assembly_exact"]:
+        if diff_dir is not None and not (
+            comparison["assembly_exact"] and comparison["program_exact"]
+        ):
             diff_dir.mkdir(parents=True, exist_ok=True)
+            if comparison["executable_exact"] and not comparison["program_exact"]:
+                # Decimal rounding can conceal changed bits in immediate operands.
+                baseline_assembly = normalized_assembly(baseline, compiler, hex_literals=True)
+                candidate_assembly = normalized_assembly(candidate, compiler, hex_literals=True)
             difference = difflib.unified_diff(
                 baseline_assembly.splitlines(),
                 candidate_assembly.splitlines(),

@@ -61,11 +61,7 @@ struct MaterialVaryings
     noperspective centroid float2 noiseUv : NOISE_UV;
 #endif
 #if TRANSFER_SCREEN_UV
-#if TRANSFER_DITHER || PS_PERM_CHARACTER_ICON
-    float3 screen : SCREEN_UV;
-#else
     noperspective centroid float3 screen : SCREEN_UV;
-#endif
 #endif
 #if TRANSFER_FOG_COLOR
     float4 fog : FOG_COLOR;

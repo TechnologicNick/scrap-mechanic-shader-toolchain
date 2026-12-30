@@ -6,6 +6,7 @@ import ctypes
 import sys
 from typing import Any
 
+from . import dxbc
 
 HRESULT = ctypes.c_long
 UINT = ctypes.c_uint
@@ -328,10 +329,17 @@ class ShaderReflector:
 
     def runtime_differences(self, baseline: bytes, candidate: bytes) -> list[str]:
         """Check the register layout the other shader stages are compiled against."""
-        return abi_differences(
+        differences = abi_differences(
             self.abi(baseline, include_bindings=True),
             self.abi(candidate, include_bindings=True),
         )
+        # Reflection exposes the signature, but the rasterizer also consumes
+        # interpolation controls from the tokenized pixel input declarations.
+        if "inputs" not in differences and (
+            dxbc.parse(baseline).pixel_inputs() != dxbc.parse(candidate).pixel_inputs()
+        ):
+            differences.append("interpolation")
+        return differences
 
 
 def abi_differences(baseline: dict[str, Any], candidate: dict[str, Any]) -> list[str]:

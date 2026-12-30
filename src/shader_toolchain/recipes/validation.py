@@ -33,7 +33,7 @@ def _validator_id() -> bytes:
     digest = hashlib.sha256(Path(path.value).read_bytes())
     package = Path(__file__).parent.parent
     for filename in (
-        "sbc.py", "compare.py", "reflect.py", "dataflow.py", "loop_values.py",
+        "sbc.py", "compare.py", "dxbc.py", "reflect.py", "dataflow.py", "loop_values.py",
         "hlsl.py", "recipes/validation.py",
     ):
         source = (package / filename).read_text(encoding="utf-8")
