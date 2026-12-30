@@ -6,8 +6,6 @@ RWTexture2D<float2> tOut2 : register(u2);
 RWTexture2D<float2> tOut3 : register(u3);
 // SM_BINDINGS_END
 
-#include "include/compute_tile.hlsl"
-
 groupshared float3 groupNormals[1024];
 
 float3 DecodeNormal(float2 encoded)
@@ -32,10 +30,15 @@ float3 AverageFour(float3 a, float3 b, float3 c, float3 d)
 
 float3 ReduceShared(uint2 localCoordinate, uint stride)
 {
-    uint4 children = TileQuad(localCoordinate, 32, stride);
-    return AverageFour(
-        groupNormals[children.x], groupNormals[children.y],
-        groupNormals[children.z], groupNormals[children.w]);
+    uint row = localCoordinate.y * 32;
+    uint x = localCoordinate.x;
+    float3 topLeft = groupNormals[row + x];
+    uint right = x + stride;
+    float3 topRight = groupNormals[row + right];
+    row += 32 * stride;
+    float3 bottomLeft = groupNormals[row + x];
+    float3 bottomRight = groupNormals[row + right];
+    return AverageFour(topLeft, topRight, bottomLeft, bottomRight);
 }
 
 [numthreads(32, 32, 1)]

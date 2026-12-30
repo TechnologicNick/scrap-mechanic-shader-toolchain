@@ -22,7 +22,7 @@ uint PixelSeed(uint2 pixel)
     uint seed = pixel.x * 1973u + 3242u;
     seed = pixel.y * 9277u + seed;
     seed = seed + 0x0000684bu;
-    return (pixel.y ^ pixel.x) * 4801u + seed;
+    return (pixel.x ^ pixel.y) * 4801u + seed;
 }
 
 [numthreads(32, 32, 1)]
@@ -31,7 +31,6 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     uint2 pixel = dispatchThreadId.xy;
     // Phillips spectrum for this wave vector and wind direction.
     float windLength = cb_waterParams.fWindSpeed * cb_waterParams.fWindSpeed / cb_waterParams.fGravity;
-    // Phillips spectrum for this wave vector and wind direction.
     float windLengthSquared = windLength * windLength;
 
     float2 waveVector = (float2(pixel) - SIZE * 0.5) * cb_waterParams.fTauDivPatchSize;
@@ -63,7 +62,7 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     float cosine;
     sincos(angle, sine, cosine);
 
+    float2 gaussian = float2(gaussianRadius * cosine, gaussianRadius * sine);
     float amplitude = sqrt(spectrum);
-    tSpectrum[pixel] = float2(cosine, sine)
-        * gaussianRadius * amplitude;
+    tSpectrum[pixel] = amplitude * gaussian;
 }

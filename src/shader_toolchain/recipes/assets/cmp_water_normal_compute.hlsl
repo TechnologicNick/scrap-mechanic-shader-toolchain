@@ -17,8 +17,8 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     uint2 center = dispatchThreadId.xy;
     uint xMinus = (center.x + wrapMask) & wrapMask;
-    uint xPlus = (center.x + 1) & wrapMask;
     uint yMinus = (center.y + wrapMask) & wrapMask;
+    uint xPlus = (center.x + 1) & wrapMask;
     uint yPlus = (center.y + 1) & wrapMask;
 
     float northWest = Height(uint2(xMinus, yMinus));
@@ -38,9 +38,8 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     horizontalDerivative = horizontalDerivative + (southEast - southWest);
 
     float derivativeScale = cb_waterParams.fTexelSize * cb_waterParams.fWaveAmplitude;
-    float2 scaledDerivative = float2(
-        horizontalDerivative, verticalDerivative
-    ) * derivativeScale;
+    float2 scaledDerivative = float2(horizontalDerivative * derivativeScale,
+                                     verticalDerivative * derivativeScale);
     float3 normal = float3(0.0, 0.0, 4.0)
         - float3(scaledDerivative + scaledDerivative, 0.0);
     normal *= rsqrt(dot(normal, normal));

@@ -626,7 +626,9 @@ CMP_FFT_BUTTERFLY_SHARED_PROBES = [
 CMP_WATER_INIT_SPECTRUM_PROBES = [
     ("wind direction", "SM_SHADER_562789B84F3EAF29",
      "waveDirection, cb_waterParams.vWindDirection", "waveDirection, cb_waterParams.vWindDirection.yx"),
-    ("Gaussian phase", "SM_SHADER_562789B84F3EAF29", "float2(cosine, sine)", "float2(sine, cosine)"),
+    ("Gaussian phase", "SM_SHADER_562789B84F3EAF29",
+     "float2(gaussianRadius * cosine, gaussianRadius * sine)",
+     "float2(gaussianRadius * sine, gaussianRadius * cosine)"),
     ("second random number", "SM_SHADER_562789B84F3EAF29", "NextRandom(firstRandom)", "firstRandom"),
 ]
 
@@ -639,7 +641,7 @@ CMP_FSR_PROBES = [
 
 CMP_CLUSTER_TO_VOLUMETRICS_PROBES = [
     ("incomplete slice", "SM_SHADER_D38867F9D72FEACA",
-     "sliceIndex >= cb_cluster.uClusterSliceSize", "sliceIndex > cb_cluster.uClusterSliceSize"),
+     "thread.x < cb_cluster.uClusterSliceSize", "thread.x <= cb_cluster.uClusterSliceSize"),
     ("point and spot bytes", "SM_SHADER_D38867F9D72FEACA",
      "recordOffset] >> 8", "recordOffset] >> 16"),
     ("union across slices", "SM_SHADER_D38867F9D72FEACA",

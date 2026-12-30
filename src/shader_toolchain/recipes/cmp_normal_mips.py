@@ -16,6 +16,6 @@ def apply_cmp_normal_mips_recipe(
 ) -> dict[str, Any] | None:
     return apply_compute_recipe(
         staging, records, blobs, compiler, name="cmp_normal_mips",
-        kernel="cmp_normal_mips_compute", includes=("compute_tile",),
+        kernel="cmp_normal_mips_compute",
         dispatch=ComputePass(size=(64, 64), groups=(1, 1)),
     )

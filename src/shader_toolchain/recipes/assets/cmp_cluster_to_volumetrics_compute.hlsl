@@ -7,13 +7,8 @@ RWStructuredBuffer<uint> sbVolumetricIds : register(u0);
 
 // Merge every depth slice for this XY cell. Volumetrics use point and
 // spot lights, so the two middle bytes and words 8..23 form the new record.
-[numthreads(64, 1, 1)]
-void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
+void MergeDepthSlices(uint sliceIndex)
 {
-    uint sliceIndex = dispatchThreadId.x;
-    if (sliceIndex >= cb_cluster.uClusterSliceSize)
-        return;
-
     uint header = 0;
     uint masks[16] = {
         0, 0, 0, 0, 0, 0, 0, 0,
@@ -30,8 +25,9 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         while (activeWords != 0)
         {
             uint word = firstbitlow(activeWords);
+            uint address = firstWord + word;
             activeWords ^= 1u << word;
-            masks[word] |= sbVoxelLightIds[firstWord + word];
+            masks[word] |= sbVoxelLightIds[address];
         }
     }
 
@@ -43,4 +39,11 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         header ^= 1u << word;
         sbVolumetricIds[outputOffset + 1 + word] = masks[word];
     }
+}
+
+[numthreads(64, 1, 1)]
+void mainCS(uint3 thread : SV_DispatchThreadID)
+{
+    if (thread.x < cb_cluster.uClusterSliceSize)
+        MergeDepthSlices(thread.x);
 }

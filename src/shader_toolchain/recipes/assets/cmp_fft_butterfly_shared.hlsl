@@ -79,7 +79,7 @@ void mainCS(uint3 thread : SV_DispatchThreadID)
 #else
     float2 spectrum = tInput.Load(uint3(thread.yx, 0));
     float2 wave = InverseTransform(thread.x, spectrum);
-    float checkerboard = ((thread.x ^ thread.y) & 1) ? -1.0 : 1.0;
+    float checkerboard = ((thread.y ^ thread.x) & 1) ? -1.0 : 1.0;
     tHeight[thread.yx] = checkerboard * wave.x * (1.0 / SIZE);
 #endif
 }
