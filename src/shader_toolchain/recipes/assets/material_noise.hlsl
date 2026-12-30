@@ -12,8 +12,8 @@ float SimplexKernel(float2 p)
     const float unskew = 0.211324871;
     float2 cell = floor(p + dot(p, float2(skew, skew)));
     float2 a = p - cell + dot(cell, float2(unskew, unskew));
-    float2 middle = a.x > a.y ? float2(1, 0) : float2(0, 1);
     float4 bc = a.xyxy + float4(unskew, unskew, -0.577350269, -0.577350269);
+    float2 middle = a.x > a.y ? float2(1, 0) : float2(0, 1);
     bc.xy -= middle;
 
     cell -= floor(cell * (1.0 / 289.0)) * 289.0;

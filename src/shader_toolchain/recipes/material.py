@@ -64,6 +64,9 @@ def _material_pipeline(source_name: str, features: set[str]) -> MeshPipeline:
         vertex.extend(("material_ground_normal", "material_clutter"))
     if features & {"VS_WIND_BASE", "VS_WIND", "VS_LASER_DISPLACEMENT"}:
         vertex.append("material_noise")
+    # Parts can carry VS_PUSH even though only plants read the contact map.
+    if source_name in {"main_asset", "main_clutter"} and features & {"VS_PUSH", "VS_PUSH_PER_VERTEX"}:
+        vertex.append("material_push")
     if "VS_WIND_BASE" in features:
         vertex.append("material_wind")
     if "VS_LASER_DISPLACEMENT" in features:

@@ -1,75 +1,85 @@
 #if VS_WIND_BASE
-#if VS_PUSH || VS_PUSH_PER_VERTEX
-// The push map stores a signed XY bend and a height in the local volume.
-// The rigid path rotates around the instance origin. Soft leaves can then
-// sample the volume again and reduce their wind response on contact.
-float3 PushAsset(float3 world, float3 origin, float3 normal, inout float2 weights, bool perVertex)
+#if VS_PUSH
+// Rotate the rigid instance around its origin. The contact is measured
+// half a unit above the origin. A unit bend tilts that axis by 18 degrees.
+float3 TiltAsset(float3 world, float3 origin)
 {
-    float3 anchor = perVertex ? world : float3(origin.xy, origin.z + 0.5);
-    float2 uv = (anchor.xy - cb_vPushMapPos) * cb_vPushMapScale;
-    float windResponse = 1.0;
-    if (all(uv >= 0.01) && all(uv <= 0.99))
+    float2 uv = PushMapUv(origin.xy);
+    if (InsidePushMap(uv))
     {
-        uint2 cell = uint2(uv * cb_uPushMapSize);
-        float3 push = tPushMap.Load(int3(cell, 0));
-        float height = push.z * cb_fPushMapDepth + cb_fPushMapZ;
-        float delta = anchor.z - (1.0 + height);
+        PushContact contact = ReadPushContact(tPushMap, uv, origin.z + 0.5);
+        float2 bend = contact.bend * contact.influence;
+        float3 local = world - origin;
+        float2 angle = bend.yx * float2(-0.314159265, 0.314159265);
+
+        // Compose X then Y for a row vector. Keep the signs on the X factors.
+        float sinX, cosX, sinY, cosY;
+        sincos(angle.x, sinX, cosX);
+        float negSinX = -sinX;
+        sincos(angle.y, sinY, cosY);
+        float3x3 rotation = float3x3(
+            cosY, 0, sinY,
+            sinX * sinY, cosX, negSinX * cosY,
+            -cosX * sinY, sinX, cosX * cosY);
+        float3 rotated = mul(local, rotation);
+        world = rotated + origin;
+    }
+    return world;
+}
+#endif
+
+#if VS_PUSH_PER_VERTEX
+// Soft leaves can also bend at each vertex. Contact damps both wind weights.
+float3 PushVertex(float3 world, float3 normal, inout float2 weights)
+{
+    float2 uv = PushMapUv(world.xy);
+    float windResponse = 1.0;
+    if (InsidePushMap(uv))
+    {
         float flexibility = min(1.0, 100.0 * weights.x);
-        float influence = 1.0 - min(1.0, abs(delta));
-        float2 bend = push.xy * 2.0 - 1.0;
-        if (perVertex)
-        {
-            influence *= flexibility;
-            influence *= dot(abs(bend), 1.0);
-            windResponse = 1.0 - saturate(100.0 * influence);
-            bend *= influence;
-            float lift = clamp(delta, -1.0, 1.0) * length(bend);
-            world += cross(-float3(bend, lift), normal);
-        }
-        else
-        {
-            float2 angle = (bend.yx * influence) * float2(-0.314159265, 0.314159265);
-            float sinX, cosX, sinY, cosY;
-            sincos(angle.y, sinY, cosY);
-            sincos(angle.x, sinX, cosX);
-            float3 local = world - origin;
-            float3 rotated;
-            rotated.x = dot(local, float3(cosY, sinY * sinX, sinY * -cosX));
-            rotated.y = dot(local.yz, float2(cosX, sinX));
-            rotated.z = dot(local, float3(sinY, cosY * -sinX, cosY * cosX));
-            world = rotated + origin;
-        }
+        PushContact contact = ReadPushContact(tPushMap, uv, world.z);
+        float influence = contact.influence * flexibility;
+        influence *= dot(abs(contact.bend), 1.0);
+        windResponse = 1.0 - saturate(100.0 * influence);
+        float2 bend = contact.bend * influence;
+        float lift = clamp(contact.heightDelta, -1.0, 1.0) * length(bend);
+        world += cross(-float3(bend, lift), normal);
     }
     weights *= windResponse;
     return world;
 }
 #endif
 
-float3 BendAsset(float3 world, float3 origin, float3 normal, float tilt, float2 weights)
+float3 BendAsset(float3 world, float3x4 placement, float3 objectNormal, float2 weights)
 {
+    float3 origin = placement._m03_m13_m23;
+    float tilt = placement._m21;
 #if VS_PUSH
-    world = PushAsset(world, origin, normal, weights, false);
+    world = TiltAsset(world, origin);
 #endif
-    float range = saturate((length(world - cb_vMainCameraWorldPosition) - 20.0) * 0.005);
+
+    float3 normal = mul((float3x3)placement, objectNormal);
+    float distance = length(world - cb_vMainCameraWorldPosition);
     float2 wind = -cb_vWind * (cb_fTime - weights.y * tilt);
+    float range = saturate((distance - 20.0) * 0.005);
 #if VS_PUSH_PER_VERTEX
-    world = PushAsset(world, origin, normal, weights, true);
+    world = PushVertex(world, normal, weights);
 #endif
 #if VS_WIND_SOFT
     // Fine ripples follow the vertex, while the two slower frequencies
     // below move the whole instance coherently.
+    float stiffness = range * 0.2 + weights.x;
     float flutter = 130.0 * SimplexKernel(world.xy * 2.021 + wind * 1.25);
     float gust = SimplexKernel(world.xy * 2.011 + wind * 0.25);
     float amplitude = (flutter * gust) * 650.0;
-    float stiffness = range * 0.2 + weights.x;
     world += (normal * amplitude) * stiffness;
     world.z -= amplitude * stiffness;
 #endif
-    float2 scroll = wind * 0.55;
+
     float2 sway;
-    sway.x = SimplexKernel(origin.xy * 0.12 + scroll);
-    sway.y = SimplexKernel(origin.xy * 0.06 + scroll);
-    float2 offset = (tilt * sway) * weights.y * 130.0;
+    sway.x = tilt * SimplexKernel(origin.xy * 0.12 + wind * 0.55);
+    sway.y = tilt * SimplexKernel(origin.xy * 0.06 + wind * 0.55);
+    float2 offset = sway * weights.y * 130.0;
     world.xy += offset * (range * 22.0 + 10.0);
     return world;
 }

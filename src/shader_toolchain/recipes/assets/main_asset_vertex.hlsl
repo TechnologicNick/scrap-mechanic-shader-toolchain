@@ -61,25 +61,35 @@ MaterialVaryings mainVS(AssetVertex vertex)
 #if TRANSFER_TANGENTS
     // The tangent frame uses the rest mesh even when pose normals change.
     float3 tangent = vertex.tangent.xyz * 2.0 - 1.0;
-    float handedness = bool(vertex.tangent.w) ? 1.0 : -1.0;
-    float3 bitangent = cross(restNormal, tangent) * handedness;
+    float3 bitangent = cross(restNormal, tangent) * (bool(vertex.tangent.w) ? 1.0 : -1.0);
 #endif
     float3 normal = restNormal;
+
+    // Unpack all per-instance data before applying the pose deltas.
+#if TRANSFER_COLOR
+    result.color = UnpackPaint(vertex.instance.x);
+#endif
+#if VS_POSE_0_ANIM || VS_POSE_1_ANIM || VS_POSE_2_ANIM
+    // The third weight shares the low half of Z with the cutoff field.
+    uint3 poses = uint3(vertex.instance.y & 65535u, vertex.instance.y >> 16,
+                        vertex.instance.z & 65535u);
+    float3 weights = float3(poses) / 65535.0;
+#endif
+#if TRANSFER_DITHER
+    result.dither = float(vertex.instance.z >> 24) / 255.0;
+#endif
+
 #if VS_POSE_0_ANIM
-    float weight0 = float(vertex.instance.y & 65535u) / 65535.0;
-    position += (vertex.posePosition0 - vertex.position) * weight0;
-    normal += (vertex.poseNormal0 * 2.0 - 1.0 - restNormal) * weight0;
+    position += (vertex.posePosition0 - vertex.position) * weights.x;
+    normal += (vertex.poseNormal0 * 2.0 - 1.0 - restNormal) * weights.x;
 #endif
 #if VS_POSE_1_ANIM
-    float weight1 = float(vertex.instance.y >> 16) / 65535.0;
-    position += (vertex.posePosition1 - vertex.position) * weight1;
-    normal += (vertex.poseNormal1 * 2.0 - restNormal - 1.0) * weight1;
+    position += (vertex.posePosition1 - vertex.position) * weights.y;
+    normal += (vertex.poseNormal1 * 2.0 - restNormal - 1.0) * weights.y;
 #endif
 #if VS_POSE_2_ANIM
-    // The third weight shares the low half of Z with the cutoff field.
-    float weight2 = float(vertex.instance.z & 65535u) / 65535.0;
-    position += (vertex.posePosition2 - vertex.position) * weight2;
-    normal += (vertex.poseNormal2 * 2.0 - restNormal - 1.0) * weight2;
+    position += (vertex.posePosition2 - vertex.position) * weights.z;
+    normal += (vertex.poseNormal2 * 2.0 - restNormal - 1.0) * weights.z;
 #endif
 #if VS_LASER_DISPLACEMENT
     float laserOffset;
@@ -87,8 +97,7 @@ MaterialVaryings mainVS(AssetVertex vertex)
 #endif
     float3 world = mul(placement, float4(position, 1));
 #if VS_WIND_BASE
-    float3 bendNormal = mul((float3x3)placement, normal);
-    world = BendAsset(world, origin, bendNormal, vertex.rowZ.y, vertex.color.rb);
+    world = BendAsset(world, placement, normal, vertex.color.rb);
 #endif
 #if VS_WATER
     world = WaterVertex(world);
@@ -101,12 +110,14 @@ MaterialVaryings mainVS(AssetVertex vertex)
 #if TRANSFER_WORLD_POSITION
     result.worldPosition = world;
 #endif
+#if TRANSFER_TANGENTS
+    float3x3 modelView = mul((float3x3)worldToView, (float3x3)placement);
+#endif
 #if TRANSFER_NORMAL
     float3 worldNormal = mul(normals, normal);
     result.normal = normalize(mul((float3x3)worldToView, worldNormal));
 #endif
 #if TRANSFER_TANGENTS
-    float3x3 modelView = mul((float3x3)worldToView, (float3x3)placement);
     result.tangent = normalize(mul(modelView, tangent));
     result.bitangent = normalize(mul(modelView, bitangent));
 #endif
@@ -152,11 +163,8 @@ MaterialVaryings mainVS(AssetVertex vertex)
     result.detailUv += round(cb_uvStep.vInvDuration * cb_fTime) * cb_uvStep.vStep;
 #endif
 #endif
-#if TRANSFER_COLOR
-    result.color = UnpackPaint(vertex.instance.x);
-#if VS_LASER_DISPLACEMENT
+#if TRANSFER_COLOR && VS_LASER_DISPLACEMENT
     result.color.rgb += LaserEmission(position);
-#endif
 #endif
 #if TRANSFER_OCCLUSION
 #if VS_OCCLUSION_CHANNEL_G
@@ -168,14 +176,15 @@ MaterialVaryings mainVS(AssetVertex vertex)
     result.occlusion = 1.0 - result.occlusion;
 #endif
 #endif
+#if TRANSFER_DITHER || TRANSFER_SCREEN_UV
+    // Dither at viewport resolution before scaling UVs into the frame texture.
+    float3 screen = ProjectViewport(result.position);
+#endif
 #if TRANSFER_DITHER
-    float2 ndc = result.position.xy / result.position.w;
-    float2 screen = ndc * float2(0.5, -0.5) + 0.5;
-    result.dither = float(vertex.instance.z >> 24) / 255.0;
-    result.noiseUv = (float2(cb_vuViewportSize) * screen) / 128.0;
+    result.noiseUv = (float2(cb_vuViewportSize) * screen.xy) / 128.0;
 #endif
 #if TRANSFER_SCREEN_UV
-    result.screen = ProjectScreenUv(result.position);
+    result.screen = float3(screen.xy * cb_vRenderScale, screen.z);
 #endif
 #if PARALLAX_PLANE
     result.planeOrigin = float4(mul(worldToView, float4(origin, 1)).xyz, 0);

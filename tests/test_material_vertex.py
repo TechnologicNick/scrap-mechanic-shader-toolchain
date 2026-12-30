@@ -147,7 +147,8 @@ Texture2D<float3> tPushMap : register(t5);
 """
     source = declarations + "\n".join(
         asset(name + ".hlsl") for name in (
-            "material_varyings", "material_paint", "material_noise", "material_wind", "main_asset_vertex",
+            "material_varyings", "material_paint", "material_noise", "material_push",
+            "material_wind", "main_asset_vertex",
         )
     )
     flags = [
@@ -164,6 +165,36 @@ Texture2D<float3> tPushMap : register(t5);
     loads = [v for v in graph.values if v.operation.startswith("ld:t5(")]
     assert len(loads) == 2 and loads[0].operands != loads[1].operands
     assert "NOR0.x" in graph.format(trace.outputs["NORMAL0.x"], 8)
+
+
+def test_asset_dither_and_frame_uv_share_projection_at_distinct_resolutions() -> None:
+    declarations = """
+cbuffer Camera : register(b5) {
+    float4x4 cb_xViewToProjection, worldToView;
+    uint2 cb_vuViewportSize;
+    float2 cb_vRenderScale;
+}
+"""
+    source = declarations + asset("material_varyings.hlsl") + asset("main_asset_vertex.hlsl")
+    flags = ["VERTEX_SHADER", "SM_ASSET", "TRANSFER_DITHER", "TRANSFER_SCREEN_UV"]
+    body = specialize_features(source, {"test": flags})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(body, "mainVS", "vs_5_0", release=True)
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    values = graph.values
+    for axis, scale in (("x", "z"), ("y", "w")):
+        frame = values[trace.outputs["SCREEN_UV0." + axis]]
+        noise = values[trace.outputs["NOISE_UV0." + axis]]
+        assert frame.operation == noise.operation == "mul"
+        uv, render_scale = frame.operands
+        pixels, tile = noise.operands
+        assert values[uv].operation == "mad"
+        assert values[render_scale].operation == "cb5[8]." + scale
+        assert values[pixels].operation == "mul"
+        assert values[pixels].operands[0] == uv
+        assert graph.format(values[pixels].operands[1]) == f"utof(cb5[8].{axis})"
+        assert values[tile].operation == "0x3c000000"  # 1/128
 
 
 def test_block_grid_projects_uv_by_face_and_routes_paint_to_the_array_layer() -> None:
