@@ -73,10 +73,51 @@ Start-Process .\build\library\index.html
    output, event, loop invariant or symmetry equation. The graphical alignment
    and expression IDs are navigation aids. The solver receives the complete
    ordered definitions in the SMT file.
-5. Click the result for the compiler input, original and rebuilt bytes, JSON
+5. Click **Evidence → Check proof locally**. Toggle arithmetic rules off to
+   see which obligations the browser can still prove. **None** restores
+   every operand to its ordered definition. Open obligations appear first.
+   Click one to trace it to the operations on both sides. For exact results,
+   **Compare bytes locally** reads the actual DXBC chunk directories.
+6. Click the result for the compiler input, original and rebuilt bytes, JSON
    record, applicable SMT-LIB queries and a **Replay bundle**. The browser
    reads compressed local files on demand. A current browser supporting
    `DecompressionStream` works directly from disk.
+
+### Verify an export without FXC
+
+The [portable checker](../src/shader_toolchain/reader/check.js) has no
+dependencies. The browser checks the selected snapshot. To check a library
+or a downloaded replay bundle with a recent Node.js, run these commands
+from a trusted copy of the toolchain.
+
+```powershell
+node src/shader_toolchain/reader/check-library.js build/library
+node src/shader_toolchain/reader/check-library.js 6499CBF6AC5FDE82-evidence.json
+node src/shader_toolchain/reader/check-library.js --ordered-only build/library
+```
+
+The export also includes both scripts in `_reader`. The command reads the
+library payloads as data, checks the shader descriptors and re-expands the
+on-disk HLSL and quoted includes. A lone bundle has only the captured input.
+The checker verifies fingerprints against the record, compares the binaries
+and rederives equalities from the saved SMT formula. It parses the complete
+restricted grammar, checks sorts, requires every operand to be defined and
+admits only the explicit arithmetic equations described below. An unrecognized
+command stops the check.
+
+The key idea is [congruence](https://www.cs.upc.edu/~roberto/papers/IC06.pdf).
+Equal terms receive a common ID. Applying the same operation to the same
+ordered input IDs gives equal results. Simple word and Boolean identities
+also account for branches. For example, `if p then x else (if p then y else z)`
+equals `if p then x else z`. [Tests](../tests/test_reader_proofs.py) prove
+the rewrite identities with Z3 on arbitrary words and include negative cases.
+When every goal has identical IDs on both sides, the disjunction of
+inequalities must be false. An open goal means this limited procedure
+could not finish. It supplies no counterexample.
+
+This is a third check of the shader formulas. It does not check the solvers'
+proof trees, recompile the source, regenerate the SSA or discharge the FP32
+laws. Use `replay` below for fresh compilation, translation and SMT checks.
 
 ## What the proof checks
 

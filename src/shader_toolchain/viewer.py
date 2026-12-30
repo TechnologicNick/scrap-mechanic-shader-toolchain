@@ -139,7 +139,7 @@ def write_viewer(
     _script(data / "fp32.js", "loadFloatLaws", laws)
     scripts = (
         "viewer.css", "code.js", "diff.js", "trace.js", "check.js",
-        "local.js", "summary.js", "viewer.js",
+        "check-library.js", "local.js", "summary.js", "viewer.js",
     )
     for path in (root / "index.html", *(data / p for p in scripts)):
         path.write_bytes(assets.joinpath(path.name).read_bytes())

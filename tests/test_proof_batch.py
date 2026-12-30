@@ -5,6 +5,8 @@ import gzip
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -109,6 +111,23 @@ def test_replay_viewer_download_and_stale_source(demo, tmp_path, monkeypatch, ca
     edited.write_text(edited.read_text() + "\n// changed\n")
     with pytest.raises(ToolchainError, match="changed after validation"):
         replay(dest, jobs=1)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline checker")
+def test_portable_library_check_reads_inert_data_and_binds_the_actual_export(demo, tmp_path):
+    dest = tmp_path / "library"
+    export_library(demo, dest, viewer=True)
+    command = ["node", dest / "_reader/check-library.js", dest]
+    result = subprocess.run(command, capture_output=True, check=True)
+    report = json.loads(result.stdout)
+    assert report["snapshots"] == 2 and report["exact"] == report["conditional"] == 1
+    result = subprocess.run([*command, "--ordered-only"], capture_output=True)
+    assert result.returncode == 2 and json.loads(result.stdout)["open"] == 1
+    first = json.loads((dest / "index.json").read_bytes())["shaders"][0]
+    include = dest / first["bindings"]
+    include.write_text(include.read_text() + "\n// changed\n")
+    result = subprocess.run(command, capture_output=True)
+    assert result.returncode == 1 and b"exported HLSL changed" in result.stderr
 
 
 @pytest.mark.parametrize("filename,field", [

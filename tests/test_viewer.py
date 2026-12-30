@@ -64,7 +64,7 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
     assert Path(summary["viewer"]) == dest / "index.html"
     for name in (
         "code.js", "diff.js", "trace.js", "check.js", "local.js",
-        "summary.js", "viewer.js", "catalog.js", "viewer.css",
+        "check-library.js", "summary.js", "viewer.js", "catalog.js", "viewer.css",
     ):
         assert (dest / "_reader" / name).is_file()
         assert name in (dest / "index.html").read_text(encoding="utf-8")
