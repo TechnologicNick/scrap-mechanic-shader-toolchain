@@ -180,7 +180,7 @@ void AccumulateGiPair(GiSearch search, inout GiTrace trace, GiSample a, GiSample
 {
     float2 squared = float2(dot(a.offset, a.offset), dot(b.offset, b.offset));
     float2 inverse = rsqrt(max(0.000001, squared));
-    float2 distance = inverse * squared;
+    float2 distance = squared * inverse;
     float2 facing = float2(dot(a.offset * inverse.x, search.direction),
                            dot(b.offset * inverse.y, search.direction));
     float2 cone = min(1.0, saturate(facing - search.cutoff) * search.invSpread);
@@ -189,7 +189,7 @@ void AccumulateGiPair(GiSearch search, inout GiTrace trace, GiSample a, GiSample
     trace.occlusion += dot(cone * valid, 1.0);
 
     // Keep shortening the two sides independently as they encounter geometry.
-    float2 opaque = float2(float2(a.offset.z, b.offset.z) < 0.0) * (cone * valid);
+    float2 opaque = (cone * valid) * float2(float2(a.offset.z, b.offset.z) < 0.0);
     opaque *= opaque;
     float2 clear = 1.0 - opaque * opaque;
     trace.reach *= lerp(clear, 1.0, search.blur);

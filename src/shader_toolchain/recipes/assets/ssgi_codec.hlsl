@@ -11,7 +11,7 @@ float3 DecodeCascadeIndirect(uint packedIndirect)
 
     float2 chroma = float2(packedIndirect & 31, (packedIndirect >> 5) & 31);
     chroma = chroma * (1.0 / 15.0) - 1.0;
-    chroma = abs(chroma) * chroma;
+    chroma *= abs(chroma);
     float green = chroma.x;
     float orange = chroma.y;
     float r = (orange * 2.0 + 1.0) - green * 2.0;

@@ -45,7 +45,7 @@ float TraceScreenShadow(IndirectSurface surface, float3 origin, float3 lightDire
             {
                 if (difference > 0.0)
                 {
-                    float t = min(1.0, invTravel * travel);
+                    float t = min(1.0, travel * invTravel);
                     t *= t;
                     occlusion = occlusion - t * t + 1.0;
                     stepLength *= 0.85;
@@ -54,10 +54,10 @@ float TraceScreenShadow(IndirectSurface surface, float3 origin, float3 lightDire
                 }
                 else
                 {
-                    float weight = 1.0 - saturate(invBehind * difference);
+                    float weight = 1.0 - saturate(difference * invBehind);
                     float invRoot = rsqrt(max(0.0001, weight));
                     float contribution = directional ? rsqrt(rsqrt(invRoot)) : weight * weight * invRoot;
-                    occlusion += contribution * min(1.0, invNear * travel);
+                    occlusion += contribution * min(1.0, travel * invNear);
                     stepLength *= 1.2;
                     stepDepth *= 1.2;
                     stepUv *= 1.2;
