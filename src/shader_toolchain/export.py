@@ -13,6 +13,7 @@ from typing import Any
 
 from .hlsl import SharedModule, hlsl_token_sha256, resolve_local_includes, semantic_module_variants
 from .materialize import expand_semantic_records, filter_semantic_records, write_semantic_source
+from .publish import publish_new
 from .reconstruct import ToolchainError
 from .sbc import PROFILES
 
@@ -181,9 +182,7 @@ def export_library(
             proofs = write_viewer(
                 corpus, root, shaders, rows, jobs=jobs, cross_check=cross_check, fp32=fp32,
             )
-        if output.exists() or output.is_symlink():
-            raise ToolchainError(f"output path already exists: {output}")
-        root.rename(output)
+        publish_new(root, output)
     return {
         "output": str(output), "index": str(output / "index.json"),
         "modules": len({s["source_name"] for s in rows}), "variants": len(rows),
@@ -247,9 +246,7 @@ def archive_sources(
             if check.namelist() != paths or check.testzip() is not None:
                 raise ToolchainError("archive failed verification")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        if output.exists() or output.is_symlink():
-            raise ToolchainError(f"output path already exists: {output}")
-        archive.rename(output)
+        publish_new(archive, output)
     return {
         "output": str(output), "sha256": digest, "modules": len(selected),
         "variants": sum(map(len, selected.values())),

@@ -18,6 +18,7 @@ from pathlib import Path
 from ..export import _selected_modules
 from ..library import open_library
 from ..materialize import expand_semantic_records, filter_semantic_records
+from ..publish import publish_new
 from ..reconstruct import ToolchainError
 from ..reflect import ShaderReflector
 from ..sbc import PROFILES, D3DCompiler, variant_flags
@@ -242,7 +243,7 @@ def prove_corpus(
         if dest and evidence:
             (dest / "report.json").write_bytes(_json(result))
             _output(evidence, corpus)
-            dest.rename(evidence)
+            publish_new(dest, evidence)
         if report:
             report.parent.mkdir(parents=True, exist_ok=True)
             with report.open("xb") as file:

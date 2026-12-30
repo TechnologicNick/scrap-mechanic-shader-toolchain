@@ -15,6 +15,7 @@ from pathlib import Path
 
 import z3
 
+from ..publish import publish_new
 from ..reconstruct import ToolchainError
 from . import crosscheck
 from .solver import refutation
@@ -185,7 +186,7 @@ def prove_laws(
         result = {"profile": PROFILE, "policy": POLICY, "lemmas": records}
         if dest and evidence:
             (dest / "laws.json").write_bytes((json.dumps(result, indent=2) + "\n").encode())
-            dest.rename(evidence)
+            publish_new(dest, evidence)
     return result
 
 
