@@ -133,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export_parser.add_argument(
         "--probe-glass", choices=("hardware", "warp", "both"),
-        help="capture every transparent glass shader with a swapped final alpha max in an ordered viewer",
+        help="capture frame-first glass alpha comparisons and single-swap controls in an ordered viewer",
     )
     export_parser.add_argument("--harness", type=Path, help="override the D3D11 probe executable")
     export_parser.add_argument(
@@ -276,11 +276,11 @@ def build_parser() -> argparse.ArgumentParser:
         "probe-glass", help="measure a final max operand swap on a transparent glass pixel shader",
     )
     glass.add_argument("corpus", type=Path)
-    glass.add_argument("--selector", help="glass variant with a final alpha swap (default EC21452B378AE81B)")
+    glass.add_argument("--selector", help="glass variant with a frame-first alpha max (default EC21452B378AE81B)")
     glass.add_argument("--device", choices=("hardware", "warp", "both"), default="both")
     glass.add_argument("--harness", type=Path)
     glass.add_argument("--evidence", type=Path, help="save proofs, binaries and draw captures in a new directory")
-    glass.add_argument("--cvc5", action="store_true", help="check both proofs with cvc5")
+    glass.add_argument("--cvc5", action="store_true", help="cross-check the shader and control proofs with cvc5")
     probes = commands.add_parser(
         "check-probes", help="verify saved device captures and explain the glass max without a GPU",
     )

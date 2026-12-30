@@ -163,43 +163,46 @@ def _device_tests(root: Path, device: str | None, cross_check: bool, harness: Pa
     _script(root / "_reader" / "devices.js", "loadDeviceProbes", data)
 
 
-def _bind_glass(path: Path, data: dict, report: dict) -> str:
+def _bind_glass(path: Path, data: dict, report: dict) -> str | None:
     """Tie empirical results to both viewer programs and their precise SMT queries."""
     selector = data["selector"]
     programs = data["programs"]
     row = next((r for r in report["shaders"] if r["selector"] == selector), None)
-    if not row or "restored" not in row:
+    control = data.get("control")
+    if not row or (not control and "restored" not in row):
         raise ToolchainError("glass comparison missing from the ordered viewer")
     folder = path / "proof" / selector[10:]
     saved = json.loads((folder / "result.json").read_bytes())
     if (programs["original"] != row["original_sha256"] or programs["fxc"] != row["rebuilt_sha256"]
-            or programs["restored"] != row["restored"]["rebuilt_sha256"]
-            or saved["query_sha256"] != row["query_sha256"]
-            or saved["restored"]["query_sha256"] != row["restored"]["query_sha256"]
+            or programs["restored"] != row.get("restored", row)["rebuilt_sha256"]
+            or saved.get("query_sha256") != row.get("query_sha256")
+            or ("restored" in saved) != ("restored" in row)
+            or saved.get("restored", {}).get("query_sha256") != row.get("restored", {}).get("query_sha256")
             or "shared" in report and saved["source_sha256"] != report["shared"][selector]["source_sha256"]):
         raise ToolchainError("glass probe differs from the verified export")
-    # Deep-link the precise scalar assumption, even when the program uses
-    # other max swaps. Requiring its site keeps this independent of SSA IDs.
-    query = (folder / "query.smt2").read_bytes()
-    if hashlib.sha256(query).hexdigest() != row["query_sha256"]:
-        raise ToolchainError("glass query differs from the verified export")
+    # Bind the scalar assumption by its instruction, even when other max
+    # swaps are present. A one-swap control has its own SSA namespace.
+    query = (path / "control.smt2" if control else folder / "query.smt2").read_bytes()
+    if hashlib.sha256(query).hexdigest() != (control or row)["query_sha256"]:
+        which = "control query" if control else "query"
+        raise ToolchainError(f"glass {which} differs from the verified export")
     match = re.search(
         rf"(?m)^; rebuilt DWORD {data['offset']}\n[^;]*; symmetry of max at (v\d+),", query.decode(),
     )
     if not match:
         raise ToolchainError("missing glass alpha swap in the verified query")
-    return match[1]
+    return None if control else match[1]
 
 
 def _glass_examples(
     corpus: Path, root: Path, device: str, cross_check: bool, harness: Path | None,
-    sites: dict[str, str], progress: Progress | None = None,
+    sites: dict[str, str | None], progress: Progress | None = None,
 ) -> None:
     from .glass_probe import EXAMPLE, archive_name, probe_glass
     from .probe_replay import check_probes, displayed_reasoning
 
     if not sites:
-        raise ToolchainError("--probe-glass needs a swapped max feeding both glass alpha outputs")
+        raise ToolchainError("--probe-glass needs a frame-first max feeding both glass alpha outputs")
     report = json.loads((root / "proofs.json").read_bytes())
     captures = []
     for selector in sorted(sites, key=lambda s: (s[10:] != EXAMPLE, s)):
@@ -232,7 +235,7 @@ def write_viewer(
     progress: Progress | None = None,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
-    glass_sites = {} if glass_device else None
+    glass_sites: dict[str, str | None] | None = {} if glass_device else None
     if glass_device:
         from .glass_probe import is_transparent_glass
 
@@ -269,10 +272,10 @@ def _bind_shared(
 def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None,
              cached_diff=None, semantic=None, *, bindings: Bindings | None = None,
              shared_jobs: int | None = None, progress: Progress | None = None,
-             glass_sites: dict[str, str] | None = None) -> dict:
+             glass_sites: dict[str, str | None] | None = None) -> dict:
     if glass_sites is not None:
         from .glass_probe import is_transparent_glass
-        from .proof.glass import alpha_premise
+        from .proof.glass import alpha_premise, frame_first_max
 
     data = root / "_reader"
     compiler = D3DCompiler()
@@ -306,6 +309,8 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
             if glass_sites is not None and is_transparent_glass(row):
                 if site := alpha_premise(item.evidence):
                     glass_sites[selector] = site
+                elif frame_first_max(bytecode) is not None:
+                    glass_sites[selector] = None
             if sites := swap_sites(item, lines):
                 swaps[selector[10:]] = sites
             abi = reflector.abi(bytecode, include_bindings=True)

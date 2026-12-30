@@ -1,4 +1,4 @@
-"""Isolate the last alpha max in a freshly generated glass shader proof.
+"""Isolate the last alpha max in a glass comparison or a one-swap control.
 
 The other premises stay fixed. A concrete interpretation of the abstract
 operators proves that the two signed-zero hypotheses are jointly possible
@@ -13,12 +13,36 @@ from pathlib import Path
 
 import z3
 
+from ..dxbc import parse
 from ..reconstruct import ToolchainError
 from . import crosscheck
+from .control import execute
 from .premises import _BLOCK
 from .smt import Query
 from .solver import Evidence, _solver, refutation
+from .terms import Terms
+from .tokens import decode
 from .witness import instantiate
+
+
+def frame_first_max(bytecode: bytes) -> int | None:
+    """Select the glass family whose two alphas use max(frame, opacity).
+
+    Follow the final SSA values through copies and register packing. A max
+    on RGB or on an unrelated texture is not a suitable regression control.
+    """
+    terms = Terms()
+    outputs = execute(terms, decode(parse(bytecode)), "original", {"o0.w": "a", "o1.w": "b"}).outputs
+    value = outputs.get("o0.w")
+    if value is None or value != outputs.get("o1.w"):
+        return None
+    op, args = terms.nodes[value]
+    origin = terms.origins[value]
+    if (origin and op == "max" and len(args) == 2
+            and bool(re.fullmatch(r"sample_l_\w+_s11__t15_3", terms.nodes[args[0]][0]))
+            and terms.nodes[args[1]][0] == "sat"):
+        return origin[1]
+    return None
 
 
 def alpha_premise(proof: Evidence) -> str | None:
@@ -55,7 +79,7 @@ def _witness(text: str, sample: str) -> str:
     return instantiate(text, 0, interpret=body)[0]
 
 
-def _queries(proof: Evidence, site: str) -> tuple[dict, dict[str, str]]:
+def _queries(proof: Evidence, site: str, *, control: bool = False) -> tuple[dict, dict[str, str]]:
     text = proof.smt2
     matches = [m for m in _BLOCK.finditer(text) if m[1] == site and m[2] == "max"]
     if len(matches) != 1 or proof.record["status"] != "conditional":
@@ -104,10 +128,9 @@ def _queries(proof: Evidence, site: str) -> tuple[dict, dict[str, str]]:
         "(assert (= (f_max #x80000000 #x00000000) #x00000000))\n"
         "(assert (= (f_max #x00000000 #x80000000) #x80000000))\n"
     )
-    words = [
-        f"  (distinct {original} #x00000000) ; game +0",
-        f"  (distinct {site} #x80000000) ; FXC -0",
-    ]
+    left, right = ("FXC", "deliberately swapped copy") if control else ("game", "FXC")
+    words = [f"  (distinct {original} #x00000000) ; {left} +0",
+             f"  (distinct {site} #x80000000) ; {right} -0"]
     return {
         "query_sha256": proof.record["query_sha256"], "premise": site,
         "original": original, "frame_alpha": frame, "saturated_opacity": opacity,
@@ -122,10 +145,10 @@ def _queries(proof: Evidence, site: str) -> tuple[dict, dict[str, str]]:
 
 def explain(
     proof: Evidence, site: str, *, cross_check: bool = False, timeout_ms: int = 10000,
-    output: Path | None = None,
+    output: Path | None = None, control: bool = False,
 ) -> dict:
     """Use only the in-memory result of re-lifting the two binaries."""
-    record, queries = _queries(proof, site)
+    record, queries = _queries(proof, site, control=control)
     record["checks"] = {}
     for name, text in queries.items():
         witness = name == "witness"

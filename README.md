@@ -201,10 +201,11 @@ Open **Evidence** to see the individual edits and verify them locally.
 Read [how the backend works](docs/TRANSLATION-VALIDATION.md#restoring-operand-order)
 for dependencies, replay and checks on the packed cache.
 
-For a real signed-zero counterexample, add `--probe-glass both` and
+To reproduce the [glass signed-zero regression](docs/TRANSLATION-VALIDATION.md#a-counterexample-on-a-game-shader), add `--probe-glass both` and
 `--probe-fp32 both` to the viewer export after building the GPU harness.
-Open **Proof summary → Glass alpha** and select a WARP pixel to follow it
-to the final `max` instruction. Once captured, the [probe checks](docs/TRANSLATION-VALIDATION.md#verify-the-displayed-captures-without-a-gpu)
+In **Proof summary → Glass alpha**, compare the game to **Raw FXC** and
+then **Deliberate swap**. The second choice reverses one `max` in a
+separate diagnostic copy. The [probe checks](docs/TRANSLATION-VALIDATION.md#verify-the-displayed-captures-without-a-gpu)
 work without a GPU. They accept a viewer directory or a downloaded probe ZIP.
 
 ```powershell

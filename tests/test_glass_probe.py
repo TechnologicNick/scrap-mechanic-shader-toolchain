@@ -9,9 +9,9 @@ import pytest
 
 from shader_toolchain.dxbc import parse
 from shader_toolchain.export import export_library
-from shader_toolchain.glass_probe import _SEED, _check_capture, _glass_slot, _isolate
+from shader_toolchain.glass_probe import _SEED, _check_capture, _glass_slot, _isolate, diagnose
 from shader_toolchain.operand_order import apply
-from shader_toolchain.proof.glass import alpha_premise, explain
+from shader_toolchain.proof.glass import alpha_premise, explain, frame_first_max
 from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.proof.tokens import decode
 from shader_toolchain.reconstruct import ToolchainError
@@ -20,12 +20,8 @@ from shader_toolchain.viewer import _bind_glass
 from test_proof_batch import demo, has_writer
 
 
-@pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")
-@pytest.mark.parametrize("both", [False, True])
-def test_one_missing_max_law_only_opens_the_two_alpha_channels(tmp_path, both):
-    if both:
-        pytest.importorskip("cvc5")
-    game = D3DCompiler().compile("""
+def _glass_fixture(slot=15, second="p"):
+    source = """
         Texture2D<float4> frame : register(t15);
         SamplerState state : register(s11);
         void main(float3 coord : TEXCOORD, out float4 p : SV_Target0, out float4 q : SV_Target1)
@@ -35,7 +31,17 @@ def test_one_missing_max_law_only_opens_the_two_alpha_channels(tmp_path, both):
             p = float4(coord.xyz, max(b, a));
             q = p;
         }
-    """, "main", "ps_5_0", release=True)
+    """
+    source = source.replace("t15", f"t{slot}").replace("q = p;", f"q = {second};")
+    return D3DCompiler().compile(source, "main", "ps_5_0", release=True)
+
+
+@pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")
+@pytest.mark.parametrize("both", [False, True])
+def test_one_missing_max_law_only_opens_the_two_alpha_channels(tmp_path, both):
+    if both:
+        pytest.importorskip("cvc5")
+    game = _glass_fixture()
     op = next(o for o in decode(parse(game)).body if o.name == "max")
     fxc = apply(game, ((op.offset, 8),)).bytecode
     proof = verify_bytecodes(game, fxc)
@@ -66,6 +72,48 @@ def test_one_missing_max_law_only_opens_the_two_alpha_channels(tmp_path, both):
     assert alpha_premise(proof) is None
     with pytest.raises(ToolchainError, match="alpha goals"):
         explain(proof, site)
+
+
+@pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")
+def test_exact_glass_proof_keeps_the_deliberate_swap_in_a_separate_query(tmp_path):
+    raw = _glass_fixture()
+    exact = verify_bytecodes(raw, raw)
+    diagnostic = diagnose(raw, raw, exact, cross_check=False)
+    assert exact.record["status"] == "dxbc-exact" and not exact.smt2
+    assert diagnostic.offset == frame_first_max(raw)
+    assert frame_first_max(diagnostic.bytecode) is None
+    control = diagnostic.control
+    assert control.record["symmetry_instances"] == {"max": 1}
+    assert control.record["original_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert control.record["rebuilt_sha256"] == hashlib.sha256(diagnostic.bytecode).hexdigest()
+    reasoning = explain(control, alpha_premise(control), output=tmp_path, control=True)
+    assert reasoning["remaining_equations"] == 0
+    assert "deliberately swapped copy" in (tmp_path / "signed-zero.smt2").read_text()
+
+    key = "1234567890ABCDEF"
+    folder = tmp_path / "proof" / key
+    folder.mkdir(parents=True)
+    row = {**exact.record, "selector": "SM_SHADER_" + key}
+    (folder / "result.json").write_text(json.dumps(row))
+    data = {
+        **diagnostic.metadata(), "selector": row["selector"], "offset": diagnostic.offset,
+        "programs": dict.fromkeys(("original", "fxc", "restored"), row["rebuilt_sha256"]),
+    }
+    query = tmp_path / "control.smt2"
+    query.write_bytes(control.smt2.encode())
+    assert _bind_glass(tmp_path, data, {"shaders": [row]}) is None
+    with pytest.raises(ToolchainError, match="missing"):
+        _bind_glass(tmp_path, {**data, "offset": diagnostic.offset + 1}, {"shaders": [row]})
+    query.write_bytes(control.smt2.encode() + b"; changed")
+    with pytest.raises(ToolchainError, match="control query"):
+        _bind_glass(tmp_path, data, {"shaders": [row]})
+
+
+def test_glass_regression_requires_the_frame_sample_on_both_alpha_outputs():
+    for raw in [_glass_fixture(slot=14), _glass_fixture(second="float4(p.xyz, b)")]:
+        assert frame_first_max(raw) is None
+        with pytest.raises(ToolchainError, match="both glass alphas"):
+            diagnose(raw, raw, verify_bytecodes(raw, raw), cross_check=False)
 
 
 @pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")

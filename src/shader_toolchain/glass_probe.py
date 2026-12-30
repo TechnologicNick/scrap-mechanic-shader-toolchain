@@ -1,8 +1,8 @@
-"""Replay a real glass shader at a sensitive floating-point operand swap.
+"""Replay a glass shader at its final alpha max.
 
-The diagnostic binary changes only the last max in raw FXC. The separate
-restored candidate must have passed the full ordered validator. No measured
-values are used in either proof.
+The diagnostic changes only that max. It repairs a mismatch in older lifts
+or deliberately introduces one in a copy of the corrected FXC binary.
+The actual compiler output and its ordered validation stay independent.
 """
 
 from __future__ import annotations
@@ -11,13 +11,15 @@ import hashlib
 import json
 import struct
 import tempfile
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import dxbc, operand_order
 from .gpu_fuzz import invoke_harness, texture_inputs
 from .material_fixture import material_vertex
 from .proof.batch import prove_corpus
+from .proof.glass import alpha_premise, frame_first_max
+from .proof.solver import SUCCESS, Evidence, verify_bytecodes
 from .proof.tokens import decode
 from .publish import publish_new
 from .reconstruct import ToolchainError, repository_root
@@ -58,7 +60,7 @@ def _isolate(fxc: bytes, plan: list[list[int]]) -> tuple[bytes, int]:
     if not op or op.name != "max" or op.args[0].lanes != (3,) or mask != 8:
         raise ToolchainError("last restored instruction is not the expected scalar max")
     dst, a, b = op.args
-    if dst.slot != "o0":
+    if dst.slot != "o0" and frame_first_max(fxc) != offset:
         following = left.body[left.body.index(op) + 1:]
         if (not following or following[0].name != "mov"
                 or following[0].args[0].slot != "o0" or following[0].args[0].lanes != (3,)
@@ -70,6 +72,46 @@ def _isolate(fxc: bytes, plan: list[list[int]]) -> tuple[bytes, int]:
     if a == b or replace(left, body=[expected if x is op else x for x in left.body]) != right:
         raise ToolchainError("diagnostic binary changed more than one max operand pair")
     return changed, offset
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    bytecode: bytes
+    offset: int
+    control: Evidence | None = None
+
+    def metadata(self) -> dict:
+        if self.control is None:
+            return {"format_version": 1}
+        return {
+            "format_version": 2,
+            "control": {"before": "fxc", "after": "isolated",
+                        "query_sha256": self.control.record["query_sha256"]},
+        }
+
+
+def diagnose(
+    original: bytes, fxc: bytes, proof: Evidence, *, cross_check: bool, timeout_ms: int = 10000,
+) -> Diagnostic:
+    """Keep the one-swap experiment separate from the proof of the shipped output."""
+    row = proof.record
+    ordered = row.get("restored", row)
+    if (row["status"] not in SUCCESS or ordered["status"] not in SUCCESS - {"conditional"}
+            or ordered.get("assumptions")):
+        raise ToolchainError("expected an ordered proof of the glass program")
+    if alpha_premise(proof):
+        swapped, offset = _isolate(fxc, ordered["operand_order"]["swaps"])
+        return Diagnostic(swapped, offset)
+
+    offset = frame_first_max(fxc)
+    if offset is None or frame_first_max(original) is None:
+        raise ToolchainError("expected both glass alphas to take max of the frame sample and opacity")
+    swapped, _ = _isolate(fxc, [[offset, 8]])
+    control = verify_bytecodes(fxc, swapped, cross_check=cross_check, timeout_ms=timeout_ms)
+    if (control.record["status"] != "conditional" or control.record.get("symmetry_instances") != {"max": 1}
+            or not alpha_premise(control)):
+        raise ToolchainError("expected exactly one max premise feeding both diagnostic alpha outputs")
+    return Diagnostic(swapped, offset, control)
 
 
 def _glass_slot(program: bytes) -> int:
@@ -206,16 +248,20 @@ def probe_glass(
             restore_order=True, evidence=root / "proof",
         )
         proof = result["shaders"][0]
-        if (proof["status"] != "conditional" or "restored" not in proof
-                or proof["restored"]["assumptions"] or "symmetric-max" not in proof["assumptions"]):
-            raise ToolchainError("expected an ordered proof and a raw max symmetry premise")
         source = root / "proof" / key
+        ordered = source / "restored" if "restored" in proof else source
         paths = {
             "original": source / "original.dxbc", "fxc": source / "rebuilt.dxbc",
-            "isolated": root / "last-max.dxbc", "restored": source / "restored/rebuilt.dxbc",
+            "isolated": root / "last-max.dxbc", "restored": ordered / "rebuilt.dxbc",
         }
-        trial, offset = _isolate(paths["fxc"].read_bytes(), proof["restored"]["operand_order"]["swaps"])
-        paths["isolated"].write_bytes(trial)
+        if proof["status"] not in SUCCESS:
+            raise ToolchainError(f"{key}: glass validation failed ({proof['status']})")
+        query = (source / "query.smt2").read_bytes().decode() if proof.get("query_sha256") else ""
+        diagnostic = diagnose(paths["original"].read_bytes(), paths["fxc"].read_bytes(),
+                              Evidence(proof, query), cross_check=cross_check)
+        paths["isolated"].write_bytes(diagnostic.bytecode)
+        if diagnostic.control:
+            (root / "control.smt2").write_bytes(diagnostic.control.smt2.encode())
         slot = _glass_slot(paths["original"].read_bytes())
         if {"slot": slot, "profile": "material"} not in fixture.get("constant_buffers", []):
             raise ToolchainError(f"missing material constants for CB_GLASS at b{slot}")
@@ -225,7 +271,7 @@ def probe_glass(
             check_stage_linkage(vertex, file.read_bytes())
         devices = ("hardware", "warp") if device == "both" else (device,)
         report = {
-            "format_version": 1, "selector": row["selector"], "offset": offset,
+            **diagnostic.metadata(), "selector": row["selector"], "offset": diagnostic.offset,
             "glass_buffer_slot": slot,
             "seed": hex(_SEED), "harness_sha256": _sha(harness.read_bytes()),
             "vertex_sha256": _sha(vertex), "programs": {k: _sha(f.read_bytes()) for k, f in paths.items()},

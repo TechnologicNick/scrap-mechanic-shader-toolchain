@@ -19,7 +19,7 @@ from . import fp_probe, glass_probe
 from .material_fixture import material_vertex
 from .proof.batch import Source, comparisons
 from .proof.bindings import SHADER_FIELDS
-from .proof.glass import explain
+from .proof.glass import alpha_premise, explain
 from .proof.shared import check_shared
 from .publish import publish_new
 from .reconstruct import ToolchainError
@@ -57,9 +57,9 @@ def _script(reader: Path, file: str, function: str) -> dict | None:
     return json.loads(text[len(function) + 1:-2])
 
 
-def _devices(report: dict) -> dict:
+def _devices(report: dict, version: int = 1) -> dict:
     devices = report["devices"]
-    if report["format_version"] != 1 or not devices or not devices.keys() <= {"hardware", "warp"}:
+    if report["format_version"] != version or not devices or not devices.keys() <= {"hardware", "warp"}:
         raise ToolchainError("invalid device probe report")
     return devices
 
@@ -129,13 +129,32 @@ def _glass(
     check, = comparisons(
         [source], jobs=1, cross_check=cross_check, restore_order=True, timeout_ms=timeout_ms,
     )
-    if not check.rebuilt or not check.restored:
-        raise ToolchainError("could not reproduce the ordered glass proof")
+    if not check.rebuilt:
+        raise ToolchainError("could not recompile the glass shader")
     _equal(_claim(check.evidence.record), _claim(record), "glass validation")
-    for directory, evidence in [(folder, check.evidence), (folder / "restored", check.restored.evidence)]:
-        _equal(evidence.smt2.encode(), (directory / "query.smt2").read_bytes(), "glass proof query")
-    plan = check.restored.evidence.record["operand_order"]["swaps"]
-    isolated, offset = glass_probe._isolate(check.rebuilt, plan)
+    queries = [(folder, check.evidence)]
+    if check.restored:
+        queries.append((folder / "restored", check.restored.evidence))
+        ordered = check.restored.bytecode
+        _equal(ordered, (folder / "restored" / "rebuilt.dxbc").read_bytes(), "ordered glass DXBC")
+    else:
+        ordered = check.rebuilt
+    for directory, evidence in queries:
+        file = directory / "query.smt2"
+        _equal(bool(evidence.smt2), file.is_file(), "glass query presence")
+        if evidence.smt2:
+            _equal(evidence.smt2.encode(), file.read_bytes(), "glass proof query")
+    diagnostic = glass_probe.diagnose(
+        source.original, check.rebuilt, check.evidence, cross_check=cross_check, timeout_ms=timeout_ms,
+    )
+    meta = diagnostic.metadata()
+    devices = _devices(saved, meta["format_version"])
+    _equal(saved.get("control"), meta.get("control"), "glass control")
+    control_query = root / "control.smt2"
+    _equal(control_query.is_file(), bool(diagnostic.control), "glass control query presence")
+    if diagnostic.control:
+        _equal(diagnostic.control.smt2.encode(), control_query.read_bytes(), "glass control query")
+    isolated, offset = diagnostic.bytecode, diagnostic.offset
     _equal(offset, saved["offset"], "glass max offset")
     slot = glass_probe._glass_slot(source.original)
     _equal(slot, saved.get("glass_buffer_slot", 0), "CB_GLASS slot")
@@ -144,30 +163,37 @@ def _glass(
     _equal(hashlib.sha256(vertex).hexdigest(), saved["vertex_sha256"], "glass vertex hash")
     programs = {
         "original": source.original, "fxc": check.rebuilt, "isolated": isolated,
-        "restored": check.restored.bytecode,
+        "restored": ordered,
     }
     _equal({k: hashlib.sha256(v).hexdigest() for k, v in programs.items()}, saved["programs"], "glass hashes")
     _equal(check.rebuilt, (folder / "rebuilt.dxbc").read_bytes(), "raw glass DXBC")
-    _equal(check.restored.bytecode, (folder / "restored" / "rebuilt.dxbc").read_bytes(), "ordered glass DXBC")
     _equal(isolated, (root / "last-max.dxbc").read_bytes(), "single-swap glass DXBC")
     report = _read(viewer / "proofs.json") if viewer else {"shaders": [check.evidence.record]}
     site = _bind_glass(root, saved, report)
     counts = {}
-    for name, device in _devices(saved).items():
+    for name, device in devices.items():
         actual = glass_probe._summarize(root, name, slot)
         _equal(actual, device, f"{name} glass draws")
         counts[name] = actual["differences"]
-    reasoning = explain(check.evidence, site, cross_check=cross_check, timeout_ms=timeout_ms, output=output)
+    comparison = diagnostic.control or check.evidence
+    premise = alpha_premise(comparison)
+    if not premise or (not diagnostic.control and site != premise):
+        raise ToolchainError("missing glass alpha equation in the reproduced comparison")
+    reasoning = explain(comparison, premise, control=bool(diagnostic.control), cross_check=cross_check,
+                        timeout_ms=timeout_ms, output=output)
     display = {**saved, "premise": site}
     summary = {
         "selector": selector, "offset": offset, "matched_corpus": corpus is not None,
         "programs": saved["programs"], "differences": counts, "reasoning": reasoning,
     }
+    if diagnostic.control:
+        summary["control"] = meta["control"]
     checked = root / "checks"
     if (checked / "checks.json").is_file():
         archived = _read(checked / "checks.json")["glass"]
         for field in ("selector", "offset", "programs", "differences"):
             _equal(archived[field], summary[field], f"archived glass {field}")
+        _equal(archived.get("control"), summary.get("control"), "archived glass control")
         display["reasoning"] = displayed_reasoning(reasoning)
         _equal(displayed_reasoning(archived["reasoning"]), display["reasoning"], "glass reasoning")
         for name in reasoning["checks"]:

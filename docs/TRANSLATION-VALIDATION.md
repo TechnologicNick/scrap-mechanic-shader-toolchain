@@ -419,18 +419,26 @@ this option needs no D3D11 device.
 
 ### A counterexample on a game shader
 
-The transparent glass pixel shader `main_part` / `EC21452B378AE81B`
-uses `max(frame.a, alpha)` for the alpha of two render targets. FXC
-reversed the arguments of that instruction at program DWORD 5589.
-Swapping the arguments in the HLSL produced exactly the same raw FXC
-bytes across all 327 transparent glass variants we tried.
+The game's `main_part` / `EC21452B378AE81B` pixel shader uses
+`max(frame.a, alpha)` for the alpha of two render targets. An earlier
+lift (commit `06d2807`) put the opacity first in the compiled code at
+program DWORD 5589. Reversing the arguments in HLSL alone left all 327
+transparent glass binaries unchanged. FXC chooses the order as part of
+optimization.
 
-The [glass probe](../src/shader_toolchain/glass_probe.py) compares four
-programs against the original on the same 8×8 draw. It runs the original
-against itself first. Then it tests raw FXC, FXC with **only this max**
-swapped back, and the fully restored program. The diagnostic pair must
-decode identically except for those two inputs. The full restoration has
-its own ordered proof. The one-instruction diagnostic has no such claim.
+Recovering the order in which the shader prepares the view, lighting and
+glass response fixed this in `3cd8942`. Both alpha outputs now use the
+game's operand order in all 327 variants. For `EC21452B378AE81B` the
+entire raw FXC binary matches the project bytecode, including its headers.
+
+The [glass probe](../src/shader_toolchain/glass_probe.py) runs the game
+shader against itself, raw FXC, a copy of FXC with **only this max**
+reversed, and the ordered program on the same 8×8 draw. The diagnostic
+pair must decode identically except for those two operands. For the
+corrected HLSL the edit deliberately reintroduces the earlier error.
+Only the separate comparison between FXC and the edited copy uses
+`control.smt2`. The unmodified shader keeps its own validation result.
+For older captures the edit repairs the observed difference.
 
 The fixture sets both face transparency constants in `CB_GLASS` to −1.
 That makes some saturated opacities +0. The base mip of `tFrame` has the
@@ -440,15 +448,16 @@ The [Direct3D floating-point rules](https://microsoft.github.io/DirectX-Specs/d3
 allow implementation-dependent handling of these inputs.
 
 On WARP the point samples with alpha `0x80000000` and `0x80000001`
-each produced **eight different words** in raw FXC. In both tests the
-game returned +0 and raw FXC returned −0 at pixels (7,5), (7,6), (6,7)
-and (7,7) in the W channels of both targets. Changing only that last
-`max` eliminated the differences. Fully restored DXBC also matched.
+each produced **eight different words** in the earlier raw FXC binary.
+The game returned +0 and the earlier lift returned −0 at pixels (7,5),
+(7,6), (6,7) and (7,7) in the W channels of both targets. Changing
+only that last `max` eliminated the differences. Fully restored DXBC
+also matched.
 The other three alpha inputs (+0, the smallest positive subnormal and
 0.5), the linear sampler runs and the RTX 5090 runs all matched.
-This refutes unconditional bitwise equivalence of the raw pair across
-all sampler states on that device. The inputs are synthetic. It does
-not demonstrate a visible error in the game or on the nominal sampler.
+This refutes bitwise equivalence of the earlier pair across all sampler
+states on that device. The inputs are synthetic. The test makes no
+claim about visible errors in the game.
 
 We traced the [sampler setup in two executables](GAME-SAMPLERS.md).
 Both bind trilinear mirror sampling to `s11` during initialization.
@@ -466,30 +475,33 @@ Each draw also saves the actual constant and texture inputs, the two full
 RGBA32F render targets and the runner's verdict. Captures are target-major,
 then row-major, with little-endian 32-bit words. The probe checks every
 word and requires a stable repeat of each difference. The command exits
-2 for differences on the fully restored program. Raw differences are
+2 for differences on the ordered program. Raw and diagnostic differences are
 measurements, so their presence alone does not fail this test.
 
 For an offline demonstration add `--probe-glass both` to an
-`export --viewer --restore-order`. The export selects transparent glass
-shaders whose two alpha goals use the same swapped final `max`. It needs
-at least one such shader. In both caches this selects ten shaders across
+`export --viewer --restore-order`. The export follows both alpha outputs
+through SSA copies to the same `max` with the frame sample first in the
+game and the saturated opacity second. It needs at least one such shader.
+In both caches this selects ten shaders across
 `main_part`, `main_asset` and `main_character`. The probe reflects the
 slot of `CB_GLASS`. For example, the character shaders use `b1` because
 `b0` holds `CB_COLOR`. Use `probe-glass --selector 11CD0E4DA8818F6E`
 with the corpus argument to run one of these directly.
 
 Open `#EC21452B378AE81B/diff/glass` or **Proof summary → Glass alpha**.
-Choose a variant, sampler, input alpha and target, then select a pixel. The
-**Open max** link jumps to the instruction and **Trace swap** opens its
-specific proof premise. The viewer export checks that the original, FXC
-and restored binaries and both proof queries match the captured draw.
+Choose a variant, sampler, input alpha and target, then select a pixel.
+**Compare game to** changes which program the grid highlights. Switch
+between **Raw FXC** and **Deliberate swap** to see the effect on WARP.
+**Open max** jumps to the actual FXC instruction. **Trace swap** only
+appears when the swap belongs to the original comparison. The exporter
+checks each program and its proof queries against the captured draw.
 The download follows the selected variant. `glass-probe.zip` holds the
 default example and `glass-probe-<ID>.zip` holds each additional one.
 The `checks/` directory in each ZIP includes three solver queries and
-their results. Expand **Why the two alpha channels depend on…** for an
-explanation of the selected shader's obligations.
+their results. Expand the explanation above the sampler controls to
+inspect the selected shader's obligations.
 
-A control experiment repeated both filters and the two negative alpha
+Before the fix, a control experiment repeated both filters and the two negative alpha
 inputs on **all 327 transparent glass shaders** in each cache. On WARP,
 the 160 differing words in each cache came from these same ten shaders.
 All 317 other shaders matched. Both sets matched on the RTX 5090. The
@@ -497,6 +509,11 @@ flags, inputs and readback words agreed across caches, although the two
 original cache files arrange their DXBC chunks differently. These are
 counts for 1,308 draws per device per cache, separate from the standard
 randomized checks.
+
+After the fix, the ten project probes matched the game for all five
+input words on both devices, with both filters. The deliberately
+reversed copies reproduced all 160 differences on WARP. Each comparison
+covers both render targets and all four channels at all 64 pixels.
 
 #### Verify the displayed captures without a GPU
 
@@ -520,22 +537,25 @@ measurements. The captures themselves cannot authenticate which driver
 produced them. As with `probe-glass`, the command exits 2 if the fully
 restored shader differs in a capture.
 
-The [glass analysis](../src/shader_toolchain/proof/glass.py) removes just
-the symmetry equation for the last alpha `max` from a freshly generated
-query. The instruction definition and the other 19 equations remain.
-For `EC21452B378AE81B`, Z3 and cvc5 give the following three results.
+The [glass analysis](../src/shader_toolchain/proof/glass.py) removes
+the symmetry equation for the final alpha `max` from a freshly generated
+query and retains the instruction definition. In the deliberate swap
+test this is the only symmetry equation. Earlier evidence for this
+shader compared the game and raw FXC under 19 additional equations.
+For the deliberate swap on `EC21452B378AE81B`, Z3 and cvc5 give
+the following results.
 
 | Saved query | Result | Meaning |
 |---|---|---|
 | `other-goals.smt2` | UNSAT | The other 112 obligations hold. Both programs also agree on the sampled frame alpha and saturated opacity entering the last `max`. |
-| `signed-zero.smt2` | UNSAT | Given frame alpha −0, opacity +0 and a second-operand tie for these two input orders, the game must produce +0 and FXC must produce −0 on both alpha lanes. |
+| `signed-zero.smt2` | UNSAT | Given frame alpha −0, opacity +0 and a second-operand tie for these two input orders, FXC must produce +0 and the edited copy must produce −0 on both alpha lanes. |
 | `witness.smt2` | SAT | One concrete assignment to every input and opaque function satisfies the remaining equations and violates the original output comparison. All 114 obligations are present. |
 
 The last check rules out a vacuous implication from contradictory
 assumptions. Its abstract operators deliberately use simple total
 functions. The WARP experiment separately demonstrates a real device
-difference. The restored shader passes the full ordered proof without
-any of the 20 symmetry equations or the signed-zero hypotheses.
+difference. The signed-zero hypotheses play no part in validating
+the shader used to build the cache.
 
 ### 6. Check and reproduce the refutations
 
