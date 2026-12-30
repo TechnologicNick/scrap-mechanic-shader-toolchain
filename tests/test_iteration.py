@@ -1,0 +1,67 @@
+from shader_toolchain.iteration import check, representatives
+from shader_toolchain.artifacts import Artifacts
+from shader_toolchain.proof.batch import prove_corpus
+from shader_toolchain.reconstruct import ToolchainError
+from test_proof_batch import demo
+
+import pytest
+
+
+def test_reuse_across_edits_and_reverts(demo, tmp_path):
+    cache = tmp_path / "development.db"
+    entry = demo / "semantic/demo.hlsl"
+    header = entry.with_name("nested.hlsl")
+    header.write_text(entry.read_text().split("// SM_BINDINGS_END\n")[1])
+    entry.write_text(entry.read_text().split("// SM_BINDINGS_END")[0]
+                     + '// SM_BINDINGS_END\n#include "nested.hlsl"\n')
+    original = header.read_text()
+    cold = check(demo, cache, jobs=2)
+    assert cold["summary"]["work"] == {"compiled": 2, "validated": 2}
+    assert cold["summary"]["statuses"] == prove_corpus(demo, jobs=1)["summary"]["statuses"]
+    warm = check(demo, cache, jobs=1)
+    assert warm["summary"]["work"] == {"result_hits": 2}
+    assert warm["shaders"] == cold["shaders"]
+    header.write_text("// refreshed\n" + original)
+    comments = check(demo, cache, jobs=1)
+    assert comments["summary"]["work"] == {"compiled": 2, "proof_hits": 2}
+    header.write_text(original.replace("p.y * p.x", "p.y + p.x"))
+    changed = check(demo, cache, jobs=1)
+    assert changed["summary"]["unresolved"] == 1
+    assert changed["summary"]["work"]["validated"] == 1
+    assert check(demo, cache, jobs=1, quick=1)["summary"]["unresolved"] == 1
+    header.write_text(original)
+    assert check(demo, cache, jobs=1)["shaders"] == cold["shaders"]
+    header.write_text("invalid source")
+    for _ in range(2):
+        bad = check(demo, cache, jobs=1)
+        assert bad["summary"]["statuses"] == {"compile-error": 2}
+
+
+def test_policies_and_original_bytes(demo, tmp_path):
+    cache = tmp_path / "development.db"
+    check(demo, cache, jobs=1)
+    strict = check(demo, cache, jobs=1, ordered_only=True)
+    assert strict["summary"]["work"] == {"compile_hits": 2, "validated": 2}
+    assert strict["summary"]["unresolved"] == 1
+    (demo / "dxbc/10.dxbc").write_bytes(b"edited")
+    with pytest.raises(ToolchainError, match="hash differs"):
+        check(demo, cache)
+
+
+def test_damaged_artifact_misses(tmp_path):
+    store = Artifacts(tmp_path / "cache.db")
+    try:
+        store.put("fxc", "one", b"bytes")
+        store.db.execute("UPDATE artifacts SET data=?", (b"changed",))
+        assert store.get("fxc", "one") is None
+    finally:
+        store.close()
+
+
+def test_subset_stable_and_prioritizes_failures():
+    group = [{"selector": str(i), "defines": [str(i)], "stage": "vertex" if i == 2 else "pixel"}
+             for i in range(5)]
+    sample = representatives(group, 2, set())
+    assert sample == representatives(group[::-1], 2, set())
+    assert {r["stage"] for r in sample} == {"vertex", "pixel"}
+    assert representatives(group, 1, {"3", "4"}) == group[3:]

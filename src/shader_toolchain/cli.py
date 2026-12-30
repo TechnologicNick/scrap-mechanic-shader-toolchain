@@ -31,6 +31,20 @@ def add_source_options(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sm-shaders")
     commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check", help="incremental development checks for shared shaders")
+    check.add_argument("modules", nargs="*", help="module names (default all)")
+    check.add_argument("--corpus", type=Path, default=Path("output"))
+    check.add_argument("--shared", type=Path, help="compile a shared tree directly through FXC")
+    check.add_argument("--selector", help="single shader key")
+    check.add_argument("--cache", type=Path, default=Path("build/iteration.sqlite3"))
+    check.add_argument("--report", type=Path, help="write a new development report")
+    check.add_argument("--quick", type=int, nargs="?", const=12, metavar="N",
+                       help="sample N permutations per module plus prior failures (default 12)")
+    check.add_argument("--strict", action="store_true", help="require cvc5 as a second solver")
+    check.add_argument("--ordered-only", action="store_true", help="reject floating-point swaps")
+    check.add_argument("--timeout-ms", type=int, default=5000)
+    check.add_argument("-j", "--jobs", type=int, default=4)
+    check.add_argument("--watch", action="store_true", help="keep workers alive and recheck edits")
     reconstruct_parser = commands.add_parser(
         "reconstruct", help="extract and lift shaders.sbc into 80 HLSL modules"
     )
@@ -257,6 +271,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = build_parser().parse_args()
     try:
+        if args.command == "check":
+            from .iteration import run
+
+            try:
+                return run(args)
+            except KeyboardInterrupt:
+                return 130
         if args.command == "reconstruct":
             summary = reconstruct(
                 args.cache,
