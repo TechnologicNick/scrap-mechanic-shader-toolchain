@@ -205,6 +205,15 @@ function showTrace(op = "", site = "", selected = "", local = null) {
       if (index >= 0) {
         const jump = traceElement(head, "button", label + " ↗", "inspect");
         jump.onclick = () => jumpToWord(side, offset);
+        const source = side === "rebuilt" && fxLocations.get(offset);
+        if (source) {
+          const button = traceElement(head, "button", "HLSL · L" + source.line + " ↗", "inspect");
+          button.title = fileList(current)[source.file] + "\n" + source.text.trim();
+          button.onclick = () => {
+            jumpToWord(side, offset);
+            setSource(true);
+          };
+        }
         const line = diffData[side].listing[index];
         if (line) traceElement(parent, "code", line.at(-1).trim(), "traceAsm");
       } else traceElement(head, "span", label);

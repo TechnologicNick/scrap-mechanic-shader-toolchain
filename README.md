@@ -113,7 +113,10 @@ Start-Process .\build\library\index.html
 Open **Proof summary** to filter by module, result, stage or arithmetic rule.
 **DXBC diff** shows original and recompiled instructions, exact literal bits,
 token words, SSA expressions, reflection and bytes. Use **Trace SSA** to
-follow a proof back to individual instructions. Click the result for evidence
+follow a proof back to individual instructions. Click an **L** number to
+inspect the HLSL line and register names reported by FXC. In the source
+view, select a line number and **DXBC** to find its instructions.
+Click the result for evidence
 downloads. **Check proof locally** decodes both binaries again in the browser,
 matches the formula to their behavior and checks the proof with the selected
 arithmetic rules. Run `node src/shader_toolchain/reader/check-library.js build/library`

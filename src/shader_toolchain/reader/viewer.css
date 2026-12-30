@@ -239,6 +239,39 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 }
 .traceHere:hover, .diffRow:hover .traceHere { opacity: 1 }
 .traceHere:hover { background: #355279 }
+.sourceAt {
+  font: 11px/1.65 var(--mono); color: #8faac8; flex: none; align-self: flex-start;
+  margin-left: 4px; padding: 1px 3px; white-space: nowrap; user-select: none;
+}
+.diffRow:hover .sourceAt, .following .sourceAt, #lineDXBC { color: var(--blue) }
+.diffRow .sourceAt:hover, .following .focus .sourceAt { background: #304568; color: white }
+#sourcePeek {
+  background: #141a22; border-top: 1px solid #46536a; min-height: 0;
+  max-height: 37%; overflow: auto; font-size: 12px; scrollbar-width: thin;
+}
+.sourceTools {
+  display: flex; gap: 8px; align-items: center; padding: 5px 12px 5px 18px;
+  color: var(--soft); background: #1b222d;
+}
+#sourceOpen { color: var(--blue); font-family: var(--mono); overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#sourceShared { color: var(--blue); white-space: nowrap }
+.sourceTools a:hover { text-decoration: underline }
+#sourceCounter { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap }
+.sourceTools button { min-width: 27px; font: 16px/21px var(--mono); border: 1px solid #3b4655 }
+.sourceTools button:hover { background: #36445b }
+#sourcePreview {
+  padding: 5px 12px; font: 13px/1.5 var(--mono); max-height: 8.3em; overflow: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; scrollbar-width: thin;
+}
+#sourcePreview > div { display: flex }
+#sourcePreview div > span { flex: none; color: var(--faint); width: 4.5em; padding-right: 1em; text-align: right }
+#sourcePreview code { font: inherit; min-width: 0 }
+#sourcePreview .selectedSource { background: #263345; box-shadow: inset 2px 0 var(--blue) }
+#sourcePreview .selectedSource > span { color: var(--blue) }
+#sourceAssignment {
+  font: 12px/1.5 var(--mono); color: #a4d6be; padding: 4px 18px; border-top: 1px solid var(--edge);
+  overflow-wrap: anywhere; max-height: 4em; overflow: auto;
+}
 .traceSingle { margin-top: 12px }
 .diffRow mark { background-color: #962e37; color: white; border-radius: 2px }
 .add mark { background: #19653e }
@@ -246,8 +279,8 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .gap { display: block; width: 100%; padding: 4px; background: #1b2533; color: var(--blue); font-size: 12px; border-radius: 0 }
 .gap:hover { background: #223349 }
 .unified .diffRow { display: block }
-.unified .blank, .unified .equal:not(.preferRebuilt) > div + div,
-.unified .equal.preferRebuilt > div:first-child { display: none }
+.unified .blank, .unified .equal:not(.preferRebuilt,.mapped:not(.focus)) > div + div,
+.unified .equal:is(.preferRebuilt,.mapped:not(.focus)) > div:first-child { display: none }
 .unified .diffRow > div + div { border: none }
 dialog {
   background: var(--panel); color: var(--text); border: 1px solid #414c5b; border-radius: 10px;
@@ -398,10 +431,16 @@ dialog::backdrop { background: #000a }
   #diffBar { gap: 4px }
   #diffBar button { padding: 4px 6px }
   #diffMode { max-width: 132px }
+  .sourceTools { gap: 5px; padding: 4px 7px }
+  .sourceTools strong { display: none }
+  #sourcePreview { font-size: 12px; padding: 3px 4px; max-height: 7em }
+  #sourcePreview div > span { width: 3.7em; padding-right: .6em }
+  #sourceAssignment { padding: 3px 9px }
+  .tools a#lineDXBC { white-space: nowrap; padding: 3px 5px }
   #unified { display: none }
   .diffRow { display: block }
-  .diffRow .blank, .equal:not(.preferRebuilt) > div + div,
-  .equal.preferRebuilt > div:first-child { display: none }
+  .diffRow .blank, .equal:not(.preferRebuilt,.mapped:not(.focus)) > div + div,
+  .equal:is(.preferRebuilt,.mapped:not(.focus)) > div:first-child { display: none }
   .diffRow > div + div { border: none }
   #proofInfo dl { grid-template-columns: 1fr auto }
   #downloads { padding: 8px 12px; gap: 4px }

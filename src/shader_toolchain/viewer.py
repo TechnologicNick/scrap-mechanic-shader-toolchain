@@ -138,7 +138,7 @@ def write_viewer(
         laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
     _script(data / "fp32.js", "loadFloatLaws", laws)
     scripts = (
-        "viewer.css", "code.js", "diff.js", "trace.js",
+        "viewer.css", "code.js", "source.js", "diff.js", "trace.js",
         "binary.js", "words.js", "execute.js", "lift.js", "check.js",
         "check-library.js", "local.js", "summary.js", "viewer.js",
     )
@@ -195,6 +195,7 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
                 "signature": module.signature(row["stage"], abi),
                 "column": column,
                 "validation": proof["status"],
+                "hasSourceMap": bool(item.locations),
                 "assumptions": proof["assumptions"],
                 "obligations": proof.get("obligations", 0),
                 "loops": proof.get("loops", 0),

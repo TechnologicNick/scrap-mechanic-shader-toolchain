@@ -300,6 +300,19 @@ function readLines(row, file) {
 function selectLine(line) {
   $("code").querySelector(".active")?.classList.remove("active");
   const target = $("code").querySelector('.line[data-line="' + line + '"]');
+  const jump = $("lineDXBC");
+  const offset = sharedTab(current);
+  const source = target && current.hasSourceMap && (tab >= offset
+    ? otherSource(true, tab - offset, line)
+    : tab < fileList(current).length && {file: tab, line});
+  jump.hidden = !source;
+  if (source) {
+    jump.textContent = "DXBC · L" + line + " ↗";
+    jump.href = "#" + current.id + "/diff/source/" + source.file + "/" + source.line;
+    jump.title = tab >= offset
+      ? "Find instructions for the identical line in " + fileList(current)[source.file] + " · L" + source.line
+      : "Find the rebuilt instructions attributed to this source line";
+  }
   if (target) {
     target.classList.add("active");
     target.scrollIntoView({block: "center", inline: "nearest"});
@@ -442,6 +455,11 @@ function draw() {
 }
 
 function hashState() {
+  const source = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/source\/(\d+)\/(\d+)$/i);
+  if (source) return {
+    row: shaders.get(source[1].toUpperCase()), tab: DIFF, mode: "asm",
+    source: {file: Number(source[2]), line: Number(source[3])},
+  };
   const view = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(ssa|hex|words|container|reflection)(?:\/(e\d+))?$/i);
   if (view) return {
     row: shaders.get(view[1].toUpperCase()), tab: DIFF,
@@ -608,6 +626,11 @@ document.onkeydown = event => {
     if (event.key === "Escape" && !$("diffSearch").hidden) {
       event.preventDefault();
       $("findClose").click();
+      return;
+    }
+    if (event.key === "Escape" && !$("sourcePeek").hidden) {
+      event.preventDefault();
+      $("sourceClose").click();
       return;
     }
     if (event.target === $("needle")) return;

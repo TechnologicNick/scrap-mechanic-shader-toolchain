@@ -63,7 +63,7 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
     summary = export_library(corpus, dest, viewer=True)
     assert Path(summary["viewer"]) == dest / "index.html"
     for name in (
-        "code.js", "diff.js", "trace.js", "binary.js", "words.js", "execute.js",
+        "code.js", "source.js", "diff.js", "trace.js", "binary.js", "words.js", "execute.js",
         "lift.js", "check.js", "local.js",
         "check-library.js", "summary.js", "viewer.js", "catalog.js", "viewer.css",
     ):
@@ -85,7 +85,8 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
         assert base64.b64decode(item["rebuilt"]["binary"]) == compiler.compile_variant(item["input"], row)
         assert item["query"] == ""
         sources = [[data["lines"][line] for line in file] for file in data["code"][row["selector"]]]
-        assert item["sourceMap"]["points"]
+        assert item["sourceMap"]["points"] and item["sourceMap"]["extraNops"] == 0
+        assert row["hasSourceMap"]
         for offset, file, line, *_ in item["sourceMap"]["points"]:
             assert offset in item["rebuilt"]["offsets"]
             assert sources[file][line - 1].strip()
@@ -229,6 +230,42 @@ def test_multiline_constants_and_unrecognized_disassembly_layouts():
     offset, size = side["chunks"]["SHEX"]
     assert code[offset-8:offset-4] == b"SHEX" and len(code[offset:offset+size]) == size
     assert side["offsets"][:2] == [0, 2]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
+def test_reader_indexes_rebuilt_source_and_follows_only_unambiguous_shared_lines():
+    reader = Path(__file__).parents[1] / "src/shader_toolchain/reader"
+    code = "\n".join((reader / name).read_text(encoding="utf-8") for name in ("code.js", "source.js", "diff.js"))
+    subprocess.run(["node", "-"], input=code + r"""
+const assert = require("node:assert/strict");
+const lines = ['return x < y && y > z; // "text"', '{', 'return y;', 'return x;', 'return z;'];
+const refs = indexLocations([
+  [2,0,1,'r0.x <- color.x'], [3,0,1], [4,0,2], [6,1,1], [7,0,1], [9,1,2], [10,0,0], [11,3,2]
+], [lines, ['return 2;']], [0,2,3,4,6,9,10,11]);
+assert.equal(refs.size, 4);
+assert.deepEqual(refs.get(2).group, [2,3]);
+assert.equal(refs.get(3).index, 1);
+const html = sourceButton(refs.get(2));
+assert(html.includes("&quot;text&quot;") && html.includes("&lt;") && html.includes("&amp;&amp;"));
+const rows = [...refs].map(([,source]) => [{text:"return"}, {text:"mul", source}]);
+assert.deepEqual(searchRows(rows, "CoLoR", "source"), [{index: 0, cells: [1]}]);
+assert.deepEqual(searchRows(rows, "0:L1", "source").map(r => r.index), [0,1]);
+assert.deepEqual(searchRows(rows, "L1", "source").map(r => r.index), [0,1,3]);
+assert.deepEqual(searchRows(rows, "1:L1", "source").map(r => r.index), [3]);
+assert.deepEqual(searchRows(rows, "mul", "source"), []);
+const data = {lines, code:{v:[[0,1,2,3],[3,4],[4],[4]]}, shared:[
+  {lines:[0,1,2,3], guards:[[1,1,"10"]]}, {lines:[2,0,4], guards:[[2,2,"01"]]},
+]};
+const link = sharedLineLinks(data, {selector:"v",column:0});
+assert.deepEqual(link(false, 0, 1), {file:0, line:1});
+assert.deepEqual(link(true, 0, 1), {file:0, line:1});
+assert.deepEqual(link(true, 1, 3), {file:1, line:2});
+assert.equal(link(true, 1, 2), undefined); // inactive
+assert.equal(link(false, 0, 2), undefined); // brace
+assert.equal(link(false, 0, 3), undefined); // repeated in shared
+assert.equal(link(true, 0, 4), undefined); // repeated in standalone
+assert.deepEqual(sharedLineLinks(data, {selector:"v",column:1})(false, 0, 1), {file:1,line:2});
+""", check=True, encoding="utf-8")
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")

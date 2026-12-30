@@ -83,6 +83,33 @@ Start-Process .\build\library\index.html
    reads compressed local files on demand. A current browser supporting
    `DecompressionStream` works directly from disk.
 
+### Follow instructions back to HLSL
+
+Click an **L** number on the rebuilt side of the diff or in **Trace SSA**.
+The **Source** panel shows the HLSL, the register assignments that FXC
+reported and arrows to step through instructions attributed to the same
+line. Click the filename to open that location in the exported source.
+In an HLSL tab, select a line number and **DXBC** for the reverse lookup.
+In **Find → HLSL lines**, search for an expression, variable or `L832`.
+Use `0:L832` to restrict the search to the first file. For example, open
+`#6499CBF6AC5FDE82/diff/source/0/832`. **Shared** links only appear for
+identical lines unique in both the standalone files and active shared code.
+
+The [source mapper](../src/shader_toolchain/source_map.py) uses a second
+FXC compile with debug information and
+[disassembly offsets](https://learn.microsoft.com/en-us/windows/win32/api/d3dcompiler/nf-d3dcompiler-d3ddisassemble).
+It checks the release program version and every instruction word in order,
+allowing extra debug breakpoint NOPs. It matches the expanded compiler
+input to the exported files in include order. A mismatch suppresses the
+map. **Evidence → FXC lines** downloads the file list and program DWORD
+offsets with one-based line numbers. No debug binaries or local debug
+paths are included.
+
+The optimizer can fuse several operations into one instruction and
+attribute it to a caller. Missing locations are normal for eliminated code.
+These annotations concern the recompiled shader only. They neither recover
+the original author's line numbers nor enter the solver or checker.
+
 ### Verify an export without FXC
 
 The [portable checker](../src/shader_toolchain/reader/check.js) has no

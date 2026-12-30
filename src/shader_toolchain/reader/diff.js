@@ -174,9 +174,10 @@ function diffRow(pair, i, mode) {
     }
     return '<div class="' + css + '"><span class="gutter" title="'
       + escapeCode(line.location || "").replaceAll('"', "&quot;") + '">' + number
-      + '</span><code>' + html + '</code></div>';
+      + '</span><code>' + html + '</code>' + (line.source ? sourceButton(line.source) : "") + '</div>';
   });
-  return '<div class="diffRow ' + (changed ? "changed" : "equal") + '" data-index="' + i
+  const kind = changed ? "changed" : b?.source ? "equal mapped" : "equal";
+  return '<div class="diffRow ' + kind + '" data-index="' + i
     + '">' + cells.join("") + "</div>";
 }
 
@@ -220,6 +221,7 @@ function diffPath() {
 
 function requestDiff(row) {
   setSearch(false);
+  $("sourcePeek").hidden = true;
   $("diffBar").hidden = $("diffHead").hidden = $("verdict").hidden = $("ssaNotice").hidden = true;
   $("diffCode").textContent = "Loading DXBC comparison…";
   $("status").textContent = "Checking the saved export";
@@ -281,7 +283,8 @@ function showDiff() {
   }
   $("diffBar").hidden = $("diffHead").hidden = false;
   $("trace").hidden = !diffData.query;
-  const {word, mode, expression} = hashState();
+  prepareSource();
+  const {word, mode, expression, source} = hashState();
   if (mode) $("diffMode").value = mode;
   $("ssaMode").disabled = !diffGraph?.sites.size;
   if ($("ssaMode").disabled && $("diffMode").value === "ssa") {
@@ -296,6 +299,7 @@ function showDiff() {
   if (tags.has(old)) chunk.value = old;
   renderDiff();
   if (word) jumpToWord(word.side, word.offset, false);
+  else if (source) findSource(source);
   else if (expression && $("diffMode").value === "ssa") jumpToExpression(expression, false);
 }
 
@@ -323,6 +327,7 @@ function renderDiff(keepFocus = false) {
   }
   $("before").textContent = "Original DXBC · " + count(diffData.original, 0);
   $("after").textContent = "Recompiled HLSL · " + count(diffData.rebuilt, 1);
+  attachSource(mode);
   starts = changes(diffLines);
   focusIndex = keepFocus && focusIndex < starts.length ? focusIndex : -1;
   $("context").disabled = $("next").disabled = $("previous").disabled = !starts.length;
@@ -341,6 +346,7 @@ function renderDiff(keepFocus = false) {
     : mode === "reflection" ? "Identical listing" : "Identical program";
   $("hunk").textContent = starts.length ? starts.length + (starts.length === 1 ? " change" : " changes") : "No changes";
   code.scrollTo(0, 0);
+  if (!$("sourcePeek").hidden) displayLocation(null);
   if (focusIndex >= 0) gotoChange(0);
   if (!$("diffSearch").hidden) refreshMatches();
 }
@@ -362,7 +368,10 @@ function focusRow(index, rebuilt = false) {
   $("diffCode").querySelector(".focus")?.classList.remove("focus", "preferRebuilt");
   target.classList.add("focus");
   target.classList.toggle("preferRebuilt", rebuilt);
-  target.scrollIntoView({block: "center", inline: "nearest"});
+  if (!$("sourcePeek").hidden) displayLocation(diffLines[index][1]?.source);
+  const cell = target.children[Number(rebuilt)];
+  const visible = cell.getClientRects().length && !cell.classList.contains("blank");
+  (visible ? cell : target).scrollIntoView({block: "center", inline: "nearest"});
 }
 
 // Search the aligned data, including lines currently folded out of the DOM.
@@ -376,7 +385,7 @@ function searchRows(rows, text, side) {
     const cells = [];
     pair.forEach((line, column) => {
       if (!line || (side === "original" && column) || (side === "rebuilt" && !column)) return;
-      const found = address
+      const found = side === "source" ? column === 1 && sourceMatches(line.source, phrase) : address
         ? line.offset <= Number(address[1]) && Number(address[1]) < line.end
         : line.text.toLowerCase().includes(phrase);
       if (found) cells.push(column);
@@ -421,7 +430,8 @@ function gotoMatch(step) {
   if (!count) return;
   selectedMatch = (selectedMatch + step + count) % count;
   const {index, cells} = searchMatches[selectedMatch];
-  focusRow(index, cells[0] === 1);
+  if ($("searchSide").value === "source") setSource(true, index);
+  else focusRow(index, cells[0] === 1);
   focusIndex = starts.findLastIndex(i => i <= index);
   const row = $("diffCode").querySelector(".focus");
   for (const column of cells) row.children[column].classList.add("hit");
@@ -593,6 +603,14 @@ function showEvidence() {
     inspect.onclick = () => showTrace();
     add("pre", query.split("\n").filter(line => line.startsWith("  (distinct ")).join("\n"), goals);
   }
+  if (rebuilt && fxLocations.size) {
+    const map = add("details", "");
+    add("summary", "FXC source locations · " + fxLocations.size.toLocaleString("en-US") + " instructions", map);
+    add("p", "FXC compiled the same input again with debug information. Each release instruction matched its debug tokens in order. Optimized instructions can combine several HLSL lines.", map);
+    const extra = diffData.sourceMap.extraNops;
+    if (extra) add("p", "Ignored " + extra + " extra debug breakpoint NOPs.", map);
+    add("p", "Locations describe the recompiled program only. Shared links find identical, unique lines in the active code. Neither is used by the proof.", map);
+  }
   const hashes = add("details", "");
   add("summary", "SHA-256 fingerprints", hashes);
   for (const [key, name] of [["source", "FXC input"], ["original", "Original"], ["rebuilt", "Rebuilt"], ["query", "SMT-LIB"]]) {
@@ -622,6 +640,13 @@ function showEvidence() {
   if (diffData.witness) downloadFile("Witness", "witness.smt2", diffData.witness);
   downloadFile("Result", "result.json", JSON.stringify(r, null, 2) + "\n");
   downloadFile("FXC input", "input.hlsl", input);
+  if (rebuilt && fxLocations.size) {
+    downloadFile("FXC lines", "lines.json", JSON.stringify({
+      files: fileList(current), rebuilt_sha256: r.rebuilt_sha256,
+      fields: ["program_dword", "file_index", "line", "optional_register_note"],
+      ...diffData.sourceMap,
+    }));
+  }
   downloadFile("Original", "original.dxbc", original.bytes);
   if (rebuilt) downloadFile("Rebuilt", "rebuilt.dxbc", rebuilt.bytes);
   const all = add("a", "All results ↗", $("downloads"));
@@ -633,6 +658,7 @@ function showEvidence() {
 }
 
 function initDiff() {
+  initSource();
   $("evidence").onclose = () => {
     for (const link of $("downloads").querySelectorAll("[download]")) URL.revokeObjectURL(link.href);
   };
@@ -674,6 +700,10 @@ function initDiff() {
   };
   $("diffCode").onpointerdown = () => document.body.classList.remove("browsing");
   $("diffCode").onclick = e => {
+    if (e.target.closest(".sourceAt")) {
+      setSource(true, Number(e.target.closest(".diffRow").dataset.index));
+      return;
+    }
     const trace = e.target.closest(".traceHere");
     if (trace) {
       showEvidence();

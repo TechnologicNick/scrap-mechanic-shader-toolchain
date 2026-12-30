@@ -7,6 +7,7 @@
   <title>Scrap Mechanic · Shader library</title>
   <link rel="stylesheet" href="_reader/viewer.css">
   <script defer src="_reader/code.js"></script>
+  <script defer src="_reader/source.js"></script>
   <script defer src="_reader/diff.js"></script>
   <script defer src="_reader/trace.js"></script>
   <script defer src="_reader/binary.js"></script>
@@ -77,6 +78,7 @@
         <div id="tabs" aria-label="Source views"></div>
         <div class="tools" id="tools">
           <select id="symbols" aria-label="Jump to symbol"></select>
+          <a id="lineDXBC" title="Find the rebuilt instructions attributed to this source line" hidden></a>
           <button id="wrap" aria-pressed="false" title="Wrap long lines">Wrap</button>
           <button id="copy" title="Copy the active file">Copy</button>
           <a id="file" target="_blank" rel="noopener" title="Open the exported file">File ↗</a>
@@ -106,6 +108,7 @@
         <button id="context" aria-pressed="false" title="Show changes with three lines of context">Changes only</button>
         <button id="unified" aria-pressed="false" title="Stack the original and rebuilt lines">Unified</button>
         <button id="trace" title="Follow proof obligations through the SSA definitions" hidden>Trace SSA</button>
+        <button id="followSource" aria-pressed="false" aria-controls="sourcePeek" title="Follow FXC source lines in the recompiled program" hidden>Source</button>
         <button id="findDiff" aria-pressed="false" aria-controls="diffSearch" title="Find in both listings (Ctrl+F)">Find</button>
         <div class="hunks">
           <button id="previous" title="Previous change (Shift+F7)" aria-label="Previous change">↑</button>
@@ -119,6 +122,7 @@
           <option value="both">Both</option>
           <option value="original">Original</option>
           <option value="rebuilt">Rebuilt</option>
+          <option value="source" id="searchSource">HLSL lines</option>
         </select>
         <span id="hits" aria-live="polite"></span>
         <button id="findPrevious" aria-label="Previous match" title="Previous match (Shift+Enter)">↑</button>
@@ -131,6 +135,19 @@
       </div>
       <div id="diffHead" hidden><div id="before"></div><div id="after"></div></div>
       <div id="diffCode" tabindex="0" role="region" aria-label="Bytecode differences"></div>
+      <section id="sourcePeek" aria-label="FXC source location" hidden>
+        <div class="sourceTools">
+          <strong>FXC source</strong>
+          <a id="sourceOpen" title="Open the attributed line in the exported HLSL"></a>
+          <a id="sourceShared" hidden>Shared ↗</a>
+          <span id="sourceCounter"></span>
+          <button id="sourcePrevious" title="Previous instruction at this line" aria-label="Previous instruction at this line">↑</button>
+          <button id="sourceNext" title="Next instruction at this line" aria-label="Next instruction at this line">↓</button>
+          <button id="sourceClose" title="Close source preview (Escape)" aria-label="Close source preview">×</button>
+        </div>
+        <div id="sourcePreview"></div>
+        <div id="sourceAssignment"></div>
+      </section>
     </section>
     <footer><span id="status"></span><span id="location"></span></footer>
   </main>
