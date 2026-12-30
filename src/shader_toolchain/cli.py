@@ -87,6 +87,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--cvc5", action="store_true", help="independently check the viewer's SMT proofs with cvc5",
     )
     export_parser.add_argument(
+        "--probe-fp32", choices=("hardware", "warp", "both"),
+        help="include synthetic device measurements in the offline proof viewer",
+    )
+    export_parser.add_argument(
         "--define", action="append", help="require a recovered definition (repeatable)"
     )
     export_parser.add_argument(
@@ -269,7 +273,7 @@ def main() -> int:
             result = export_library(
                 args.corpus, args.output, modules=args.module, stage=args.stage,
                 required_defines=args.define, excluded_defines=args.without, viewer=args.viewer,
-                jobs=args.jobs, cross_check=args.cvc5, fp32=args.fp32,
+                jobs=args.jobs, cross_check=args.cvc5, fp32=args.fp32, probe_device=args.probe_fp32,
             )
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0

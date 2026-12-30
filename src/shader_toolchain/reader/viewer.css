@@ -305,6 +305,33 @@ dialog::backdrop { background: #000a }
 .summaryFoot a { color: var(--blue); margin-left: .3em; white-space: nowrap }
 .summaryScroll { flex: 1; overflow: auto; scrollbar-color: #495463 transparent; scrollbar-width: thin }
 #summaryTable { width: 100%; border-spacing: 0; font-variant-numeric: tabular-nums }
+.probeBoard { user-select: text; color: var(--soft); font-size: 13px }
+#probeTable { padding: 2px 18px 16px }
+.probeBoard :is(p,h4) { margin: 6px 0 }
+.probeBoard h4 { color: var(--text); font-weight: 600 }
+.probeOps, .probeInputs, .probeExamples { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+.probeOps, .probeInputs { margin: 12px 0 }
+.probeBoard button { color: var(--blue); border: 1px solid #3b5068; border-radius: 5px; padding: 5px 10px }
+.probeBoard button:hover { border-color: var(--blue) }
+.probeBoard button[aria-pressed=true] { color: var(--bg); background: var(--blue) }
+.probeInputs label { display: grid; flex: 1; min-width: min(194px, 100%); gap: 3px }
+.probeInputs select { width: 100%; padding: 0 4px; font: 12px var(--mono) }
+.probeResults { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(345px,100%),1fr)); gap: 10px }
+.probeResults section { border: 1px solid var(--edge); border-radius: 6px; padding: 8px 12px }
+.probePair { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px; margin: 5px 0 }
+.probePair code { font: 12px/1.6 var(--mono); white-space: pre-wrap; color: var(--text) }
+.probeExamples { font-size: 12px; margin-top: 12px }
+.probeExamples button { padding: 4px 6px }
+.pairGrid { display: grid; width: min(230px, 98%); margin: 16px auto 10px; gap: 2px }
+.pairGrid span { aspect-ratio: 1; background: #33585a; cursor: pointer; border-radius: 1px }
+.pairGrid .differs { background: var(--gold); border-radius: 50% }
+.pairGrid .picked, .pairGrid span:hover { outline: 2px solid white; z-index: 1 }
+.pairGrid span:hover { background: var(--blue) }
+.pairCount { text-align: center; font-size: 12px }
+.probeBoard .gridHint { font-size: 12px; margin-top: 12px }
+#proofInfo .gridHint { display: none }
+#proofInfo details.probeDetails { max-height: 52dvh }
+.probeDetails a { display: inline-block; color: var(--blue); margin-top: 8px }
 #summaryTable :is(th,td) { text-align: right; padding: 4px 10px; white-space: nowrap; border-bottom: 1px solid var(--edge) }
 #summaryTable th { font-weight: 500 }
 #summaryTable th:first-child { position: sticky; left: 0; text-align: left; padding-left: 18px; background: var(--panel) }

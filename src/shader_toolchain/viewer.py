@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import struct
+import tempfile
+import zipfile
 from collections import defaultdict
 from contextlib import closing
 from importlib.resources import files
@@ -122,9 +125,34 @@ def _shared_sources(module: _Module, source: SharedModule, variants: list[dict])
     ]
 
 
+def _device_tests(root: Path, device: str | None, cross_check: bool) -> None:
+    """Keep empirical measurements out of the proof report and replay bundle."""
+    data = None
+    if device:
+        from .fp_probe import probe_fp32
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "probes"
+            data = probe_fp32(device=device, cross_check=cross_check, evidence=path)
+            for name, row in data["devices"].items():
+                for op, record in row["operations"].items():
+                    # The first three lanes echo the inputs checked by the
+                    # probe. Keep only the two result columns in the reader.
+                    record["words"] = [
+                        [v[0] for v in struct.iter_unpack("<12xI", (path / op / name / file).read_bytes())]
+                        for file in ("baseline.bin", "candidate.bin")
+                    ]
+            with zipfile.ZipFile(root / "fp32-probes.zip", "x", zipfile.ZIP_DEFLATED) as archive:
+                for file in sorted(path.rglob("*")):
+                    if file.is_file():
+                        archive.write(file, file.relative_to(path))
+    _script(root / "_reader" / "devices.js", "loadDeviceProbes", data)
+
+
 def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
     cross_check: bool = False, fp32: bool = False,
+    probe_device: str | None = None,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
     assets = files("shader_toolchain").joinpath("reader")
@@ -137,10 +165,11 @@ def write_viewer(
 
         laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
     _script(data / "fp32.js", "loadFloatLaws", laws)
+    _device_tests(root, probe_device, cross_check)
     scripts = (
         "viewer.css", "code.js", "source.js", "diff.js", "trace.js",
         "binary.js", "words.js", "execute.js", "lift.js", "check.js",
-        "check-library.js", "local.js", "summary.js", "viewer.js",
+        "check-library.js", "local.js", "probes.js", "summary.js", "viewer.js",
     )
     for path in (root / "index.html", *(data / p for p in scripts)):
         path.write_bytes(assets.joinpath(path.name).read_bytes())

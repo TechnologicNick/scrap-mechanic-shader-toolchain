@@ -3,6 +3,7 @@
 import hashlib
 import json
 import struct
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from shader_toolchain.fp_probe import OPERATIONS, WORDS, _measure, _orientation, _source, probe_fp32
 from shader_toolchain.reconstruct import ToolchainError
 from shader_toolchain.sbc import D3DCompiler
+from shader_toolchain.viewer import _device_tests
 
 
 @pytest.mark.parametrize("op", OPERATIONS)
@@ -64,3 +66,16 @@ def test_warp_probe_captures_the_exact_pair_and_all_input_words(tmp_path):
         assert row == _measure(op, *pair)
     with pytest.raises(ToolchainError, match="already exists"):
         probe_fp32(evidence=target, device="warp")
+
+
+@pytest.mark.skipif(not Path("build/gpu_diff/sm-gpu-diff.exe").is_file(), reason="build the GPU harness")
+def test_viewer_presents_the_measured_words_for_every_index(tmp_path):
+    (tmp_path / "_reader").mkdir()
+    _device_tests(tmp_path, "warp", False)
+    script = (tmp_path / "_reader/devices.js").read_text()
+    data = json.loads(script.strip().removeprefix("loadDeviceProbes(").removesuffix(");"))
+    with zipfile.ZipFile(tmp_path / "fp32-probes.zip") as archive:
+        for op, row in data["devices"]["warp"]["operations"].items():
+            for name, words in zip(("baseline", "candidate"), row["words"], strict=True):
+                capture = archive.read(f"{op}/warp/{name}.bin")
+                assert words == list(struct.unpack(f"<{row['cases'] * 4}I", capture))[3::4]

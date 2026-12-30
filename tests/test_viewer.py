@@ -67,11 +67,14 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
         "code.js", "source.js", "diff.js", "trace.js", "binary.js", "words.js", "execute.js",
         "lift.js", "check.js", "local.js",
         "check-library.js", "summary.js", "swaps.js", "viewer.js", "catalog.js", "viewer.css",
+        "probes.js", "devices.js",
     ):
         assert (dest / "_reader" / name).is_file()
         assert name in (dest / "index.html").read_text(encoding="utf-8")
     rows = payload(dest / "_reader/catalog.js", "loadShaderCatalog")
     assert payload(dest / "_reader/swaps.js", "loadShaderSwaps") == {"lines": [], "sites": {}}
+    assert payload(dest / "_reader/devices.js", "loadDeviceProbes") is None
+    assert not (dest / "fp32-probes.zip").exists()
     assert summary["statuses"] == {"dxbc-exact": 3}
     assert json.loads(Path(summary["report"]).read_bytes())["summary"]["unresolved"] == 0
     module = dest / "_reader/module-demo.js"

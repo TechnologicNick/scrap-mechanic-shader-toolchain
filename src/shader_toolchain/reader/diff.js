@@ -589,6 +589,18 @@ function showEvidence() {
         add("p", "NaN payloads, signed zero and hardware-specific arithmetic can make operand order matter.");
       }
       showFloatLaws(r, add);
+      if (deviceProbes && r.status === "conditional") {
+        const ops = r.assumptions.map(x => x.slice(10)).filter(k => Object.hasOwn(deviceProbes.probes, k));
+        if (ops.length) {
+          const box = add("details", "");
+          box.className = "probeDetails";
+          add("summary", "Tested on devices · synthetic " + ops.join(", "), box);
+          renderDeviceProbes(add("div", "", box), ops);
+          const link = add("a", "Download probe evidence ZIP ↓", box);
+          link.href = "fp32-probes.zip";
+          link.download = "fp32-probes.zip";
+        }
+      }
     }
     if (r.countermodel) {
       add("h3", "Countermodel in the abstraction");

@@ -131,6 +131,7 @@ function initSummary() {
   const dialog = $("proofSummary"), table = $("summaryTable");
   const law = $("summaryLaw"), selectedStage = $("summaryStage"), query = $("summaryQuery");
   const mode = $("summaryMode");
+  mode.querySelector('[value="devices"]').hidden = !deviceProbes;
   const names = {
     name: "Module", total: "Variants", "dxbc-exact": "Identical DXBC",
     "program-exact": "Same program", proved: "Proved in model", conditional: "Conditional",
@@ -152,9 +153,21 @@ function initSummary() {
   }
 
   function render() {
-    const swaps = mode.value === "swaps";
-    $("moduleHint").hidden = swaps;
+    const swaps = mode.value === "swaps", probes = mode.value === "devices";
+    $("moduleHint").hidden = swaps || probes;
     $("swapHint").hidden = !swaps;
+    $("probeTable").hidden = $("probeHint").hidden = !probes;
+    table.hidden = query.hidden = selectedStage.hidden = law.hidden = probes;
+    $("proofReport").hidden = $("offlineInfo").hidden = probes;
+    if (probes) {
+      $("summaryTitle").textContent = "Device probes";
+      $("summaryStats").textContent = Object.entries(deviceProbes.devices).map(([name, row]) =>
+        (name === "warp" ? "WARP" : row.adapter) + " · " + count(row.differing) + " / " +
+        count(row.cases) + " results differ").join("  |  ");
+      $("probeTable").parentElement.scrollTop = 0;
+      renderDeviceProbes($("probeTable"));
+      return;
+    }
     $("summaryTitle").textContent = swaps ? "Operand swaps by source line" : "Validation by module";
     query.placeholder = swaps ? "Find module or HLSL" : "Find module";
     query.setAttribute("aria-label", query.placeholder);
@@ -231,7 +244,8 @@ function initSummary() {
     mode.querySelector('[value="swaps"]').disabled = !Object.keys(swapIndex.sites).length;
     render();
     dialog.showModal();
-    query.select();
+    if (query.hidden) mode.focus();
+    else query.select();
   };
   $("closeSummary").onclick = () => dialog.close();
   query.oninput = mode.onchange = selectedStage.onchange = law.onchange = render;

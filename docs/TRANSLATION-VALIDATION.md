@@ -373,6 +373,13 @@ only covers the tested instructions and inputs. It does not strengthen a
 proof. For differential tests of actual shaders, `gpu-fuzz --bitwise --prove`
 checks both the saved program pair and its readback words.
 
+Add `--probe-fp32 both` to `export --viewer` to include these observations
+in the library. **Proof summary → Device probes** shows every measured result
+word. Select a grid cell or set x, y and the MAD addend by hand. A conditional
+variant's **Evidence** panel also lists the measured operations it uses. The
+separate `fp32-probes.zip` holds all the probes. Generating the viewer without
+this option needs no D3D11 device.
+
 ### 6. Check and reproduce the refutations
 
 [Z3](../src/shader_toolchain/proof/solver.py) checks the quantifier-free
