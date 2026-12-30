@@ -90,3 +90,40 @@ def test_cached_preview_replays_and_keeps_locations(demo, tmp_path):
 def test_preview_rejects_source_mismatch(demo, tmp_path):
     with pytest.raises(ToolchainError, match="specialized"):
         check(demo, tmp_path / "cache.db", shared=demo / "semantic", preview=tmp_path / "viewer")
+
+
+def test_device_cache_requires_the_same_driver_and_case_count(demo, tmp_path, monkeypatch):
+    from shader_toolchain import iteration_devices as devices
+
+    monkeypatch.setattr(devices, "repository_root", lambda: tmp_path)
+    binary = tmp_path / "build/gpu_diff/sm-gpu-diff.exe"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"fixture")
+    cache = tmp_path / "cache.db"
+    selector = "000000000000000A"
+    expected = check(demo, cache, jobs=1, selector=selector)["shaders"][0]
+    adapter = {"id": "driver-1", "adapter": "fixture"}
+    monkeypatch.setattr(devices, "_identity", lambda *args: adapter)
+    monkeypatch.setattr(devices, "select_fuzz_shader", lambda m, *args: (None, m["shaders"][0]))
+    passed = True
+
+    def fake(*args, **kwargs):
+        assert kwargs["bitwise"]
+        return {"baseline_dxbc_sha256": expected["original_sha256"],
+                "candidate_dxbc_sha256": expected["rebuilt_sha256"],
+                "comparison": {"passed": passed}}
+
+    monkeypatch.setattr(devices, "fuzz_semantic_shader", fake)
+
+    def evaluate(cases):
+        return check(demo, cache, jobs=1, selector=selector, device="warp",
+                     cases=cases)["summary"]["devices"]
+
+    assert evaluate(4)["executed"] == 1
+    assert evaluate(4)["hits"] == 1
+    assert evaluate(8)["executed"] == 1
+    adapter["id"] = "driver-2"
+    assert evaluate(8)["executed"] == 1
+    passed = False
+    assert evaluate(10)["failed"] == 1
+    assert evaluate(10)["executed"] == 1

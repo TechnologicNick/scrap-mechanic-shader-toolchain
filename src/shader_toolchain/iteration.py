@@ -142,9 +142,11 @@ def _bodies(module, rows, direct):
 
 def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector=None,
           quick=None, strict=False, ordered_only=False, timeout_ms=5000, jobs=4, pool=None,
-          preview=None):
+          preview=None, device=None, cases=64):
     """Reuse a row only after checking its full dependency snapshot and original bytes."""
     start = time.perf_counter()
+    if cases < 1:
+        raise ToolchainError("device case count must be positive")
     if jobs < 1 or timeout_ms < 1 or (quick is not None and quick < 1):
         raise ToolchainError("jobs, quick limit and timeout must be positive")
     corpus = corpus.resolve()
@@ -231,6 +233,11 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
                              selected, pool, jobs, stats)
             for record in results:
                 store.write("failure", key(scope, record["selector"]), record["status"] not in SUCCESS)
+        if device and results:
+            from .iteration_devices import test_devices
+
+            devices = test_devices(store, corpus, {"shaders": records}, results, versions,
+                                   device, cases, shared, preview)
     finally:
         if owned:
             owned.shutdown(cancel_futures=True)
@@ -242,6 +249,8 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
     summary.update(eligible=total, sampled=len(results) < total, strict=strict,
                    ordered_only=ordered_only, source="shared" if shared else "semantic",
                    work=dict(stats), seconds=round(time.perf_counter() - start, 3))
+    if device:
+        summary["devices"] = devices
     return {"summary": summary, "shaders": results}
 
 
@@ -297,7 +306,8 @@ def run(args):
                 result = check(args.corpus, args.cache, modules=args.modules, shared=args.shared,
                                selector=args.selector, quick=args.quick, strict=args.strict,
                                ordered_only=args.ordered_only, timeout_ms=args.timeout_ms,
-                               jobs=args.jobs, pool=pool, preview=preview)
+                               jobs=args.jobs, pool=pool, preview=preview,
+                               device=args.device, cases=args.cases)
                 if live:
                     live.publish(preview)
                 if preview:
@@ -313,7 +323,7 @@ def run(args):
                     print(row["source_name"], row["selector"], row["status"],
                           row.get("reason", row.get("countermodel", "")), flush=True)
                 if not args.watch:
-                    return 2 if failures else 0
+                    return 2 if failures or summary.get("devices", {}).get("failed") else 0
             except (OSError, RuntimeError, ValueError) as error:
                 if not args.watch:
                     raise
