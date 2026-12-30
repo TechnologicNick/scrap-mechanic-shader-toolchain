@@ -30,6 +30,7 @@ class Evidence:
     proof: str = ""
     witness: str = ""
     inlined_sha256: str = ""
+    previous: dict | None = None
 
 
 @cache
@@ -80,6 +81,15 @@ def _choose_query(encoding: Encoding, ordered: Query) -> Query:
     return candidate
 
 
+def _prune(encoding: Encoding, query: Query) -> Query:
+    if not query.repeated:
+        return query
+    # Preserve the choices already made about min/max. Other orientations
+    # do not change when a site uses its original definition.
+    smaller = encoding.query(symmetry=True, exclude=query.excluded, skip_sites=query.repeated)
+    return smaller if _promising(smaller) else query
+
+
 def _countermodel(solver: z3.Solver, problem: Problem) -> dict:
     model = solver.model()
     mismatches = []
@@ -105,7 +115,8 @@ def _discharge(
 ) -> Evidence:
     encoding = Encoding(problem)
     ordered = encoding.query()
-    query = ordered if ordered_only else _choose_query(encoding, ordered)
+    initial = ordered if ordered_only else _choose_query(encoding, ordered)
+    query = _prune(encoding, initial)
     counts = check_premises(ordered, query, len(problem.goals))
     if counts:
         record["symmetry_instances"] = counts
@@ -165,6 +176,18 @@ def _discharge(
     if query.inlined:
         previous = prefix + query.inlined + "(check-sat)\n"
         evidence.inlined_sha256 = hashlib.sha256(previous.encode()).hexdigest()
+    if initial is not query and result == z3.unsat:
+        # Older exports used the same equations before pruning. Record
+        # only regenerated digests and audited counts for replay.
+        legacy = prefix + initial.inlined + "(check-sat)\n"
+        evidence.previous = {
+            "hashes": {
+                hashlib.sha256((prefix + initial.standalone()).encode()).hexdigest(),
+                hashlib.sha256(legacy.encode()).hexdigest(),
+            },
+            "assumptions": [f"symmetric-{law}" for law in initial.laws],
+            "symmetry_instances": check_premises(ordered, initial, len(problem.goals)),
+        }
     return evidence
 
 

@@ -184,6 +184,18 @@ def replay(
             ):
                 changed.clear()
                 actual["previous_query_sha256"] = saved["query_sha256"]
+            # A proof using fewer equations also justifies the old claim.
+            # Match both the exact historic bytes and the extra premises.
+            previous = comparison.evidence.previous
+            if (
+                previous and set(changed) <= {"assumptions", "query_sha256", "symmetry_instances"}
+                and saved.get("query_sha256") in previous["hashes"]
+                and saved["assumptions"] == previous["assumptions"]
+                and saved.get("symmetry_instances", previous["symmetry_instances"])
+                == previous["symmetry_instances"]
+            ):
+                changed.clear()
+                actual["previous_query_sha256"] = saved["query_sha256"]
             if changed:
                 raise ToolchainError(
                     f"{saved['selector']}: replay differs in {', '.join(changed)}. "

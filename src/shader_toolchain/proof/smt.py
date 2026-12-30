@@ -146,6 +146,8 @@ class Query:
     # For choosing premises and recognizing earlier evidence only. Both
     # solvers receive the explicit equations in text.
     inlined: str = ""
+    repeated: frozenset[int] = frozenset()
+    excluded: frozenset[str] = frozenset()
 
     def standalone(self) -> str:
         return self.text + "(check-sat)\n"
@@ -160,7 +162,10 @@ class Encoding:
         )
         self.ranks = _numbers(problem.terms, self.live, problem.substitutions, {})
 
-    def query(self, *, symmetry: bool = False, exclude: frozenset[str] = frozenset()) -> Query:
+    def query(
+        self, *, symmetry: bool = False, exclude: frozenset[str] = frozenset(),
+        skip_sites: frozenset[int] = frozenset(),
+    ) -> Query:
         p = self.problem
         definitions, claims = [], []
         masks = _Masks(definitions)
@@ -168,6 +173,7 @@ class Encoding:
         names: dict[int, str] = {}
         laws = set()
         orientations = {}
+        swapped: dict[int, list[int]] = {}
         inlined = {}
         previous_site = None
         for i in self.live:
@@ -203,11 +209,15 @@ class Encoding:
                     order = tuple(self.ranks[a] for a in operands)
                     reverse = tuple(self.ranks[a] for a in other)
                     if order != reverse and (op, reverse) in orientations:
+                        if i in skip_sites:
+                            definitions.append(f"(define-fun v{i} () W {raw})")
+                            continue
                         flipped = tuple(names[a] for a in other)
                         expression = _expression(op, flipped, functions)
                         # The FP32 lemmas do not cover minimum precision.
                         laws.add(op)
                         earlier = orientations[op, reverse]
+                        swapped.setdefault(earlier, []).append(i)
                         note = f"; symmetry of {op} at v{i}, oriented by v{earlier}"
                         inlined[len(definitions)] = (
                             f"(assert (= {raw} {expression})) {note}\n"
@@ -245,4 +255,10 @@ class Encoding:
             for index, pair in inlined.items():
                 definitions[index] = pair
             preview = "\n".join([*header, *definitions, *footer])
-        return Query(text, tuple(sorted(laws)), len(self.live), tuple(functions), preview)
+        # If both programs independently use both operand orders, a global
+        # orientation can propose two needless equations. Repeated matches
+        # identify candidates for removal, never proof of redundancy.
+        repeated = frozenset(i for group in swapped.values() if len(group) > 1 for i in group)
+        return Query(
+            text, tuple(sorted(laws)), len(self.live), tuple(functions), preview, repeated, exclude,
+        )

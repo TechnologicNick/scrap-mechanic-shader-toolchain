@@ -60,3 +60,29 @@ def test_refuse_extra_constraints_undisclosed_premises_and_altered_goals():
         check_premises(bad, bad, 1)
     with pytest.raises(Unsupported, match="assertions"):
         check_premises(ordered, ordered, 2)
+
+
+@pytest.mark.parametrize("crossed", [False, True])
+def test_repeated_operand_orders_must_match_at_the_actual_uses(crossed):
+    t = Terms()
+    a, b, c, d = [t.app(f"$x{i}") for i in range(4)]
+    x, y = t.app("dp2", a, b, c, d), t.app("dp2", c, d, a, b)
+    m = t.app("mul", a, b)
+    t.begin_side()
+    u, v = t.app("dp2", a, b, c, d), t.app("dp2", c, d, a, b)
+    n = t.app("mul", b, a)
+    if crossed:
+        u, v = v, u
+    goals = [Goal("first", x, u), Goal("second", y, v), Goal("product", m, n)]
+    p = Problem(t, goals, {}, 0, 0, 0, 0, 3)
+    keys = {"original_sha256": "a" * 64, "rebuilt_sha256": "b" * 64}
+    evidence = _discharge(p, keys, 5000, False, False)
+    assert evidence.record["status"] == "conditional"
+    initial = {"mul": 1, "dp2": 2}
+    if crossed:
+        assert evidence.record["symmetry_instances"] == initial
+        assert evidence.previous is None
+    else:
+        assert evidence.record["symmetry_instances"] == {"mul": 1}
+        assert evidence.previous["symmetry_instances"] == initial
+        assert "symmetry of dp2" not in evidence.smt2

@@ -233,7 +233,11 @@ inspects the serialized equations, checks the permutation of each argument
 and requires their removal to recover the ordered query byte for byte.
 `symmetry_instances` counts these equations by operation. A listed rule describes hypotheses used
 in the generated query. The set need not be minimal. We try to avoid them,
-especially `min` and `max`. See the [SMT encoder](../src/shader_toolchain/proof/smt.py).
+especially `min` and `max`. When both shaders compute a term in both
+operand orders, the [SMT encoder](../src/shader_toolchain/proof/smt.py)
+can try dropping the repeated swaps. A solver still has to prove the
+result with the smaller set. Earlier queries can replay when their exact
+bytes and assumptions regenerate and the stronger proof succeeds.
 
 `--fp32` proves a separate set of [arithmetic lemmas](../src/shader_toolchain/proof/fp32.py)
 over **all** binary32 inputs including both zeros, subnormals, infinities and
