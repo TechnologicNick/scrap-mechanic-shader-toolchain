@@ -250,3 +250,32 @@ def test_horizon_products_follow_the_game_operand_order(variants):
     assert [a in roots for a, _ in products] == [
         True, False, False, True, True, True, True, False, False, True, False, False,
     ]
+
+
+@pytest.mark.parametrize("quality", ["PS_SSGI", "PS_ULTRA"])
+def test_gi_rays_negate_the_axis_and_keep_the_first_radius_unfused(variants, quality):
+    flags = frozenset({"PIXEL_SHADER", "PS_REFLECTION", "PS_PROBE_GI", quality, "PS_SSS_COUNT=0"})
+    code = D3DCompiler().compile(variants[flags], "mainPS", "ps_5_0", release=True)
+    terms = Terms()
+    execute(terms, decode(parse(code)), "fxc", {"o0.x": "bounce"})
+    nodes = terms.nodes
+    # 6499CBF6AC5FDE82 multiplies the first radius of each slice by 0.98.
+    # Computing both radii as a float2 instead emits mad(..., 0.98, +0).
+    scale = terms.word(0x3F7AE148)
+    radii = {i for i, (op, args) in enumerate(nodes) if op == "mul" and scale in args}
+    assert len(radii) == 4
+    taps = [args for op, args in nodes if op.startswith("ld_") and op.endswith("_t8_0")]
+    assert len(taps) == (16 if quality == "PS_ULTRA" else 17)  # Ultra gathers the center.
+
+    def offset(texel):
+        convert, (pixel,) = nodes[texel]
+        product, operands = nodes[pixel]
+        assert convert == "ftou" and product == "mul"
+        # uv = mad(axis, radius, cursor) before conversion to texel coordinates.
+        return next(nodes[i][1][:2] for i in operands if nodes[i][0] == "mad")
+
+    for front, back in zip(taps[-16][:2], taps[-15][:2], strict=True):
+        axis, radius = offset(front)
+        reverse, other = offset(back)
+        assert radius in radii and other == radius
+        assert nodes[reverse] == ("fneg", (axis,))

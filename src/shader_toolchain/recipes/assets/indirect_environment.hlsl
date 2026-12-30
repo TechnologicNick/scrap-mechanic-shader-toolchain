@@ -1,96 +1,96 @@
 #if PS_REFLECTION
-ProbeLighting ReadSurfaceProbes(IndirectSurface surface, float2 material)
+ProbeLighting ReadSurfaceProbes(IndirectSurface surface, IndirectMaterial material)
 {
     ProbeLighting probes = (ProbeLighting)0;
     if (surface.depth < cb_cluster.fClusterMaxFarReflections)
     {
-        float3 position = surface.position;
-        float3 world = mul(viewToWorld, float4(position, 1.0)).xyz;
-#if SM_SCREEN_GI
-        float3 reflection = surface.reflected;
-#else
-        float3 reflection = reflect(surface.view, surface.normal);
-#endif
-        float3 ray = normalize(mul((float3x3)viewToWorld, reflection));
-        float3 normal = mul((float3x3)viewToWorld, surface.normal);
-        float roughness = max(1.0 - material.y, (1.0 - material.x) * 0.25);
-        probes = GatherClusterProbes(surface.cluster, world, ray, roughness, normal);
+        float roughness = max(material.roughness, material.matte * 0.25);
+        float3 ray = normalize(mul((float3x3)viewToWorld, surface.reflected));
+        probes = GatherClusterProbes(surface.cluster, surface.world, ray, roughness, surface.worldNormal);
     }
     return probes;
 }
 
-float3 TintMetalReflection(float3 color, float3 diffuse, uint tag)
+float3 TintMetalReflection(float3 color, float3 diffuse, uint tag, bool isMetal)
 {
-    if ((tag & 7u) == 6u)
+    if (isMetal)
     {
         uint index = (tag >> 3) & 31u;
         float4 metal = cb_profiles.arrMetal[index].vSpecularColor;
         float3 specular = lerp(diffuse, metal.rgb, metal.a);
         float darkness = abs(dot(1.0 - specular, 1.0 / 3.0));
-        float boost = darkness * cb_profiles.arrMetal[index].fDiffuseCompensation + 1.0;
-        color = color * specular * boost;
+        color *= specular;
+        color *= darkness * cb_profiles.arrMetal[index].fDiffuseCompensation + 1.0;
     }
     return color;
 }
 
 #if PS_PROBE_GI
-// Metallic and hair profiles use the original irradiance. Dark materials
-// also keep part of it, even when their albedo is close to black.
-float UntintedWeight(float4 material, float3 diffuse, uint tag, float shiny)
+// Metals and terrain keep the original irradiance. Dark materials retain
+// part of it even when their albedo is close to black.
+float UntintedWeight(IndirectMaterial material, float shiny)
 {
-    uint profile = tag & 7u;
+    float3 diffuse = material.diffuse.rgb;
 #if SM_SCREEN_GI
-    int special = (int(material.w >= 240.0 / 255.0) + int(profile == 6u)) + int(profile == 7u);
+    int special = (int(!material.lit) + int(material.metal)) + int(material.terrain);
 #else
-    int special = int(profile == 6u) + int(profile == 7u);
+    int special = int(material.metal) + int(material.terrain);
 #endif
     float untinted = min(1.0, float(special));
+    float scale = material.roughness * 0.15 + 0.125;
     float darkness = 1.0 - max(0.3, dot(diffuse, float3(0.299, 0.587, 0.114)));
-    untinted += (darkness * darkness) * ((1.0 - material.y) * 0.15 + 0.125);
-    return saturate(shiny + untinted);
+    untinted += (darkness * darkness) * scale;
+    return saturate(untinted + shiny);
 }
 
 float IrradianceWeight(IndirectSurface surface, float shiny)
 {
     float giWeight = 1.0 - shiny;
 #if PS_CASCADE
+    float dark = 1.0 - cb_fDirectionalLightIntensity;
+    float intensity = 1.0 - dark * dark;
     float facing = dot(cb_vDirectionalLightDirectionView, surface.normal);
     float ambientFloor = min(0.6, facing * 0.5 + 0.5);
-    float dark = 1.0 - cb_fDirectionalLightIntensity;
-    giWeight *= lerp(ambientFloor, 0.6, 1.0 - dark * dark);
+    giWeight *= lerp(ambientFloor, 0.6, intensity);
 #endif
     return giWeight;
 }
 #endif
 
-float4 EvaluateEnvironment(IndirectSurface surface, float4 material, float3 diffuse, uint tag,
+// RGB is incident light. Alpha carries the blended probe occlusion.
+float4 EvaluateEnvironment(IndirectSurface surface, IndirectMaterial material,
 #if SM_SCREEN_GI
-                           GiHistory history, bool deferred,
+                           ScreenGi gi,
 #endif
-                           inout float ao, inout float hitCache)
+                           inout float2 ao, inout float hitCache)
 {
     float4 light = 0.0;
-    float matte = 1.0 - material.x;
-    float specular = 1.0 - matte * matte;
+    float3 diffuse = material.diffuse.rgb;
 #if PS_PROBE_GI
-    float shiny = IndirectShininess(material.xy);
-    float untinted = UntintedWeight(material, diffuse, tag, shiny);
 #if SM_SCREEN_GI
-    ScreenBounce bounce = ResolveScreenGi(surface, material.w, shiny, ao, history);
+    float shiny = gi.response.gloss;
+    ScreenBounce bounce = ResolveScreenGi(surface, gi, ao);
+#else
+    float shiny = IndirectShininess(material.specular, material.roughness);
+#endif
+    float untinted = UntintedWeight(material, shiny);
+#if SM_SCREEN_GI
     hitCache = bounce.hitCache;
     ao = bounce.ao;
     float3 screenGi = lerp(bounce.color * diffuse, bounce.color, untinted);
-    if (deferred)
+    if (gi.deferred)
         light = 0.0;
     else
 #else
-    if (material.w < 240.0 / 255.0)
+    if (material.lit)
 #endif
     {
-        ProbeLighting probes = ReadSurfaceProbes(surface, material.xy);
+        float specular = 1.0 - material.matte * material.matte;
+        float irradianceWeight = IrradianceWeight(surface, shiny);
+        ProbeLighting probes = ReadSurfaceProbes(surface, material);
         float3 irradiance = probes.irradiance.rgb;
         float3 ambient = lerp(irradiance * diffuse, irradiance, untinted);
-        ambient *= IrradianceWeight(surface, shiny);
+        ambient *= irradianceWeight;
         float3 reflection = probes.reflection * specular;
 #if SM_SCREEN_GI
         ambient *= bounce.probeWeight;
@@ -101,18 +101,19 @@ float4 EvaluateEnvironment(IndirectSurface surface, float4 material, float3 diff
     }
 #if SM_SCREEN_GI
 #if SM_INDIRECT_AO
-    screenGi *= min(1.0, shiny + ao);
+    screenGi *= min(1.0, shiny + bounce.ao.x);
 #endif
     light.rgb += screenGi;
 #endif
 #else
-    if (material.w < 240.0 / 255.0)
+    if (material.lit)
     {
+        float specular = 1.0 - material.matte * material.matte;
         if (specular > 0.1)
-            light.rgb = ReadSurfaceProbes(surface, material.xy).reflection * specular;
+            light.rgb = ReadSurfaceProbes(surface, material).reflection * specular;
     }
 #endif
-    light.rgb = TintMetalReflection(CompressIndirectHdr(light.rgb), diffuse, tag);
+    light.rgb = TintMetalReflection(CompressIndirectHdr(light.rgb), diffuse, material.tag, material.metal);
     return light;
 }
 #endif

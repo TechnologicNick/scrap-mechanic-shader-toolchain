@@ -12,18 +12,45 @@ float FourthPower(float x)
     return Square(Square(x));
 }
 
+// The same powers govern ray spread, distance, hit confidence and the
+// transition from diffuse bounce to a sharp reflection.
+struct GiResponse
+{
+    float gloss;
+    float gloss4;
+    float gloss8;
+    float diffuse;
+    float coneWeight;
+    float specular;
+    float blur;
+};
+
+GiResponse GiMaterialResponse(float gloss)
+{
+    GiResponse response;
+    response.gloss = gloss;
+    response.gloss4 = FourthPower(gloss);
+    response.gloss8 = Square(response.gloss4);
+    response.diffuse = 1.0 - gloss;
+    float diffuse2 = Square(response.diffuse);
+    float diffuse4 = Square(diffuse2);
+    response.coneWeight = 1.0 - diffuse2;
+    response.specular = 1.0 - diffuse4;
+    response.blur = min(1.0, gloss * 4.0);
+    return response;
+}
+
 struct GiHistory
 {
     float volatility;
     float hitCache;
     float stability;
     float nearFade;
-    float spread;
 };
 
-GiHistory ReprojectGi(IndirectSurface surface, float shiny)
+GiHistory ReprojectGi(IndirectSurface surface)
 {
-    float3 world = mul(viewToWorld, float4(surface.position, 1.0)).xyz;
+    float3 world = surface.world;
     float4 previous = mul(cb_xPrevWorldToViewProjection, float4(world, 1.0));
     float2 uv = previous.xy / previous.w * float2(0.5, -0.5) + 0.5;
     float2 sampleUv = min(uv * cb_settings.vRenderScale, cb_settings.vRenderScale);
@@ -40,15 +67,29 @@ GiHistory ReprojectGi(IndirectSurface surface, float shiny)
     history.stability = stability * cb_fRenderScaleStability;
     float2 cacheUv = min(uv * cb_vPrevRenderScale, cb_vPrevRenderScale);
     history.hitCache = tHitCache.SampleLevel(PointClampClamp, cacheUv, 0.0);
-    float missing = (1.0 - shiny) * (1.0 - history.hitCache);
+    return history;
+}
+
+float GiSpread(IndirectSurface surface, GiHistory history, GiResponse response)
+{
+    float missing = (1.0 - history.hitCache) * response.diffuse;
 #if PS_CASCADE
     float spread = missing * 3.5 + 0.5;
 #else
     float spread = missing * (2.5 - saturate(surface.depth * 0.001)) + 0.5;
 #endif
-    history.spread = lerp(spread, 1.0, max(FourthPower(shiny), Square(history.volatility) * 0.125));
-    return history;
+    return lerp(spread, 1.0, max(response.gloss4, Square(history.volatility) * 0.125));
 }
+
+struct ScreenGi
+{
+    GiHistory history;
+    GiResponse response;
+    float spread;
+    bool traceEnabled;
+    bool water;
+    bool deferred;
+};
 
 struct GiSample
 {
@@ -57,12 +98,12 @@ struct GiSample
     float3 offset;
 };
 
-float2 GiGridSize(uint mip)
+uint2 GiGridSize(uint mip)
 {
 #if PS_ULTRA
-    return float2(cb_settings.vuSize >> mip);
+    return uint2(cb_settings.vuSize >> mip);
 #else
-    return float2(cb_settings.vuSize >> (mip + 1));
+    return uint2(cb_settings.vuSize >> (mip + 1));
 #endif
 }
 
@@ -70,25 +111,32 @@ GiSample GiCenter(float2 uv)
 {
     GiSample center;
     float2 size = GiGridSize(0);
-    float scale = cb_hdr.fMaxDepth - 0.1;
 #if PS_ULTRA
-    center.color = GatherCascadeCenterIndirect(tSSGITemporal, PointClampClamp, uv);
-    float depth = dot(GatherCascadeDepth(tSSGITemporal, PointClampClamp, uv, scale), 0.25);
+    float4 encoded = tSSGITemporal.Gather(PointClampClamp, uv);
+    float4 encodedDepth = tSSGITemporal.GatherGreen(PointClampClamp, uv);
+    center.color = DecodeCascadeCenterIndirect(encoded);
+    float4 squared = encodedDepth * encodedDepth;
+    float scale = cb_hdr.fMaxDepth - 0.1;
+    float depth = dot(squared * scale + 0.1, 0.25);
 #else
     float2 encoded = tSSGITemporal.Load(int3(uint2(uv * size), 0));
     center.color = DecodeCascadeIndirect(uint(encoded.x * CASCADE_PACK_SCALE + 0.5));
-    float depth = encoded.y * encoded.y * scale + 0.1;
+    float squared = encoded.y * encoded.y;
+    float scale = cb_hdr.fMaxDepth - 0.1;
+    float depth = squared * scale + 0.1;
 #endif
-    center.position = DepthGridPosition(uv, size, depth);
+    float2 planeUv = SnapToDepthGrid(uv * cb_settings.vInvRenderScale, size);
+    center.position = DepthGridPosition(planeUv, depth);
     center.offset = 0.0;
     return center;
 }
 
-GiSample SampleGi(float2 uv, uint mip, float2 size, float3 origin)
+GiSample SampleGi(float2 uv, uint mip, uint2 dimensions, float3 origin)
 {
     GiSample tap;
     if (all(uv <= 1.0) && all(uv >= 0.0))
     {
+        float2 size = float2(dimensions);
         float2 encoded = tSSGITemporal.Load(int3(uint2(uv * size), mip));
         tap.color = DecodeCascadeIndirect(uint(encoded.x * CASCADE_PACK_SCALE + 0.5));
         float scale = cb_hdr.fMaxDepth - 0.1;
@@ -99,7 +147,8 @@ GiSample SampleGi(float2 uv, uint mip, float2 size, float3 origin)
 #else
         float depth = encoded.y * encoded.y * scale + 0.1;
 #endif
-        tap.position = DepthGridPosition(uv, size, depth);
+        float2 planeUv = SnapToDepthGrid(uv * cb_settings.vInvRenderScale, size);
+        tap.position = DepthGridPosition(planeUv, depth);
         tap.offset = tap.position - origin;
     }
     else

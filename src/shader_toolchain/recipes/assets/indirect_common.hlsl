@@ -12,10 +12,10 @@ typedef float4 ScreenShadows;
 
 // The same specular response controls the probe blend, GI ray spread
 // and the size of the spatial filter in the full-resolution pass.
-float IndirectShininess(float2 material)
+float IndirectShininess(float specular, float roughness)
 {
-    float gloss = 1.0 - pow(abs(1.0 - material.y), 0.75);
-    float reflectivity = saturate((gloss * material.x) * 3.6);
+    float gloss = 1.0 - pow(abs(roughness), 0.75);
+    float reflectivity = saturate((gloss * specular) * 3.6);
     return min(1.0, max(0.0, reflectivity - 0.15) * (1.0 / 0.7));
 }
 

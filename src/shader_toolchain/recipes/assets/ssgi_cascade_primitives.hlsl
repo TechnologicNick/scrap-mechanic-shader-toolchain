@@ -77,13 +77,17 @@ CascadeQuad DecodeCascadeQuad(uint4 words)
     return quad;
 }
 
-float3 GatherCascadeCenterIndirect(Texture2D<float2> cascade, SamplerState linearSampler, float2 uv)
+float3 DecodeCascadeCenterIndirect(float4 encoded)
 {
-    float4 encoded = cascade.Gather(linearSampler, uv);
     // The center is summed in W, Z, X, Y order. The perimeter below uses
     // the native Gather order to keep each color paired with its own weight.
     CascadeQuad quad = DecodeCascadeQuad(uint4(encoded.wzxy * CASCADE_PACK_SCALE + 0.5));
     return quad.sample0 + quad.sample1 + quad.sample2 + quad.sample3;
+}
+
+float3 GatherCascadeCenterIndirect(Texture2D<float2> cascade, SamplerState linearSampler, float2 uv)
+{
+    return DecodeCascadeCenterIndirect(cascade.Gather(linearSampler, uv));
 }
 
 float ComputeCascadeRangeScale(float3 indirect, float depth)

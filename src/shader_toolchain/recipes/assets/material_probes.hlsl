@@ -64,17 +64,19 @@ float4 ProbeIrradiance(uint id, float3 world, float3 normal, float slot)
 {
     float3 uv = float3(ProbeUv(normal), slot);
     float4 gi = taGi.SampleLevel(LinearMirrorMirror, uv, 0.0);
-    float depth = DecodeProbeDepth(gi.w);
-    float3 hit = cb_reflections.vecProbes[id].vPosition + normal * depth;
-    float3 offset = world - hit;
-    float rangeSquared = cb_reflections.vecProbes[id].fGiInfinit != 0.0 ? 16384.0 : 9216.0;
-    float fade = 1.0 - min(1.0, dot(offset, offset) / rangeSquared);
 #if SM_INDIRECT_AO
     float ao = taAo.SampleLevel(LinearMirrorMirror, uv, 0.0);
 #else
     float ao = 0.0;
 #endif
-    return fade * float4(gi.rgb + gi.rgb, ao);
+    float3 irradiance = gi.rgb + gi.rgb;
+    float depth = DecodeProbeDepth(gi.w);
+    float3 hit = cb_reflections.vecProbes[id].vPosition + normal * depth;
+    float3 offset = world - hit;
+    float distanceSquared = dot(offset, offset);
+    float rangeSquared = bool(cb_reflections.vecProbes[id].fGiInfinit) ? 16384.0 : 9216.0;
+    float fade = 1.0 - min(1.0, distanceSquared / rangeSquared);
+    return float4(irradiance, ao) * fade;
 }
 #endif
 
@@ -133,15 +135,23 @@ ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 
                     // the opposite order and rounds before applying the mask.
                     float contribution = score * weight;
                     blend.localWeight += weight * score;
+#if PS_PROBE_GI
+                    float4 weighted = float4(probe.rgb * contribution, weight);
+                    float4 local = weighted * float(score > 0.0);
+                    blend.local += local.rgb;
+                    blend.coverage += local.a;
+#else
                     float valid = float(score > 0.0);
                     blend.coverage += weight * valid;
                     blend.local += probe.rgb * contribution * valid;
+#endif
                 }
 #if PS_PROBE_GI
-                if (cb_reflections.vecProbes[id].fGiEnable != 0.0)
+                if (bool(cb_reflections.vecProbes[id].fGiEnable))
                 {
-                    blend.irradiance += ProbeIrradiance(id, world, worldNormal, slot) * weight;
+                    float4 irradiance = ProbeIrradiance(id, world, worldNormal, slot);
                     blend.giWeight += weight;
+                    blend.irradiance += irradiance * weight;
                 }
 #endif
             }

@@ -80,7 +80,8 @@ void FilterCross(uint2 pixel, float depth, inout UpscaledLight result)
 {
     Footprint filter;
     filter.depth = depth;
-    filter.edge = IndirectShininess(tMaterial.Load(int3(pixel, 0)).xy);
+    float2 material = tMaterial.Load(int3(pixel, 0)).xy;
+    filter.edge = IndirectShininess(material.x, 1.0 - material.y);
     float tolerance = cb_f720To4K * -0.02 + 0.03;
     float threshold = clamp((depth * depth) * tolerance, 0.01, 0.5);
     filter.variance = threshold * threshold;
