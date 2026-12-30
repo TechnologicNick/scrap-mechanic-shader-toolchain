@@ -47,6 +47,7 @@ Impostor BakeImpostor(MaterialVaryings input)
 
     // The atlas can store untinted texels for later recoloring or bake an
     // object color now. Decals keep the blend factor in either case.
+    bool bakeColor = uBakeColor == 1;
     float3 paint = UnpackPaint(uColor).rgb;
 #if PS_NO_COLOR_BLEND
     float4 baked = float4(paint, 1.0);
@@ -58,10 +59,10 @@ Impostor BakeImpostor(MaterialVaryings input)
 #endif
     Impostor output;
 #if PS_GBUFFER_BLEND
-    output.color.rgb = uBakeColor == 1 ? baked.rgb : diffuse.rgb;
+    output.color.rgb = bakeColor ? baked.rgb : diffuse.rgb;
     output.color.a = diffuse.a;
 #else
-    output.color = uBakeColor == 1 ? baked : diffuse;
+    output.color = bakeColor ? baked : diffuse;
 #endif
     output.normalResponse = float4(EncodeViewNormal(normal), response);
     return output;
