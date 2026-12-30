@@ -13,19 +13,19 @@ float3 LightBytes(uint packed)
     return float3(packed >> 24, (packed >> 16) & 255, (packed >> 8) & 255);
 }
 
-void AddParticleLight(uint packed, float3 color, float3 direction, float intensity,
-                      float facing, inout ParticleLights lights)
+void BlendParticleLight(uint packed, float3 color, inout float3 strongest, inout float3 additive)
 {
     if (packed & 1u)
-        lights.additive += max(color, 0.0);
+        additive += max(color, 0.0);
     else
-        lights.strongest = max(lights.strongest, color);
-    lights.direction += direction * intensity * facing;
+        strongest = max(strongest, color);
 }
 
-void ParticlePointLights(MaterialCluster cluster, float3 view, float3 normal,
-                         float wrap, inout ParticleLights lights)
+// Point lights start the additive sum. Spotlights continue it below.
+float3 ParticlePointLights(MaterialCluster cluster, float3 view, float3 normal,
+                           float wrap, inout ParticleLights lights)
 {
+    float3 additive = 0.0;
     uint words = cluster.header & 0xff00u;
     while (words)
     {
@@ -39,9 +39,11 @@ void ParticlePointLights(MaterialCluster cluster, float3 view, float3 normal,
             float facing = saturate(dot(direction, normal) * 0.75 + wrap);
             uint packed = cb_arrPoint[id].uColor;
             float3 color = LightBytes(packed) * intensity * facing / 255.0;
-            AddParticleLight(packed, color, direction, intensity, facing, lights);
+            BlendParticleLight(packed, color, lights.strongest, additive);
+            lights.direction += direction * intensity * facing;
         }
     }
+    return additive;
 }
 
 #if VS_SHADOWS
@@ -84,7 +86,8 @@ void ParticleSpotLights(MaterialCluster cluster, float3 view, float3 normal,
 #endif
             float intensity = min(cb_arrSpot[id].fMaxIntensity, fade * cb_arrSpot[id].fIntensity * cone);
             float3 color = rgb * intensity * facing;
-            AddParticleLight(packed, color, direction, intensity, facing, lights);
+            BlendParticleLight(packed, color, lights.strongest, lights.additive);
+            lights.direction += direction * intensity * facing;
         }
     }
 }
@@ -111,7 +114,7 @@ void IlluminateParticle(float2 screen, float3 view, float3 normal, float translu
         MaterialCluster cluster = FindClusterByUv(clamp(screen, 0.0, 0.999), depth);
         AmbientLights(cluster, view, normal, -view.z, lights.strongest);
         float wrap = translucency + 0.25;
-        ParticlePointLights(cluster, view, normal, wrap, lights);
+        lights.additive = ParticlePointLights(cluster, view, normal, wrap, lights);
         ParticleSpotLights(cluster, view, normal, wrap, world, shadows, lights);
     }
     float3 light = saturate(lights.strongest) + lights.additive;

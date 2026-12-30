@@ -97,7 +97,7 @@ float FilterShadowQuads(float2 f, ShadowTap tap)
 
     // South row. Each quad completes the sum for its column.
     float4 sw = GatherShadowQuad(tap, int2(-2, 2));
-    AccumulateRows(outer, shoulder.x * sw.zy, f.y);
+    AccumulateRows(outer, sw.zy * shoulder.x, f.y);
     inner.x += invY * wEdge.y;
     inner.y += f.y * (sw.w * left + shoulder.y * sw.z);
 

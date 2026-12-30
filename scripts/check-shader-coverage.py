@@ -29,7 +29,7 @@ PART_PROBES = [
     ("laser refraction", "SM_SHADER_2808F11190796790",
      "uv += LaserRefraction(", "uv += 0.0 * LaserRefraction("),
     ("ambient lights", WATER,
-     "float3 color = (facing * intensity)", "float3 color = 16.0 + (facing * intensity)"),
+     "float3 color = (intensity * facing)", "float3 color = 16.0 + (intensity * facing)"),
     ("second light bit", WATER,
      "uint id = word * 32 + TakeBit(bits) - 256;",
      "uint id = word * 32 + TakeBit(bits) - 256; if (id == 1) lights.additive += 16.0;"),

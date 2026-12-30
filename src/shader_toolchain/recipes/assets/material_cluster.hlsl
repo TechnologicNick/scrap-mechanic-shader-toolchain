@@ -66,7 +66,7 @@ void AmbientLights(MaterialCluster cluster, float3 viewPosition, float3 normal,
             facing = facing * 0.5 + 0.5;
             float radiusSquared = radius * radius;
             float intensity = (1.0 - radiusSquared * radiusSquared) * cb_arrAmbient[id].fIntensity * fade;
-            float3 color = (facing * intensity) * cb_arrAmbient[id].vColor;
+            float3 color = (intensity * facing) * cb_arrAmbient[id].vColor;
             strongest = max(strongest, color);
         }
     }
