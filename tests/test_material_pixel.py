@@ -40,6 +40,34 @@ def test_depth_coverage_uses_only_asg_on_second_uv_set() -> None:
     assert "UV1.x" in discard and "UV0" not in discard
 
 
+def test_detail_rotation_uses_the_second_u_gradient_and_falls_back_on_a_zero_sum() -> None:
+    source = """
+struct MaterialVaryings { float3 normal : NORMAL; float3 viewPosition : POSITION0; float2 detailUv : UV1; };
+""" + asset("material_normals.hlsl") + """
+float2 main(MaterialVaryings input, float2 detail : TEXCOORD) : SV_Target {
+    return OrientDetailNormal(input, detail);
+}
+"""
+    flags = ["PIXEL_SHADER", "PS_PERM_VISUALIZATION", "PS_NOR_D_TEX", "PS_NOR_D_UV1"]
+    body = specialize_features(source, {"test": flags})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(body, "main", "ps_5_0")
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    for lane in "xy":
+        value = graph.values[trace.outputs["SV_TARGET0." + lane]]
+        assert value.operation == "movc"
+        test, unrotated, rotated = value.operands
+        assert graph.format(unrotated) == "TEXCOORD0." + lane
+        assert graph.values[rotated].operation == "dp2"
+        condition = graph.format(test, 12)
+        assert condition.startswith("eq(0x00000000, dp2(")
+        assert condition.endswith("0x3f800000, 0x3f800000))")
+        for axis in "xy":
+            assert f"deriv_rt{axis}_coarse(UV1.x)" in condition
+        assert "UV1.y" not in condition
+
+
 def test_dissolve_averages_surviving_taps_and_returns_zero_for_an_empty_mask() -> None:
     declarations = """
 struct Dissolve { float3 vScrollSpeed; float fScale, fLoopSpeed, fLoopLength, fLoopOffset, fLength; };

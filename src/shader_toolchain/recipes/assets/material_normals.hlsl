@@ -7,13 +7,16 @@ float2 OrientDetailNormal(MaterialVaryings input, float2 detail)
     float3 n = normalize(input.normal);
     float3 dx = ddx_coarse(-input.viewPosition);
     float3 dy = ddy_coarse(-input.viewPosition);
-    float2 u = cross(dy, n).xy * ddx_coarse(input.detailUv.x)
-             + cross(n, dx).xy * ddy_coarse(input.detailUv.x);
+    float duDx = ddx_coarse(input.detailUv.x);
+    float duDy = ddy_coarse(input.detailUv.x);
+    float2 u = cross(dy, n).xy * duDx + cross(n, dx).xy * duDy;
+    // The game tests the component sum, so opposite components cancel.
+    bool oriented = dot(u, 1.0) != 0.0;
     float angle = atan2(u.y, u.x);
     float s, c;
     sincos(angle, s, c);
     float2 rotated = mul(float2x2(c, -s, s, c), detail);
-    return dot(u, 1.0) != 0.0 ? rotated : detail;
+    return oriented ? rotated : detail;
 }
 #endif
 
