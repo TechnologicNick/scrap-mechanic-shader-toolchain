@@ -34,9 +34,9 @@ float3 PreviewGlass(MaterialSurface surface, float3 position, float3 view)
 {
     GlassView eye = PrepareGlassView(position, view);
     GlassResponse glass = PrepareGlassResponse(surface);
-    GlassLighting sun = GlassSun(surface, eye, glass, PreviewLight(), 1.0, 1.0);
+    MaterialLighting sun = GlassSun(surface, eye, glass, PreviewLight(), 1.0, 1.0);
     float response = saturate(sun.transmitted) * cb_glass.fResponsiveGlowRange + cb_glass.fResponsiveGlowBase;
-    float3 illumination = lerp(sun.illumination, 1.0, response * surface.glow);
+    float3 illumination = lerp(sun.strongest, 1.0, response * surface.glow);
     float highlight = sun.highlight + GlassFresnel(surface, view);
     float3 color = surface.albedo * illumination + illumination * highlight;
     return surface.gloss * 0.12 + color;

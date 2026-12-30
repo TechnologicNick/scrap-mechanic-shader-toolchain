@@ -1,15 +1,4 @@
 #if SM_CLUSTERED
-struct LocalLighting
-{
-    float3 strongest;
-    float3 additive;
-    float highlight;
-    float transmitted;
-#if PS_REFLECTION_MULTI
-    float3 reflection;
-#endif
-};
-
 // Compute the coarse derivatives once before entering either light loop.
 // Each spot cookie projects this same pair of receiver positions.
 struct LightReceiver
@@ -125,9 +114,12 @@ void SpotLights(MaterialCluster cluster, MaterialSurface surface, LightReceiver 
     }
 }
 
-LocalLighting ClusterLights(MaterialVaryings input, MaterialSurface surface,
-                            float3 view, float depth, LocalLighting lights)
+// Reflections use the same voxel as the local lights. The caller applies
+// its material's specular response to the returned probe radiance.
+void AccumulateClusterLights(MaterialVaryings input, MaterialSurface surface, float3 view,
+                             float depth, inout MaterialLighting lights, out float3 probe)
 {
+    probe = 0.0;
     if (depth < cb_cluster.fClusterMaxFarTotal)
     {
         LightReceiver receiver;
@@ -145,10 +137,9 @@ LocalLighting ClusterLights(MaterialVaryings input, MaterialSurface surface,
         SpotLights(cluster, surface, receiver, lights.transmitted,
                    lights.strongest, lights.additive, lights.highlight);
 #if PS_REFLECTION_MULTI
-        lights.reflection = SampleMaterialProbes(cluster, input.viewPosition,
-                                                 reflect(-view, surface.normal), surface.gloss);
+        probe = SampleMaterialProbes(cluster, input.viewPosition,
+                                     reflect(-view, surface.normal), surface.gloss);
 #endif
     }
-    return lights;
 }
 #endif

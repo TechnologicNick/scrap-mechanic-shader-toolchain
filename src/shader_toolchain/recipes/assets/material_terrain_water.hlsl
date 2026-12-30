@@ -75,12 +75,13 @@ WaterLighting LightWater(MaterialVaryings input, float3 view, float3 normal, flo
     MaterialSurface surface = (MaterialSurface)0;
     surface.normal = normal;
     surface.gloss = gloss;
-    LocalLighting lights = (LocalLighting)0;
+    MaterialLighting lights = (MaterialLighting)0;
     lights.strongest = light.irradiance;
-    lights = ClusterLights(input, surface, view, depth, lights);
+    float3 probe;
+    AccumulateClusterLights(input, surface, view, depth, lights, probe);
     light.irradiance = lights.strongest + lights.additive;
 #if PS_REFLECTION_MULTI
-    light.reflection = lights.reflection;
+    light.reflection = probe;
 #endif
 #endif
     light.reflection *= light.fresnel;

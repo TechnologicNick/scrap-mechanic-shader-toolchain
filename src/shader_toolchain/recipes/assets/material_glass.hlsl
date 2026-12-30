@@ -80,7 +80,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     MaterialSurface surface = ReadSurface(input);
     GlassView eye = PrepareGlassView(input.viewPosition, view);
     GlassResponse response = PrepareGlassResponse(surface);
-    GlassLighting sun = GlassSun(surface, eye, response, -cb_vDirectionalLightDirectionView, 1.0, 1.0);
+    MaterialLighting sun = GlassSun(surface, eye, response, -cb_vDirectionalLightDirectionView, 1.0, 1.0);
 
     float3 ambient = 0.0;
 #if PS_REFLECTION_SINGLE
@@ -91,7 +91,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     }
 #endif
     float3 reflection = GlassReflection(surface, view, response.roughness);
-    float3 illumination = lerp(sun.illumination + ambient, 1.0, surface.glow);
+    float3 illumination = lerp(sun.strongest + ambient, 1.0, surface.glow);
     float fresnel = GlassFresnel(surface, view);
     float alpha = GlassOpacity(input.frontFace, sun.highlight, fresnel);
     float3 color = surface.albedo * illumination + reflection * surface.gloss;
@@ -128,38 +128,31 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     surface.albedo *= occlusion;
 #endif
     GlassResponse response = PrepareGlassResponse(surface);
-    GlassLighting sun = GlassSun(surface, eye, response, -cb_vDirectionalLightDirectionView,
-                                 occlusion, visibility);
+    MaterialLighting lights = GlassSun(surface, eye, response, -cb_vDirectionalLightDirectionView,
+                                       occlusion, visibility);
 #if SM_CLUSTERED
-    LocalLighting lights = (LocalLighting)0;
-    lights.strongest = sun.illumination;
-    lights.transmitted = sun.transmitted;
-    lights.highlight = sun.highlight;
-    lights = ClusterLights(input, surface, view, -input.viewPosition.z, lights);
-    sun.highlight = lights.highlight;
-    sun.transmitted = lights.transmitted;
+    float3 probe;
+    AccumulateClusterLights(input, surface, view, -input.viewPosition.z, lights, probe);
 #endif
 #if PS_REFLECTION_MULTI && SM_CLUSTERED
-    float3 reflection = lights.reflection * surface.specular;
+    float3 reflection = probe * surface.specular;
 #elif PS_REFLECTION_MULTI
     float3 reflection = 0.0;
 #else
     float3 reflection = GlassReflection(surface, view, response.roughness);
 #endif
-#if SM_CLUSTERED
-    sun.illumination = lights.strongest + lights.additive;
-#endif
+    float3 direct = lights.strongest + lights.additive;
     float glow = surface.glow;
 #if PS_RESPONSIVE_GLOW
-    glow *= saturate(sun.transmitted) * cb_glass.fResponsiveGlowRange + cb_glass.fResponsiveGlowBase;
+    glow *= saturate(lights.transmitted) * cb_glass.fResponsiveGlowRange + cb_glass.fResponsiveGlowBase;
 #endif
-    float3 illumination = lerp(sun.illumination, 1.0, glow);
+    float3 illumination = lerp(direct, 1.0, glow);
     glow = min(0.5, glow * 0.5);
     float fresnel = GlassFresnel(surface, view);
 #if !PS_GLASS_OPAQUE
-    float alpha = GlassOpacity(input.frontFace, sun.highlight, fresnel);
+    float alpha = GlassOpacity(input.frontFace, lights.highlight, fresnel);
 #endif
-    float3 highlight = illumination * (sun.highlight + fresnel);
+    float3 highlight = illumination * (lights.highlight + fresnel);
 #if PS_SHADER_QUALITY_HIGH
     reflection += IndirectLight(input.screen.xy) * saturate(distance - 1.0);
 #endif

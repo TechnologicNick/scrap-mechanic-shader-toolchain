@@ -1,3 +1,15 @@
+#if SM_CLUSTERED || (SM_MATERIAL_SUN && (PS_GLASS || PS_GLASS_OPAQUE))
+// Sunlight seeds the component-wise maximum. Lights marked additive
+// accumulate independently. Glass also tracks transmission and highlights.
+struct MaterialLighting
+{
+    float3 strongest;
+    float3 additive;
+    float transmitted;
+    float highlight;
+};
+#endif
+
 #if SM_MATERIAL_SUN
 #if PS_GLASS || PS_GLASS_OPAQUE
 struct GlassView
@@ -41,13 +53,6 @@ GlassResponse PrepareGlassResponse(MaterialSurface surface)
     return response;
 }
 
-struct GlassLighting
-{
-    float3 illumination;
-    float transmitted;
-    float highlight;
-};
-
 float GlassHighlight(GlassResponse response, float3 normal, float3 view,
                      float3 light, float intensity)
 {
@@ -56,12 +61,12 @@ float GlassHighlight(GlassResponse response, float3 normal, float3 view,
     return saturate(pow(alignment, response.exponent) * intensity * response.scale);
 }
 
-GlassLighting GlassSun(MaterialSurface surface, GlassView view, GlassResponse response,
-                       float3 light, float occlusion, float visibility)
+MaterialLighting GlassSun(MaterialSurface surface, GlassView view, GlassResponse response,
+                          float3 light, float occlusion, float visibility)
 {
-    GlassLighting sun = (GlassLighting)0;
+    MaterialLighting sun = (MaterialLighting)0;
 #if SM_SIMPLE_OPAQUE_GLASS
-    sun.illumination = 0.4;
+    sun.strongest = 0.4;
 #endif
     if (bool(cb_fDirectionalLightIntensity))
     {
@@ -76,8 +81,8 @@ GlassLighting GlassSun(MaterialSurface surface, GlassView view, GlassResponse re
 #else
         float transmission = min(abs(nDotL), visibility);
 #endif
-        sun.illumination = DirectionalColor(angle, view.distance, occlusion, visibility)
-                         * cb_fDirectionalLightIntensity;
+        sun.strongest = DirectionalColor(angle, view.distance, occlusion, visibility)
+                      * cb_fDirectionalLightIntensity;
         sun.transmitted = transmission * (cb_fDirectionalLightIntensity * visibility);
         sun.highlight = GlassHighlight(response, surface.normal, view.direction, light, transmission);
     }

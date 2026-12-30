@@ -72,11 +72,12 @@ ForwardOutput ShadeWater(MaterialVaryings input)
     float3 address = float3(ProbeUv(ray), 0);
     reflection = taReflection.SampleLevel(LinearMirrorMirror, address, ProbeLod(surface.gloss)).rgb * surface.specular;
 #endif
-    LocalLighting lights = (LocalLighting)0;
+    MaterialLighting lights = (MaterialLighting)0;
     lights.strongest = cb_vDirectionalLightColor;
-    lights = ClusterLights(input, surface, view, -input.viewPosition.z, lights);
+    float3 probe;
+    AccumulateClusterLights(input, surface, view, -input.viewPosition.z, lights, probe);
 #if PS_REFLECTION_MULTI
-    reflection = lights.reflection * surface.specular;
+    reflection = probe * surface.specular;
 #endif
     float3 illumination = lights.strongest + lights.additive;
 #if PS_SHADER_QUALITY_HIGH
