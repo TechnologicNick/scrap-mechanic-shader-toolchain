@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import struct
 
 import pytest
@@ -9,11 +10,59 @@ import pytest
 from shader_toolchain.dxbc import parse
 from shader_toolchain.export import export_library
 from shader_toolchain.glass_probe import _SEED, _check_capture, _isolate
+from shader_toolchain.operand_order import apply
+from shader_toolchain.proof.glass import explain
+from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.proof.tokens import decode
 from shader_toolchain.reconstruct import ToolchainError
 from shader_toolchain.sbc import D3DCompiler
 from shader_toolchain.viewer import _bind_glass
 from test_proof_batch import demo, has_writer
+
+
+@pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")
+@pytest.mark.parametrize("both", [False, True])
+def test_one_missing_max_law_only_opens_the_two_alpha_channels(tmp_path, both):
+    if both:
+        pytest.importorskip("cvc5")
+    game = D3DCompiler().compile("""
+        Texture2D<float4> frame : register(t15);
+        SamplerState state : register(s11);
+        void main(float3 coord : TEXCOORD, out float4 p : SV_Target0, out float4 q : SV_Target1)
+        {
+            float a = frame.SampleLevel(state, coord.xy, 0).w;
+            float b = saturate(coord.z);
+            p = float4(coord.xyz, max(b, a));
+            q = p;
+        }
+    """, "main", "ps_5_0", release=True)
+    op = next(o for o in decode(parse(game)).body if o.name == "max")
+    fxc = apply(game, ((op.offset, 8),)).bytecode
+    proof = verify_bytecodes(game, fxc)
+    site = re.search(r"; symmetry of max at (v\d+),", proof.smt2)[1]
+    result = explain(proof, site, cross_check=both, output=tmp_path)
+    assert result["outputs"] == ["SV_TARGET0.w", "SV_TARGET1.w"]
+    assert result["remaining_equations"] == 0
+    assert result["other_obligations"] == proof.record["obligations"] - 2
+    for name in ("other-goals", "signed-zero", "witness"):
+        check = result["checks"][name]
+        text = (tmp_path / (name + ".smt2")).read_bytes()
+        assert check["query_sha256"] == hashlib.sha256(text).hexdigest()
+        assert b"; symmetry of max" not in text and b"; Requires symmetric max" not in text
+        if name == "witness":
+            assert b"(declare-" not in text
+            assert text.count(b"  (distinct ") == proof.record["obligations"]
+        assert check["solver_result"] == ("sat" if name == "witness" else "unsat")
+        if both:
+            assert check["cross_check"]["checked"] == (name != "witness")
+            assert check["cross_check"]["solver_result"] == check["solver_result"]
+    with pytest.raises(ToolchainError, match="premise"):
+        explain(proof, "v999")
+    with pytest.raises(ToolchainError, match="expected a frame"):
+        explain(verify_bytecodes(fxc, game), site)
+    proof.smt2 = proof.smt2.replace("SV_TARGET1.w", "SV_TARGET1.x")
+    with pytest.raises(ToolchainError, match="alpha goals"):
+        explain(proof, site)
 
 
 @pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")

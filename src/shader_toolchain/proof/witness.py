@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import z3
@@ -40,7 +41,6 @@ def _parameter(name: str, index: int) -> str:
 def _interpret(name: str, arity: int, index: int) -> str:
     """A small family of affine maps of rotated words. Equal weights on
     exchangeable arguments preserve the symmetry premises by construction."""
-    params = " ".join(f"(x{i} W)" for i in range(arity))
     result = _parameter(name, index)
     for i in range(arity):
         weight = i
@@ -55,10 +55,13 @@ def _interpret(name: str, arity: int, index: int) -> str:
     if name in {"f_lt", "f_ge", "f_float_eq"}:
         mask = 3 if name == "f_lt" else 1
         result = f"(bvand (bvlshr {result} {_word(index % 32)}) {_word(mask)})"
-    return f"(define-fun {name} ({params}) W {result})"
+    return result
 
 
-def _instantiate(query: str, index: int) -> tuple[str, dict[str, str]]:
+def instantiate(
+    query: str, index: int, *, interpret: Callable[[str, int, int], str] = _interpret,
+) -> tuple[str, dict[str, str]]:
+    """Close every declaration while preserving the original assertions."""
     inputs = {}
     definitions = dict(_DEFINED.findall(query))
 
@@ -72,7 +75,10 @@ def _instantiate(query: str, index: int) -> tuple[str, dict[str, str]]:
         return f"(define-fun {name} () W {word})"
 
     def function(match: re.Match[str]) -> str:
-        return _interpret(match[1], len(match[2].split()), index)
+        name, args = match.groups()
+        arity = len(args.split())
+        params = " ".join(f"(x{i} W)" for i in range(arity))
+        return f"(define-fun {name} ({params}) W {interpret(name, arity, index)})"
 
     text = _FUNCTION.sub(function, _WORD.sub(constant, query))
     if "(declare-" in text:
@@ -95,7 +101,7 @@ def find_witness(query: str, goals: list[Goal], timeout_ms: int) -> Witness | No
     for index in range(16):
         if time.monotonic() >= deadline:
             break
-        closed, inputs = _instantiate(query, index)
+        closed, inputs = instantiate(query, index)
         assertions = z3.parse_smt2_string(closed.removesuffix("(check-sat)\n"), ctx=ctx)
         if not z3.is_true(z3.simplify(z3.And(*assertions))):
             continue

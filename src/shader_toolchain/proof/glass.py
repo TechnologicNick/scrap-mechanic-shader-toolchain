@@ -1,0 +1,134 @@
+"""Isolate the last alpha max in a freshly generated glass shader proof.
+
+The other premises stay fixed. A concrete interpretation of the abstract
+operators proves that the two signed-zero hypotheses are jointly possible
+in this model. It does not describe the rest of a physical GPU.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+import z3
+
+from ..reconstruct import ToolchainError
+from . import crosscheck
+from .premises import _BLOCK
+from .smt import Query
+from .solver import Evidence, _solver, refutation
+from .witness import instantiate
+
+
+def _definition(query: str, name: str) -> str:
+    match = re.search(rf"^\(define-fun {name} \(\) W \(([^()\n]+)\)\)$", query, re.MULTILINE)
+    if not match:
+        raise ToolchainError(f"missing glass SSA definition for {name}")
+    return match[1]
+
+
+def _witness(text: str, sample: str) -> str:
+    """Choose one total function for each opaque operation, for SAT only."""
+    def body(name: str, arity: int, index: int) -> str:
+        # Only the two specified max responses matter. Define the function
+        # on all other pairs too, preserving congruence at repeated calls.
+        if name == "f_max":
+            return "(ite (and (= x0 #x00000000) (= x1 #x80000000)) #x80000000 #x00000000)"
+        return "#x80000000" if name == sample else "#x00000000"
+
+    return instantiate(text, 0, interpret=body)[0]
+
+
+def _queries(proof: Evidence, site: str) -> tuple[dict, dict[str, str]]:
+    text = proof.smt2
+    matches = [m for m in _BLOCK.finditer(text) if m[1] == site and m[2] == "max"]
+    if len(matches) != 1 or proof.record["status"] != "conditional":
+        raise ToolchainError("expected one conditional glass max premise")
+    swap, = matches
+    direction = re.search(r"oriented by (v\d+)\n", swap[0])
+    if not direction:
+        raise ToolchainError("missing glass max counterpart")
+    original = direction[1]
+    frame, opacity = swap[3].split()
+    if swap[4] != f"{opacity} {frame}":
+        raise ToolchainError("glass max does not swap the two sources")
+    other = _definition(text, original).split()
+    sample = _definition(text, frame).split()[0]
+    if (len(other) != 3 or other[0] != "f_max"
+            or not re.fullmatch(r"f_sample_l_\w+_s11__t15_3", sample)
+            or not _definition(text, opacity).startswith("f_sat ")):
+        raise ToolchainError("expected a frame alpha sample and saturated opacity at the max")
+
+    # Remove just the symmetry assertion. Keep the actual FXC definition
+    # and every other equation, including the other max if present.
+    _, premise, _ = swap[0].splitlines()
+    prefix, end = text.replace(premise + "\n", "", 1).split("(assert (or\n")
+    goals = end.removesuffix("))\n(check-sat)\n").splitlines()
+    outputs = [f"  (distinct {original} {site}) ; output SV_TARGET{i}.w" for i in (0, 1)]
+    rest = [goal for goal in goals if goal not in outputs]
+    if (len(goals) != proof.record["obligations"] or not all(g.startswith("  (distinct ") for g in goals)
+            or any(goals.count(goal) != 1 for goal in outputs)):
+        raise ToolchainError("glass max does not feed both alpha goals directly")
+    comment = f"; Retain all premises except the max symmetry equation at {site}.\n"
+    if "; symmetry of max at " not in prefix:
+        prefix = prefix.replace("; Requires symmetric max\n", "")
+
+    def query(hypotheses: str, differences: list[str]) -> str:
+        return (comment + prefix + hypotheses + "(assert (or\n" + "\n".join(differences)
+                + "\n))\n(check-sat)\n")
+
+    same = [
+        f"  (distinct {other[1]} {frame}) ; frame alpha",
+        f"  (distinct {other[2]} {opacity}) ; saturated opacity",
+    ]
+    tie = (
+        "; Assume signed zeros and a second-operand tie on precisely this pair.\n"
+        f"(assert (= {frame} #x80000000))\n"
+        f"(assert (= {opacity} #x00000000))\n"
+        "(assert (= (f_max #x80000000 #x00000000) #x00000000))\n"
+        "(assert (= (f_max #x00000000 #x80000000) #x80000000))\n"
+    )
+    words = [
+        f"  (distinct {original} #x00000000) ; game +0",
+        f"  (distinct {site} #x80000000) ; FXC -0",
+    ]
+    return {
+        "query_sha256": proof.record["query_sha256"], "premise": site,
+        "original": original, "frame_alpha": frame, "saturated_opacity": opacity,
+        "other_obligations": len(rest), "outputs": [line.split("; output ")[1] for line in outputs],
+        "remaining_equations": len(list(_BLOCK.finditer(prefix))),
+    }, {
+        "other-goals": query("", rest + same),
+        "signed-zero": query(tie, words),
+        "witness": _witness(query(tie, goals), sample),
+    }
+
+
+def explain(
+    proof: Evidence, site: str, *, cross_check: bool = False, timeout_ms: int = 10000,
+    output: Path | None = None,
+) -> dict:
+    """Use only the in-memory result of re-lifting the two binaries."""
+    record, queries = _queries(proof, site)
+    record["checks"] = {}
+    for name, text in queries.items():
+        witness = name == "witness"
+        expected = "sat" if witness else "unsat"
+        laws = tuple(re.findall(r"^; Requires symmetric (\w+)$", text, re.MULTILINE))
+        solver = _solver(Query(text.removesuffix("(check-sat)\n"), laws, 0, ()), timeout_ms)
+        result = solver.check()
+        if str(result) != expected:
+            raise ToolchainError(f"glass {name} expected {expected}, Z3 returned {result}")
+        if not witness:
+            refutation(solver)
+        check = {"solver_result": expected, "query_sha256": hashlib.sha256(text.encode()).hexdigest()}
+        if cross_check:
+            other = crosscheck.check(text, timeout_ms)
+            if other["solver_result"] != expected or not (witness or other["checked"]):
+                raise ToolchainError(f"cvc5 did not confirm glass {name}: {other['solver_result']}")
+            check["cross_check"] = other
+        record["checks"][name] = check
+        if output is not None:
+            (output / (name + ".smt2")).write_bytes(text.encode())
+    return record
