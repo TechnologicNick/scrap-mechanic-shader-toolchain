@@ -93,6 +93,7 @@ void IlluminateParticle(float2 screen, float3 view, float3 normal, float translu
                         float3 world, bool shadows, inout ParticleVaryings output)
 {
     float range = -view.z * cb_vInverseCameraRange.x;
+    float depth = max(-view.z, cb_cluster.fClusterNear);
     float t = saturate(range * cb_fCameraLightInvRange);
     float intensity = (1.0 - t) * cb_fCameraLightIntensity;
     float3 direction = lerp(float3(0, 0, 1), normalize(-view), t * t);
@@ -105,7 +106,6 @@ void IlluminateParticle(float2 screen, float3 view, float3 normal, float translu
     lights.direction = output.lightDirection + lights.direction;
 #endif
 
-    float depth = max(-view.z, cb_cluster.fClusterNear);
     if (depth < cb_cluster.fClusterMaxFarLights)
     {
         MaterialCluster cluster = FindClusterByUv(clamp(screen, 0.0, 0.999), depth);

@@ -27,6 +27,10 @@ static const float4 corners[36] = {
 
 float2 RotateCorner(float2 corner, float2 size, float angle, uint flags, out float2 tangent)
 {
+    float sine, cosine;
+    sincos(angle, sine, cosine);
+    tangent = float2(sine, cosine);
+
     // Scale in the particle's local axes or in the rotated billboard axes.
     bool scaleAfter = (flags & 0x20000000u) != 0;
     float2 scale = 1.0;
@@ -36,9 +40,6 @@ float2 RotateCorner(float2 corner, float2 size, float angle, uint flags, out flo
         scale = size;
         local = corner;
     }
-    float sine, cosine;
-    sincos(angle, sine, cosine);
-    tangent = float2(sine, cosine);
     float2 rotated;
     rotated.x = local.y * sine + local.x * cosine;
     rotated.y = local.x * -sine + local.y * cosine;
@@ -74,6 +75,7 @@ float3 OrientedSprite(float4 q, float2 offset)
 
 float3 PlaceParticle(float3 center, float2 offset, float4 orientation, uint flags, inout float4 tint)
 {
+    float3 world;
     float3 camera = viewToWorld._m03_m13_m23;
 #if VS_TYPE_SPRITE || VS_TYPE_AXIAL_SELF
     if (flags & 0x01000000u)
@@ -82,25 +84,34 @@ float3 PlaceParticle(float3 center, float2 offset, float4 orientation, uint flag
         float3 up = viewToWorld._m01_m11_m21;
         float3 ray = normalize(center.zxy - camera.zxy).yzx;
         float3 right = cross(ray, up);
-        return center + (offset.x * right + offset.y * up);
+        world = center + (offset.x * right + offset.y * up);
     }
 #if VS_TYPE_SPRITE
+    else
 #if VS_TYPE_AXIAL_SELF
     if (flags & 0x04000000u)
 #endif
-        return center + OrientedSprite(orientation, offset);
+    {
+        world = center + OrientedSprite(orientation, offset);
+    }
 #endif
 #if VS_TYPE_AXIAL_SELF
-    float3 toCamera = camera - center;
-    float3 facing = normalize((toCamera + viewToWorld._m02_m12_m22) * 0.5);
-    float3 axis = orientation.xyz;
-    float3 side = normalize(cross(facing, axis));
-    float angleFade = 6.0 - dot(facing, axis) * 6.0;
-    float fade = saturate(angleFade * length(toCamera));
-    float4 faded = tint * fade;
-    tint = flags & 0x00100000u ? float4(tint.rgb, faded.a) : faded;
-    return center + (side * offset.x + axis * offset.y);
+    else
+    {
+        float3 toCamera = camera - center;
+        float3 facing = normalize((toCamera + viewToWorld._m02_m12_m22) * 0.5);
+        float3 axis = orientation.xyz;
+        float3 side = normalize(cross(facing, axis));
+        float angleFade = 6.0 - dot(facing, axis) * 6.0;
+        float fade = saturate(angleFade * length(toCamera));
+        world = center + (side * offset.x + axis * offset.y);
+
+        bool onlyAlpha = (flags & 0x00100000u) != 0;
+        float4 faded = tint * fade;
+        tint = onlyAlpha ? float4(tint.rgb, faded.a) : faded;
+    }
 #endif
+    return world;
 }
 
 #if VS_SHADOWS
@@ -115,6 +126,44 @@ float ParticleVisibility(float3 world)
 }
 #endif
 
+#if FORWARD
+void ShadeParticle(ParticleVertex vertex, float3 world, float3 view, float2 screen,
+                   float2 tangent, bool useAtmosphere, inout ParticleVaryings output)
+{
+    uint packed = arrTechniquesVS[vertex.techniqueId].uTranslucencyFlatness;
+    float flatness = float(packed >> 16) / 65535.0;
+    float3 viewCenter = mul(worldToView, float4(vertex.positionRotation.xyz, 1)).xyz;
+    float3 normal = normalize(lerp(view - viewCenter, -view, flatness));
+#if VS_SHADOWS
+    float visibility = 1.0;
+    if (useAtmosphere)
+        visibility = ParticleVisibility(world);
+#endif
+
+    float3 sun = -cb_vDirectionalLightDirectionView;
+    float nDotL = dot(normal, sun);
+    float translucency = float(packed & 65535u) / 65535.0;
+    float sunWrap = translucency + 0.9;
+    float facing = saturate(nDotL * 0.5 + sunWrap);
+#if VS_SHADOWS
+    facing *= visibility;
+#endif
+    output.light = max(0.35, facing) * cb_vInvCorrectedDirectionalLightColor;
+#if NORMALS
+    output.tangent = tangent;
+    float intensity = max(0.001, cb_fDirectionalLightIntensity + cb_fDirectionalLightIntensity);
+    output.lightDirection = cb_vDirectionalLightDirectionView * -intensity;
+#endif
+#if VS_CLUSTER_LIGHT
+    IlluminateParticle(screen, view, normal, translucency, world, useAtmosphere, output);
+#endif
+#if NORMALS
+    float2 axes = sign(vertex.size);
+    output.lightDirection.xy *= float2(axes.x, -axes.y);
+#endif
+}
+#endif
+
 ParticleVaryings mainVS(ParticleVertex vertex)
 {
     ParticleVaryings output;
@@ -122,7 +171,6 @@ ParticleVaryings mainVS(ParticleVertex vertex)
     uint flags = arrTechniquesVS[id].uData;
     uint pivot = (flags >> 16) & 15u;
     float4 corner = corners[pivot * 4 + vertex.vertexId];
-    output.uv = corner.xy * vertex.atlas.zw + vertex.atlas.xy;
     output.techniqueId = arrTechniquesVS[id].uPSTechIndex;
 #if CUTOFF
     output.cutoff = vertex.cutoff;
@@ -152,46 +200,32 @@ ParticleVaryings mainVS(ParticleVertex vertex)
     float deviceDepth = projected.z / projected.w;
     clip.z = deviceDepth * clip.w;
     output.position = clip;
-    output.depth = cb_xViewToProjection._m23 / (deviceDepth + cb_xViewToProjection._m22);
     float2 screen = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
     output.screen = screen * cb_vRenderScale;
+    output.depth = cb_xViewToProjection._m23 / (deviceDepth + cb_xViewToProjection._m22);
+    output.uv = corner.xy * vertex.atlas.zw + vertex.atlas.xy;
 
 #if FORWARD
 #if UNLIT
-    if (flags & 0x08000000u)
+    bool unlit = (flags & 0x08000000u) != 0;
+#if !VS_SHADOWS && !VS_CLUSTER_LIGHT
+    // Select the cheap sun-only result without branching.
+    [flatten]
+#endif
+    if (!unlit)
+#endif
+    {
+        ShadeParticle(vertex, world, view.xyz, screen, tangent, useAtmosphere, output);
+    }
+#if UNLIT
+    else
     {
         output.light = 0.0;
 #if NORMALS
         output.tangent = 0.0;
         output.lightDirection = 0.0;
 #endif
-        return output;
     }
-#endif
-    uint packed = arrTechniquesVS[id].uTranslucencyFlatness;
-    float translucency = float(packed & 65535u) / 65535.0;
-    float flatness = float(packed >> 16) / 65535.0;
-    float3 viewCenter = mul(worldToView, float4(center, 1)).xyz;
-    float3 normal = normalize(lerp(view.xyz - viewCenter, -view.xyz, flatness));
-    float3 sun = -cb_vDirectionalLightDirectionView;
-    float sunWrap = translucency + 0.9;
-    float facing = saturate(dot(normal, sun) * 0.5 + sunWrap);
-#if VS_SHADOWS
-    float visibility = useAtmosphere ? ParticleVisibility(world) : 1.0;
-    facing *= visibility;
-#endif
-    output.light = max(0.35, facing) * cb_vInvCorrectedDirectionalLightColor;
-#if NORMALS
-    output.tangent = tangent;
-    float intensity = max(0.001, cb_fDirectionalLightIntensity + cb_fDirectionalLightIntensity);
-    float2 axes = sign(vertex.size);
-    output.lightDirection = -intensity * cb_vDirectionalLightDirectionView;
-#endif
-#if VS_CLUSTER_LIGHT
-    IlluminateParticle(screen, view.xyz, normal, translucency, world, useAtmosphere, output);
-#endif
-#if NORMALS
-    output.lightDirection.xy *= float2(axes.x, -axes.y);
 #endif
 #endif
     return output;
