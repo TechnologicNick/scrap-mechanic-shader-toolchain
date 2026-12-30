@@ -57,12 +57,19 @@ uint TakeClusterId(uint firstId, inout uint bits)
 }
 
 #if (SM_CLUSTERED && PS_WATER) || VS_CLUSTER_LIGHT
-void AmbientLights(MaterialCluster cluster, float3 viewPosition, float3 normal,
-                   float depth, inout float3 strongest)
+float AmbientFade(float range)
 {
-    float range = cb_vInverseCameraRange.x * depth;
-    uint words = cluster.header & 0xffu;
-    float fade = 1.0 - saturate((1.0 / 0.15) * range);
+    return 1.0 - saturate((1.0 / 0.15) * range);
+}
+
+uint AmbientWordMask(MaterialCluster cluster)
+{
+    return cluster.header & 0xffu;
+}
+
+void AmbientLights(MaterialCluster cluster, uint words, float3 viewPosition, float3 normal,
+                   float fade, inout float3 strongest)
+{
     while (words)
     {
         uint firstId;
@@ -111,9 +118,8 @@ void BlendLocalLight(uint packed, float3 color, inout float3 strongest, inout fl
 #endif
 
 #if SM_CLUSTERED
-float PointIntensity(uint id, float distance)
+float PointIntensity(uint id, float radius)
 {
-    float radius = saturate(distance * cb_arrPoint[id].fRcpRadius);
     float fade = 1.0 - pow(max(0.01, radius), cb_arrPoint[id].fFalloffFactor);
     return min(cb_arrPoint[id].fMaxIntensity, cb_arrPoint[id].fIntensity * fade);
 }

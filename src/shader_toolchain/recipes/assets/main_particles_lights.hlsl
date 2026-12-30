@@ -105,7 +105,8 @@ void IlluminateParticle(float2 screen, float3 view, float3 normal, float translu
     if (depth < cb_cluster.fClusterMaxFarLights)
     {
         MaterialCluster cluster = FindClusterByUv(clamp(screen, 0.0, 0.999), depth);
-        AmbientLights(cluster, view, normal, -view.z, strongest);
+        uint ambientWords = AmbientWordMask(cluster);
+        AmbientLights(cluster, ambientWords, view, normal, AmbientFade(range), strongest);
         float wrap = translucency + 0.25;
         ParticlePointLights(cluster, view, normal, wrap, directionSum, strongest, additive);
         ParticleSpotLights(cluster, view, normal, wrap, world, shadows, directionSum, strongest, additive);

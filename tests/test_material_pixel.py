@@ -7,6 +7,8 @@ from shader_toolchain.material_fixture import (
     material_execution,
     material_vertex,
 )
+from shader_toolchain.proof.control import execute
+from shader_toolchain.proof.terms import Terms
 from shader_toolchain.proof.tokens import decode
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.material import CLUTTER_PASSES, PIXEL_PASSES
@@ -40,6 +42,40 @@ def test_depth_coverage_uses_only_asg_on_second_uv_set() -> None:
     trace = graph.trace(D3DCompiler().to_assembly(code, hex_literals=True).decode())
     discard = graph.format(trace.outputs["discard0"], 12)
     assert "UV1.x" in discard and "UV0" not in discard
+
+
+def test_flow_advects_both_samples_and_blends_with_the_second_phase() -> None:
+    declarations = """
+struct FlowMap { float fFlowSpeed; };
+cbuffer Frame : register(b1) { float cb_fTime; FlowMap cb_flow_map; }
+Texture2D<float2> tFlowMap : register(t0);
+SamplerState LinearWrapWrap : register(s2);
+"""
+    source = declarations + asset("material_coverage.hlsl") + """
+void main(float2 uv : UV0, out float4 coords : SV_Target0, out float blend : SV_Target1)
+{
+    FlowCoordinates flow = FlowUv(uv);
+    coords = float4(flow.first, flow.second);
+    blend = flow.blend;
+}
+"""
+    body = specialize_features(source, {"test": ["PIXEL_SHADER", "SM_FLOW"]})["test"]
+    code = D3DCompiler().compile(body, "main", "ps_5_0", release=True)
+    terms = Terms()
+    outputs = {key: key for key in ("o0.x", "o0.y", "o0.z", "o0.w", "o1.x")}
+    result = execute(terms, decode(parse(code)), "fxc", outputs)
+    app, word = terms.app, terms.word
+    time, speed = app("cb1.x", word(0)), app("cb1.x", word(1))
+    first = app("frc", app("mul", time, speed))
+    second = app("frc", app("mad", speed, time, word(0x3F000000)))
+    for a, b in ("xz", "yw"):
+        op, (velocity, phase, uv) = terms.nodes[result.outputs["o0." + a]]
+        assert op == "mad" and phase == first and terms.nodes[velocity][0] == "fneg"
+        assert result.outputs["o0." + b] == app("mad", velocity, second, uv)
+    # Each phase resets while the other sample has full weight.
+    one = word(0x3F800000)
+    centered = app("mad", app("fneg", second), word(0x40000000), one)
+    assert result.outputs["o1.x"] == app("add", app("fneg", app("fabs", centered)), one)
 
 
 def test_detail_rotation_uses_the_second_u_gradient_and_falls_back_on_a_zero_sum() -> None:
@@ -358,6 +394,20 @@ float3 cb_vDirectionalLightDirectionView, cb_vDirectionalLightColor;
     execution = material_execution({"stage": "pixel", "defines": flags}, code)
     assert execution["output_target_components"] == [3, 2]
     assert "tFrame" not in body and "taReflection" not in body
+    terms = Terms()
+    trace = execute(terms, decode(parse(code)), "fxc", {"o1.x": "alpha", "o1.y": "weight"})
+    # The second target stores alpha * weight and the weight itself. Alpha
+    # is clamped after scaling water opacity by the directional intensity.
+    nodes = terms.nodes
+    op, (alpha, weight) = nodes[trace.outputs["o1.x"]]
+    assert op == "mul" and weight == trace.outputs["o1.y"]
+    op, (scaled, lower) = nodes[alpha]
+    assert op == "max" and lower == terms.word(0x3F99999A)  # 1.2
+    op, (lit, scale) = nodes[scaled]
+    assert op == "mul" and scale == terms.word(0x3FC00000)  # 1.5
+    op, (opacity, intensity) = nodes[lit]
+    assert op == "mul" and nodes[opacity][0] == "sat"
+    assert nodes[intensity] == ("cb0.y", (terms.word(0),))
 
 
 def test_terrain_reflection_pass_uses_scrolling_world_coordinates() -> None:

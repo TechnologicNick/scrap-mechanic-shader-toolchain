@@ -170,12 +170,25 @@ ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 
 }
 
 #if !SM_INDIRECT_CLUSTER
+struct ProbeRay
+{
+    float3 direction;
+    float roughness;
+};
+
+ProbeRay MaterialProbeRay(float3 reflected, float gloss)
+{
+    ProbeRay ray;
+    ray.direction = mul((float3x3)viewToWorld, reflected);
+    ray.roughness = pow(abs(1.0 - gloss), 0.75);
+    return ray;
+}
+
 float3 SampleMaterialProbes(MaterialCluster cluster, float3 position, float3 reflected, float gloss)
 {
     float3 world = mul(viewToWorld, float4(position, 1)).xyz;
-    float3 ray = mul((float3x3)viewToWorld, reflected);
-    float roughness = pow(abs(1.0 - gloss), 0.75);
-    return GatherClusterProbes(cluster, world, ray, roughness, 0.0).reflection;
+    ProbeRay ray = MaterialProbeRay(reflected, gloss);
+    return GatherClusterProbes(cluster, world, ray.direction, ray.roughness, 0.0).reflection;
 }
 #endif
 

@@ -125,11 +125,20 @@ float2 RemapMetalResponse(float2 response)
 #if SM_SURFACE
 struct MaterialSurface
 {
+    // FXC uses the field order to schedule values across a dissolve discard.
+    // Returning the normal first for glass preserves both normalization products.
+#if PS_WATER
+    float3 albedo;
+    float gloss;
+    float specular;
+    float3 normal;
+#else
     float3 normal;
     float3 albedo;
-    float glow;
     float specular;
     float gloss;
+#endif
+    float glow;
     float coverage;
 #if SM_THICKNESS
     float thickness;

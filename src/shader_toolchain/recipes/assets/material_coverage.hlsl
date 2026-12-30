@@ -19,13 +19,15 @@ struct FlowCoordinates
 
 FlowCoordinates FlowUv(float2 uv)
 {
+    // Cross-fade two advected UVs half a cycle apart to hide each phase reset.
     float time = cb_flow_map.fFlowSpeed * cb_fTime;
-    float2 phase = frac(float2(time, time + 0.5));
+    float firstPhase = frac(time);
+    float secondPhase = frac(time + 0.5);
     float2 velocity = tFlowMap.Sample(LinearWrapWrap, uv) * 2.0 - 1.0;
     FlowCoordinates flow;
-    flow.first = uv - velocity * phase.x;
-    flow.second = uv - velocity * phase.y;
-    flow.blend = 1.0 - abs(1.0 - phase.y * 2.0);
+    flow.first = uv - velocity * firstPhase;
+    flow.second = uv - velocity * secondPhase;
+    flow.blend = 1.0 - abs(1.0 - secondPhase * 2.0);
     return flow;
 }
 #endif

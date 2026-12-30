@@ -9,9 +9,8 @@ struct LightReceiver
     float3 neighbor;
 };
 
-float LocalDiffuse(MaterialSurface surface, float3 direction)
+float LocalDiffuse(float facing)
 {
-    float facing = dot(direction, surface.normal);
 #if PS_WATER
     float diffuse = abs(facing) * 0.75 + 0.25;
 #elif PS_TRANSMISSION
@@ -36,6 +35,8 @@ float3 LocalLightColor(MaterialSurface surface, float3 view, float3 direction,
     return color * intensity / 255.0;
 }
 
+// Water only needs diffuse light. It computes the radius and facing early and
+// flattens the final cookie test. Glass defers the work for its specular branch.
 float3 PointLights(MaterialCluster cluster, MaterialSurface surface, LightReceiver receiver,
                    inout float transmitted, inout float3 strongest, inout float highlight)
 {
@@ -50,9 +51,15 @@ float3 PointLights(MaterialCluster cluster, MaterialSurface surface, LightReceiv
             uint id = TakeClusterId(firstId, bits) - 256;
             float3 offset = cb_arrPoint[id].vPosition - receiver.viewPosition;
             float distance = length(offset);
+#if PS_WATER
+            float radius = saturate(distance * cb_arrPoint[id].fRcpRadius);
+#endif
             float3 direction = offset / max(0.001, distance);
-            float diffuse = LocalDiffuse(surface, direction);
-            float intensity = PointIntensity(id, distance);
+            float diffuse = LocalDiffuse(dot(direction, surface.normal));
+#if !PS_WATER
+            float radius = saturate(distance * cb_arrPoint[id].fRcpRadius);
+#endif
+            float intensity = PointIntensity(id, radius);
             uint packed = cb_arrPoint[id].uColor;
             float3 color = LocalLightColor(surface, receiver.view, direction, diffuse,
                                            intensity, packed, highlight, transmitted);
@@ -89,6 +96,9 @@ void SpotLights(MaterialCluster cluster, MaterialSurface surface, LightReceiver 
                 float cone = dot(-direction, cb_arrSpot[id].vForward);
                 if (cone > 0.0)
                 {
+#if PS_WATER
+                    float facing = dot(direction, surface.normal);
+#endif
                     uint packed = cb_arrSpot[id].uColor;
                     cone = saturate(cone * cb_arrSpot[id].fCutoffScale + cb_arrSpot[id].fCutoffOffset);
                     if (packed & 0xf0u)
@@ -98,12 +108,18 @@ void SpotLights(MaterialCluster cluster, MaterialSurface surface, LightReceiver 
                         uint layer = ((packed >> 4) & 15u) - 1;
                         cone *= taCookies.SampleGrad(LinearClampClamp, float3(uv, layer), gradient.x, gradient.y);
                     }
+#if PS_WATER
+                    [flatten]
+#endif
                     if (cone > 0.0)
                     {
                         float fade = 1.0 - pow(max(0.01, radius), cb_arrSpot[id].fFalloffFactor);
                         float intensity = cb_arrSpot[id].fIntensity * fade * cone;
                         intensity = min(cb_arrSpot[id].fMaxIntensity, intensity);
-                        float diffuse = LocalDiffuse(surface, direction);
+#if !PS_WATER
+                        float facing = dot(direction, surface.normal);
+#endif
+                        float diffuse = LocalDiffuse(facing);
                         float3 color = LocalLightColor(surface, receiver.view, direction, diffuse,
                                                        intensity, packed, highlight, transmitted);
                         BlendLocalLight(packed, color, strongest, additive);
@@ -125,20 +141,34 @@ void AccumulateClusterLights(MaterialVaryings input, MaterialSurface surface, fl
         LightReceiver receiver;
         receiver.viewPosition = input.viewPosition;
         receiver.view = view;
+#if PS_WATER
+        float range = cb_vInverseCameraRange.x * depth;
+#endif
+#if PS_WATER && PS_REFLECTION_MULTI
+        // Water prepares reflection and ambient lighting together. Glass
+        // computes the same ray after its point and spot highlights.
+        ProbeRay ray = MaterialProbeRay(reflect(-view, surface.normal), surface.gloss);
+#endif
         float3 world = mul(viewToWorld, float4(input.viewPosition, 1)).xyz;
         receiver.world = world;
         receiver.neighbor = world + ddx_coarse(world) + ddy_coarse(world);
+#if PS_WATER
+        float fade = AmbientFade(range);
+#endif
         MaterialCluster cluster = FindMaterialCluster(input, depth);
 #if PS_WATER
-        AmbientLights(cluster, input.viewPosition, surface.normal, depth, lights.strongest);
+        uint ambientWords = AmbientWordMask(cluster);
+        AmbientLights(cluster, ambientWords, input.viewPosition, surface.normal, fade, lights.strongest);
 #endif
         lights.additive = PointLights(cluster, surface, receiver,
                                       lights.transmitted, lights.strongest, lights.highlight);
         SpotLights(cluster, surface, receiver, lights.transmitted,
                    lights.strongest, lights.additive, lights.highlight);
 #if PS_REFLECTION_MULTI
-        probe = SampleMaterialProbes(cluster, input.viewPosition,
-                                     reflect(-view, surface.normal), surface.gloss);
+#if !PS_WATER
+        ProbeRay ray = MaterialProbeRay(reflect(-view, surface.normal), surface.gloss);
+#endif
+        probe = GatherClusterProbes(cluster, world, ray.direction, ray.roughness, 0.0).reflection;
 #endif
     }
 }

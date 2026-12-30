@@ -59,7 +59,7 @@ WaterLighting LightWater(MaterialVaryings input, float3 view, float3 normal, flo
     light.reflection = taReflection.SampleLevel(LinearMirrorMirror, address, lod).rgb;
 #if PS_PERM_TRANSPARANT_BEHIND
     float3 ambient = 0.0;
-    if (cb_fDirectionalLightIntensity == 0.0)
+    if (!bool(cb_fDirectionalLightIntensity))
     {
         float3 worldNormal = mul((float3x3)viewToWorld, normal);
         float3 sky = float3(ProbeUv(worldNormal), 0);

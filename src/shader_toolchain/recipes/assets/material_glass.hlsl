@@ -84,7 +84,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
 
     float3 ambient = 0.0;
 #if PS_REFLECTION_SINGLE
-    if (cb_fDirectionalLightIntensity == 0.0)
+    if (!bool(cb_fDirectionalLightIntensity))
     {
         float3 normal = mul((float3x3)viewToWorld, surface.normal);
         ambient = taReflection.SampleLevel(LinearMirrorMirror, float3(ProbeUv(normal), 0), 5).rgb;
