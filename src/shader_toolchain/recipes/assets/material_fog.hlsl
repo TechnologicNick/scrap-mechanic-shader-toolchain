@@ -16,7 +16,7 @@ float4 LayerFog(float height, float viewDistance, uint layer)
     float4 heightFog = lerp(cb_fogs[layer].cb_vVerticalFogStartColor,
         cb_fogs[layer].cb_vVerticalFogEndColor, vertical);
     float fade = 1.0 - saturate(viewDistance * cb_fogs[layer].cb_fVerticalFogInvFade);
-    float heightWeight = (1.0 - fade * fade) * heightFog.a;
+    float heightWeight = heightFog.a * (1.0 - fade * fade);
 
     float horizontal = FogRamp(viewDistance, cb_fogs[layer].cb_fFogStart,
         cb_fogs[layer].cb_fFogInvRange, max(0.0001, cb_fogs[layer].cb_fFogFalloff));

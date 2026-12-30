@@ -119,7 +119,7 @@ ClusterBounds BuildClusterBounds(uint depthSlice, uint2 cell)
     float2 nearMinimum = min(nearCorners.xy, nearCorners.zw);
     float2 nearMaximum = max(nearCorners.xy, nearCorners.zw);
     minimumXY = min(nearMinimum, farMinimum);
-    maximumXY = max(nearMaximum, farMaximum);
+    maximumXY = max(farMaximum, nearMaximum);
 #endif
 
     float3 minimum = float3(minimumXY, depth.x);

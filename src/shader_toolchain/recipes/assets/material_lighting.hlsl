@@ -63,7 +63,7 @@ float GlassFresnel(MaterialSurface surface, float3 view)
 #else
     float base = surface.gloss * 0.5 + 0.01;
 #endif
-    return lerp(base, 1.0, pow(grazing, 5.0));
+    return base + (1.0 - base) * pow(grazing, 5.0);
 }
 
 #endif
