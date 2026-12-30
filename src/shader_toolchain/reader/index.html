@@ -95,11 +95,24 @@
         <button id="context" aria-pressed="false" title="Show changes with three lines of context">Changes only</button>
         <button id="unified" aria-pressed="false" title="Stack the original and rebuilt lines">Unified</button>
         <button id="trace" title="Follow proof obligations through the SSA definitions" hidden>Trace SSA</button>
+        <button id="findDiff" aria-pressed="false" aria-controls="diffSearch" title="Find in both listings (Ctrl+F)">Find</button>
         <div class="hunks">
           <button id="previous" title="Previous change (Shift+F7)" aria-label="Previous change">↑</button>
           <span id="hunk" aria-live="polite"></span>
           <button id="next" title="Next change (F7)" aria-label="Next change">↓</button>
         </div>
+      </div>
+      <div id="diffSearch" hidden>
+        <input id="needle" type="search" placeholder="Find text or @DWORD" aria-label="Find text or @DWORD" spellcheck="false" autocomplete="off">
+        <select id="searchSide" aria-label="Search side">
+          <option value="both">Both</option>
+          <option value="original">Original</option>
+          <option value="rebuilt">Rebuilt</option>
+        </select>
+        <span id="hits" aria-live="polite"></span>
+        <button id="findPrevious" aria-label="Previous match" title="Previous match (Shift+Enter)">↑</button>
+        <button id="findNext" aria-label="Next match" title="Next match (Enter)">↓</button>
+        <button id="findClose" aria-label="Close search" title="Close search (Escape)">×</button>
       </div>
       <div id="diffHead" hidden><div id="before"></div><div id="after"></div></div>
       <div id="diffCode" tabindex="0" role="region" aria-label="Bytecode differences"></div>

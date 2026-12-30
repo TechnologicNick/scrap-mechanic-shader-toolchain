@@ -442,6 +442,13 @@ function draw() {
 }
 
 function hashState() {
+  const word = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(original|rebuilt)\/(\d+)$/i);
+  if (word) {
+    return {
+      row: shaders.get(word[1].toUpperCase()), tab: DIFF,
+      word: {side: word[2].toLowerCase(), offset: Number(word[3])},
+    };
+  }
   const match = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})(?:\/(shared|diff))?(?:\/(\d+))?(?:\/L(\d+))?$/i);
   if (!match) return {};
   const row = shaders.get(match[1].toUpperCase());
@@ -586,6 +593,19 @@ $("close").onclick = () => document.body.classList.remove("browsing");
 $("editor").onpointerdown = () => document.body.classList.remove("browsing");
 document.onkeydown = event => {
   if ($("evidence").open) return;
+  if (tab === DIFF && !$("diffBar").hidden) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      setSearch(true);
+      return;
+    }
+    if (event.key === "Escape" && !$("diffSearch").hidden) {
+      event.preventDefault();
+      $("findClose").click();
+      return;
+    }
+    if (event.target === $("needle")) return;
+  }
   if (tab === DIFF && event.key === "F7") {
     event.preventDefault();
     gotoChange(event.shiftKey ? -1 : 1);

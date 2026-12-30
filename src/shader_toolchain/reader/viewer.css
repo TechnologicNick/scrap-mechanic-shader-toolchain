@@ -188,6 +188,15 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .hunks { margin-left: auto; gap: 5px; font-variant-numeric: tabular-nums }
 #diffBar .hunks button { font: 16px/18px var(--mono); min-width: 32px }
 #hunk { min-width: 80px; text-align: center }
+#diffSearch {
+  display: flex; align-items: center; gap: 6px; background: var(--panel);
+  padding: 6px 12px; font-size: 12px; border-bottom: 1px solid var(--edge);
+}
+#needle { flex: 1; min-width: 80px; max-width: 470px; height: 28px }
+#searchSide { width: auto; height: 28px; padding: 0 4px }
+#hits { font-variant-numeric: tabular-nums; color: var(--soft); text-align: center }
+#diffSearch button { border: 1px solid #3b4655; padding: 2px 6px; font: 16px/21px var(--mono) }
+.diffRow > .hit { outline: 1px solid #ac8556; outline-offset: -1px; background-color: #efb25c22 }
 #diffHead { background: #15191f; border-bottom: 1px solid var(--edge); font-size: 12px }
 #diffHead > div { flex: 1; padding: 7px 18px; font-weight: 550 }
 #before { color: #f6aca5 }
@@ -206,19 +215,29 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .diffRow.focus { box-shadow: inset 3px 0 var(--gold); background: #ffffff0c }
 .diffRow code { flex: 1; min-width: 0; font: inherit }
 .gutter {
-  color: #8492a2; user-select: none; font-size: .9em; min-width: 5.3em; text-align: right;
+  color: #8492a2; user-select: none; font-size: .9em; min-width: 6.3em; text-align: right;
+  position: relative; white-space: nowrap;
   padding: 0 .85em 0 .3em; margin-right: .9em; border-right: 1px solid #ffffff0f;
   line-height: 1.82em;
 }
 .remove .gutter { color: #ffaba2 }
 .add .gutter { color: var(--green) }
+.gutter .word:hover { text-decoration: underline }
+.traceHere {
+  position: absolute; left: 0; top: 0; width: 1.45em; height: 100%; max-height: 2em;
+  font: inherit; color: var(--blue); opacity: .58;
+}
+.traceHere:hover, .diffRow:hover .traceHere { opacity: 1 }
+.traceHere:hover { background: #355279 }
+.traceSingle { margin-top: 12px }
 .diffRow mark { background-color: #962e37; color: white; border-radius: 2px }
 .add mark { background: #19653e }
 .blank { background: repeating-linear-gradient(-45deg, transparent 0 5px, #ffffff06 5px 7px) }
 .gap { display: block; width: 100%; padding: 4px; background: #1b2533; color: var(--blue); font-size: 12px; border-radius: 0 }
 .gap:hover { background: #223349 }
 .unified .diffRow { display: block }
-.unified .blank, .unified .equal > div + div { display: none }
+.unified .blank, .unified .equal:not(.preferRebuilt) > div + div,
+.unified .equal.preferRebuilt > div:first-child { display: none }
 .unified .diffRow > div + div { border: none }
 #evidence {
   background: var(--panel); color: var(--text); border: 1px solid #414c5b; border-radius: 10px;
@@ -279,7 +298,8 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   #code { font-size: 13px }
   #diffCode { font-size: 12px }
   #diffBar { padding: 6px 10px }
-  .gutter { min-width: 4.5em; padding-right: .5em; margin-right: .6em }
+  .gutter { min-width: 5.9em; padding-right: .5em; margin-right: .6em }
+  #diffSearch { flex-wrap: wrap; padding: 5px 8px; gap: 4px }
 }
 @media (max-width: 880px) {
   .mobile { display: block !important }
@@ -313,7 +333,8 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   #diffMode { max-width: 132px }
   #unified { display: none }
   .diffRow { display: block }
-  .diffRow .blank, .equal > div + div { display: none }
+  .diffRow .blank, .equal:not(.preferRebuilt) > div + div,
+  .equal.preferRebuilt > div:first-child { display: none }
   .diffRow > div + div { border: none }
   #proofInfo dl { grid-template-columns: 1fr auto }
   #downloads { padding: 8px 12px; gap: 4px }

@@ -42,7 +42,7 @@ function instructionRows(side, mode) {
       key: i ? raw : side.program + raw,
       op: i ? view.getUint32(4 * start, true) & 2047 : -1,
       text: i || mode === "words" ? text : text + "  // " + side.program + " · " + size / 4 + " DWORDs",
-      exact, raw, location, offset: start,
+      exact, raw, location, offset: start, end,
     };
   });
 }
@@ -147,8 +147,19 @@ function diffRow(pair, i, mode) {
       ? highlight(line.text, null, true, {}) : escapeCode(line.text);
     const prefix = changed ? (side ? "+" : "−") : "";
     const css = changed ? (side ? "add" : "remove") : "";
+    let number = prefix + line.line;
+    if (line.offset !== undefined && diffData) {
+      const key = (side ? "rebuilt/" : "original/") + line.offset;
+      const label = key.replace("/", " DWORD ");
+      number = '<a class="word" href="#' + current.id + '/diff/' + key + '" data-word="' + key
+        + '" tabindex="-1" title="Link to ' + label + '">' + number + '</a>';
+      if (diffGraph?.sites.has(key)) {
+        number = '<button class="traceHere" data-site="' + key + '" tabindex="-1"'
+          + ' title="Trace SSA at ' + label + '" aria-label="Trace SSA at ' + label + '">↗</button>' + number;
+      }
+    }
     return '<div class="' + css + '"><span class="gutter" title="'
-      + escapeCode(line.location || "").replaceAll('"', "&quot;") + '">' + prefix + line.line
+      + escapeCode(line.location || "").replaceAll('"', "&quot;") + '">' + number
       + '</span><code>' + html + '</code></div>';
   });
   return '<div class="diffRow ' + (changed ? "changed" : "equal") + '" data-index="' + i
@@ -179,7 +190,7 @@ function diffHTML(rows, mode, fold) {
   return html.join("");
 }
 
-let diffData, diffLines, starts, focusIndex;
+let diffData, diffLines, starts, focusIndex, diffGraph;
 const loadingDiffs = new Set();
 
 function diffError(message) {
@@ -188,6 +199,7 @@ function diffError(message) {
 }
 
 function requestDiff(row) {
+  setSearch(false);
   $("diffBar").hidden = $("diffHead").hidden = $("verdict").hidden = true;
   $("diffCode").textContent = "Loading DXBC comparison…";
   $("status").textContent = "Checking the saved export";
@@ -235,6 +247,7 @@ async function loadShaderDiff({id, gzip}) {
 
 function showDiff() {
   const {record, original, rebuilt} = diffData;
+  diffGraph = diffData.query ? traceGraph(diffData.query) : null;
   const status = verdicts[record.status];
   $("verdict").hidden = false;
   $("verdict").dataset.result = record.status;
@@ -258,6 +271,8 @@ function showDiff() {
   for (const tag of tags) chunk.add(new Option(tag + (record.changed_chunks.includes(tag) ? "  Δ" : ""), tag));
   if (tags.has(old)) chunk.value = old;
   renderDiff();
+  const {word} = hashState();
+  if (word) jumpToWord(word.side, word.offset, false);
 }
 
 function renderDiff(keepFocus = false) {
@@ -282,6 +297,7 @@ function renderDiff(keepFocus = false) {
   $("hunk").textContent = starts.length ? starts.length + (starts.length === 1 ? " change" : " changes") : "No changes";
   code.scrollTo(0, 0);
   if (focusIndex >= 0) gotoChange(0);
+  if (!$("diffSearch").hidden) refreshMatches();
 }
 
 function gotoChange(direction) {
@@ -292,14 +308,82 @@ function gotoChange(direction) {
   $("hunk").textContent = (focusIndex + 1) + " / " + starts.length;
 }
 
-function focusRow(index) {
+function focusRow(index, rebuilt = false) {
+  for (const gap of $("diffCode").querySelectorAll(".gap")) {
+    if (Number(gap.dataset.from) <= index && index < Number(gap.dataset.to)) gap.click();
+  }
   const target = $("diffCode").querySelector('[data-index="' + index + '"]');
-  $("diffCode").querySelector(".focus")?.classList.remove("focus");
+  for (const cell of $("diffCode").querySelectorAll(".hit")) cell.classList.remove("hit");
+  $("diffCode").querySelector(".focus")?.classList.remove("focus", "preferRebuilt");
   target.classList.add("focus");
+  target.classList.toggle("preferRebuilt", rebuilt);
   target.scrollIntoView({block: "center", inline: "nearest"});
 }
 
-function jumpToWord(side, offset) {
+// Search the aligned data, including lines currently folded out of the DOM.
+// Each aligned row is one hit even if the same token occurs on both sides.
+function searchRows(rows, text, side) {
+  const phrase = text.trim().toLowerCase();
+  if (!phrase) return [];
+  const address = phrase.match(/^@(\d+)$/);
+  const matches = [];
+  rows.forEach((pair, index) => {
+    const cells = [];
+    pair.forEach((line, column) => {
+      if (!line || (side === "original" && column) || (side === "rebuilt" && !column)) return;
+      const found = address
+        ? line.offset <= Number(address[1]) && Number(address[1]) < line.end
+        : line.text.toLowerCase().includes(phrase);
+      if (found) cells.push(column);
+    });
+    if (cells.length) matches.push({index, cells});
+  });
+  return matches;
+}
+
+let searchMatches = [], selectedMatch;
+
+function setSearch(open) {
+  $("diffSearch").hidden = !open;
+  $("findDiff").ariaPressed = String(open);
+  if (open) {
+    refreshMatches();
+    $("needle").focus();
+    $("needle").select();
+  } else {
+    for (const cell of $("diffCode").querySelectorAll(".hit")) cell.classList.remove("hit");
+    searchMatches = [];
+  }
+}
+
+function refreshMatches() {
+  const query = $("needle").value;
+  if (/^@\d+$/.test(query.trim()) && ["reflection", "container"].includes($("diffMode").value)) {
+    $("diffMode").value = "asm";
+    renderDiff();
+    return;
+  }
+  searchMatches = searchRows(diffLines, query, $("searchSide").value);
+  selectedMatch = 0;
+  $("findPrevious").disabled = $("findNext").disabled = searchMatches.length < 2;
+  $("hits").textContent = query.trim() ? "0 hits" : "";
+  for (const cell of $("diffCode").querySelectorAll(".hit")) cell.classList.remove("hit");
+  gotoMatch(0);
+}
+
+function gotoMatch(step) {
+  const count = searchMatches.length;
+  if (!count) return;
+  selectedMatch = (selectedMatch + step + count) % count;
+  const {index, cells} = searchMatches[selectedMatch];
+  focusRow(index, cells[0] === 1);
+  focusIndex = starts.findLastIndex(i => i <= index);
+  const row = $("diffCode").querySelector(".focus");
+  for (const column of cells) row.children[column].classList.add("hit");
+  $("hits").textContent = (selectedMatch + 1) + " / " + count;
+}
+
+function jumpToWord(side, offset, remember = true) {
   $("evidence").close();
   if (!["asm", "hex", "words"].includes($("diffMode").value)) {
     $("diffMode").value = "asm";
@@ -307,11 +391,12 @@ function jumpToWord(side, offset) {
   }
   const position = diffLines.findIndex(pair => pair[side === "original" ? 0 : 1]?.offset === offset);
   if (position < 0) return;
-  for (const gap of $("diffCode").querySelectorAll(".gap")) {
-    if (Number(gap.dataset.from) <= position && position < Number(gap.dataset.to)) gap.click();
+  const hash = "#" + current.id + "/diff/" + side + "/" + offset;
+  if (remember && location.hash !== hash) {
+    history.pushState(null, "", hash);
   }
   focusIndex = starts.findLastIndex(i => i <= position);
-  focusRow(position);
+  focusRow(position, side === "rebuilt");
   $("diffCode").focus({preventScroll: true});
   $("hunk").textContent = side + " · DWORD " + offset;
 }
@@ -451,21 +536,24 @@ function showEvidence() {
     if (value) add("pre", name + "\n" + value, hashes);
   }
   add("p", "This evidence describes the files when the library was exported. Recompile after editing.");
+  const canReplay = rebuilt && ["dxbc-exact", "program-exact", "proved", "conditional"].includes(r.status);
+  if (canReplay) {
+    const instructions = add("details", "");
+    add("summary", "Recompile and verify the replay bundle", instructions);
+    add("p", "Run from the toolchain directory with the downloaded file. Use --corpus to check the original shader against your own cache.", instructions);
+    add("pre", "uv run --extra cvc5 sm-shaders replay " + current.id + "-evidence.json --cvc5 --corpus output", instructions);
+  }
   if ($("evidence").open) {
     panel.scrollTop = 0;
     return;
   }
   $("downloads").replaceChildren();
-  if (rebuilt && ["dxbc-exact", "program-exact", "proved", "conditional"].includes(r.status)) {
+  if (canReplay) {
     const snapshot = {
       record: r, input, query, original: {binary: original.binary}, rebuilt: {binary: rebuilt.binary},
     };
     if (floatLaws && r.status === "conditional") snapshot.fp32 = floatLaws;
     downloadFile("Replay bundle", "evidence.json", JSON.stringify(snapshot));
-    const instructions = add("details", "");
-    add("summary", "Recompile and verify the replay bundle", instructions);
-    add("p", "Run from the toolchain directory with the downloaded file. Use --corpus to check the original shader against your own cache.", instructions);
-    add("pre", "uv run --extra cvc5 sm-shaders replay " + current.id + "-evidence.json --cvc5 --corpus output", instructions);
   }
   if (query) downloadFile("SMT-LIB", "query.smt2", query);
   if (diffData.witness) downloadFile("Witness", "witness.smt2", diffData.witness);
@@ -502,8 +590,35 @@ function initDiff() {
     if (focusIndex >= 0) gotoChange(0);
   };
   $("diffMode").onchange = $("chunk").onchange = () => renderDiff();
+  $("findDiff").onclick = () => setSearch($("diffSearch").hidden);
+  $("needle").oninput = $("searchSide").onchange = refreshMatches;
+  $("needle").onkeydown = event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      gotoMatch(event.shiftKey ? -1 : 1);
+    }
+  };
+  $("findPrevious").onclick = () => gotoMatch(-1);
+  $("findNext").onclick = () => gotoMatch(1);
+  $("findClose").onclick = () => {
+    setSearch(false);
+    $("diffCode").focus({preventScroll: true});
+  };
   $("diffCode").onpointerdown = () => document.body.classList.remove("browsing");
   $("diffCode").onclick = e => {
+    const site = e.target.closest(".traceHere")?.dataset.site;
+    if (site) {
+      showEvidence();
+      showTrace("", site);
+      return;
+    }
+    const word = e.target.closest(".word")?.dataset.word;
+    if (word && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      const [side, offset] = word.split("/");
+      jumpToWord(side, Number(offset));
+      return;
+    }
     const gap = e.target.closest(".gap");
     if (!gap) return;
     let html = "";

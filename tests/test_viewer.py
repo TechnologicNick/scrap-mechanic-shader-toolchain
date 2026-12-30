@@ -239,7 +239,8 @@ def test_reader_traces_a_real_obligation_and_premise_to_both_token_streams():
         "original": _side(a, compiler), "rebuilt": _side(b, compiler), "query": evidence.smt2,
     }) + r""";
 const assert = require("node:assert/strict");
-const {goals, premises, values} = traceGraph(data.query);
+const graph = traceGraph(data.query);
+const {goals, premises, values} = graph;
 assert.equal(premises.length, 1);
 assert.equal(premises[0].op, "mul");
 assert.equal(premises[0].equality, "(= (f_mul $input_v0.x $input_v0.y) (f_mul $input_v0.y $input_v0.x))");
@@ -250,9 +251,22 @@ for (const [i, side] of ["original", "rebuilt"].entries()) {
   const {site, expression} = values.get(goals[0].names[i]);
   assert.equal(site.side, side);
   const index = data[side].offsets.indexOf(site.offset);
+  const here = traceSite(graph, side + "/" + site.offset);
+  assert.deepEqual(here.definitions[0].names, [goals[0].names[i]]);
+  assert.deepEqual(here.goals, [goals[0]]);
+  assert.deepEqual(here.premises, [premises[0]]);
   assert.match(data[side].listing[index][0], /mul /);
   assert.equal(expression, "(f_mul $input_v0.y $input_v0.x)");
 }
+const check = traceGraph(`; original DWORD 2
+(define-fun v1 () W (bvneg #x00000000))
+; original DWORD 5
+(define-fun v10 () W (bvneg #x00000001))
+; join
+(define-fun v11 () W (bvor v10 #x00000002))
+  (distinct v11 v10) ; other
+  (distinct v1 v11) ; mine`);
+assert.deepEqual(traceSite(check, "original/2").goals.map(v => v.label), ["mine"]);
 """
     subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
 
@@ -271,6 +285,10 @@ const side = last => ({
 for (const mode of ["asm", "hex", "words"]) {
   const rows = displayRows(side(0), side(1), mode, "");
   assert.deepEqual(changes(rows), [1]);
+  assert.deepEqual(searchRows(rows, "3F800001", "both"), [{index: 1, cells: [1]}]);
+  assert.deepEqual(searchRows(rows, "3f800001", "original"), []);
+  assert.deepEqual(searchRows(rows, "@3", "both"), [{index: 1, cells: [0, 1]}]);
+  assert.deepEqual(searchRows(rows, "@4", "rebuilt"), []);
   const html = diffHTML(rows, mode, true);
   assert(html.includes("<mark>"));
   assert(html.includes("3f800001"));

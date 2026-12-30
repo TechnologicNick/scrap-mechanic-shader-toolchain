@@ -26,7 +26,36 @@ function traceGraph(query) {
       });
     }
   }
-  return {values, goals, premises};
+  // An instruction may write several scalar lanes. Only the first live
+  // materialization of a shared expression has a recorded origin.
+  const sites = new Map();
+  for (const [name, node] of values) {
+    if (!node.site) continue;
+    const key = node.site.side + "/" + node.site.offset;
+    if (!sites.has(key)) sites.set(key, []);
+    sites.get(key).push(name);
+  }
+  return {values, goals, premises, sites};
+}
+
+function traceSite(graph, key) {
+  const defined = graph.sites.get(key) || [];
+  const dependent = new Set(defined);
+  // Every definition precedes its uses in the replayable query. Walk
+  // forward once, taking care to distinguish v1 from v10 and from literals.
+  for (const [name, node] of graph.values) {
+    if (dependent.has(name)) continue;
+    const pieces = node.expression.split(/[\s()]+/);
+    if (pieces.some(token => dependent.has(token))) dependent.add(name);
+  }
+  return {
+    definitions: defined.map(name => ({
+      names: [name], site: key,
+      label: name + " · " + graph.values.get(name).expression.slice(0, 84),
+    })),
+    goals: graph.goals.filter(row => row.names.some(name => dependent.has(name))),
+    premises: graph.premises.filter(row => row.names.some(name => dependent.has(name))),
+  };
 }
 
 function traceElement(parent, tag, text = "", cls = "") {
@@ -43,8 +72,8 @@ function traceChoice(parent, label) {
   return select;
 }
 
-function showTrace(op = "") {
-  const graph = traceGraph(diffData.query);
+function showTrace(op = "", site = "") {
+  const graph = diffGraph;
   const panel = $("proofInfo");
   panel.replaceChildren();
   $("evidenceTitle").textContent = "SSA trace";
@@ -62,6 +91,21 @@ function showTrace(op = "") {
   const next = traceElement(selections, "button", "↓");
   const detail = traceElement(panel, "div", "", "traceDetail");
   const groups = new Map([["goals", graph.goals]]);
+  if (site && graph.sites.has(site)) {
+    const here = traceSite(graph, site);
+    const label = site.replace("/", " · DWORD ");
+    for (const [key, title, rows] of [
+      ["site", "Definitions", here.definitions],
+      ["dependent", "Dependent checks", here.goals],
+      ["assumed", "Related FP premises", here.premises],
+    ]) {
+      if (!rows.length) continue;
+      kind.add(new Option(title + " · " + rows.length, key));
+      groups.set(key, rows);
+    }
+    $("evidenceTitle").textContent += " · " + label;
+    op = "site";
+  }
   kind.add(new Option("Obligations · " + graph.goals.length, "goals"));
   if (graph.premises.length) {
     kind.add(new Option("All FP premises · " + graph.premises.length, "all"));
@@ -125,7 +169,9 @@ function showTrace(op = "") {
       traceElement(detail, "p", "No matches for this filter.");
       return;
     }
-    if (row.equality) {
+    if (row.site) {
+      traceElement(detail, "p", "These definitions first appear at this instruction. Choose Dependent checks to see which proof obligations use them. A dependency can be masked by a branch.");
+    } else if (row.equality) {
       traceElement(detail, "p", "This premise swaps operands at " + row.names[1] +
         ". The earlier value " + row.names[0] + " suggested the order. The proof uses the equation below.");
       traceElement(detail, "code", row.equality, "traceLaw");
@@ -133,7 +179,7 @@ function showTrace(op = "") {
       traceElement(detail, "p", "The solver checks whether the two words can differ. The definitions include loop invariants and matched replies.");
     }
     traceElement(detail, "p", "Choose an operand to follow it. A DWORD link opens the first instruction that produced that definition.");
-    const columns = traceElement(detail, "div", "", "traceColumns");
+    const columns = traceElement(detail, "div", "", row.site ? "traceSingle" : "traceColumns");
     for (const name of row.names) definition(traceElement(columns, "div"), name);
   }
 
