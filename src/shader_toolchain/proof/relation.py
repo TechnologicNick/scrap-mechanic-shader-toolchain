@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
-from itertools import groupby
 
 from ..dataflow import ValueGraph
 from .terms import Carry, Event, Execution, Terms
@@ -29,7 +28,6 @@ class Problem:
     terms: Terms
     goals: list[Goal]
     substitutions: dict[int, int]
-    assumptions: list[str]
     loops: int
     states: int
     quad_calls: int
@@ -39,47 +37,6 @@ class Problem:
 
 def _shape(e: Event) -> tuple:
     return e.scope, e.kind, e.slot, len(e.args), len(e.response)
-
-
-def _by_slot(events: list[Event]) -> list[Event]:
-    # Only commute operations on distinct slots. Never cross a barrier,
-    # discard, loop entry, back edge or control transfer.
-    return [
-        event
-        for memory, group in groupby(events, key=lambda e: bool(e.slot))
-        for event in (sorted(group, key=lambda e: e.slot) if memory else group)
-    ]
-
-
-def _literal_reads(
-    terms: Terms, left: list[Event], right: list[Event],
-) -> tuple[list[Event], list[str]]:
-    """Propose a permutation only for contiguous literal loads from an
-    otherwise read-only slot. Pair guards and addresses in the proof too.
-    No barrier, control-flow event, write or other slot can be crossed.
-    """
-    writes = {e.slot for e in (*left, *right) if e.slot and not e.response}
-    changed = set()
-    result = right.copy()
-    offset = 0
-    for (slot, has_result), group in groupby(left, key=lambda e: (e.slot, bool(e.response))):
-        a = list(group)
-        end = offset + len(a)
-        b = right[offset:end]
-        if (
-            has_result and slot.startswith("u") and slot not in writes and len(a) > 1
-            and all(terms.nodes[arg][0].startswith("#x") for e in a + b for arg in e.args)
-        ):
-            keys = [(_shape(e), e.args) for e in a]
-            others = [(_shape(e), e.args) for e in b]
-            if keys != others and sorted(keys) == sorted(others):
-                by_key = defaultdict(list)
-                for key, event in reversed(list(zip(others, b, strict=True))):
-                    by_key[key].append(event)
-                result[offset:end] = [by_key[key].pop() for key in keys]
-                changed.add(slot)
-        offset = end
-    return result, [f"stable-reads-{slot}" for slot in sorted(changed)]
 
 
 def _uniform(t: Terms, node: int) -> bool:
@@ -117,16 +74,24 @@ def _quad_pairs(t: Terms, a: Execution, b: Execution) -> dict[str, str]:
             def order(x: Execution) -> list[str]:
                 return sorted(group, key=lambda k: tuple(ranks[v] for v in x.quads[k].args))
             pairs.update(zip(order(a), order(b), strict=True))
-    if any(x != y for x, y in pairs.items()):
+    # Distinct site kinds can change order even when every key maps to
+    # itself. A UAV read can also mediate a cycle between two pure sites.
+    # Include the ordered memory trace if either kind of reply is mixed in.
+    if list(pairs.values()) != list(b.quads) or (pairs and any(e.response for e in a.events)):
         graph = TopologicalSorter()
         for trace, mapping in ((a, {k: k for k in pairs}), (b, {v: k for k, v in pairs.items()})):
             owners = {
                 v: mapping[k] for k, words in trace.replies.items() for v in words.values()
             }
-            for key, event in trace.quads.items():
-                roots = [Goal(key, i, i) for i in (event.guard, *event.args)]
+            owners.update({v: n for n, event in enumerate(trace.events) for v in event.response})
+            events = [(mapping[k], e) for k, e in trace.quads.items()]
+            events.extend(enumerate(trace.events))
+            for key, event in events:
+                roots = [Goal(str(key), i, i) for i in (event.guard, *event.args)]
                 deps = [owners[i] for i in dependencies(t, roots, {}) if i in owners]
-                graph.add(mapping[key], *deps)
+                if isinstance(key, int) and key:
+                    deps.append(key - 1)
+                graph.add(key, *deps)
         try:
             graph.prepare()
         except CycleError as error:
@@ -136,20 +101,16 @@ def _quad_pairs(t: Terms, a: Execution, b: Execution) -> dict[str, str]:
 
 def _observations(
     terms: Terms, left: Execution, right: Execution, labels: dict[str, str],
-) -> tuple[list[Goal], list[str], dict[int, int]]:
+) -> tuple[list[Goal], dict[int, int]]:
     if left.loops != right.loops:
         raise Unsupported("different number of loops")
     if left.outputs.keys() != right.outputs.keys():
         raise Unsupported("different output lanes")
-    assumptions = []
+    # Even constant-address UAV reads can observe concurrent writes. Require
+    # every memory event in order, including across different resource slots.
     a, b = left.events, right.events
-    if list(map(_shape, a)) != list(map(_shape, b)):
-        a, b = _by_slot(a), _by_slot(b)
-        if list(map(_shape, a)) != list(map(_shape, b)):
-            raise Unsupported("different control flow or memory event sequence")
-        assumptions.append("independent-memory-slots")
-    b, stable = _literal_reads(terms, a, b)
-    assumptions.extend(stable)
+    if len(a) != len(b):
+        raise Unsupported(f"different event counts ({len(a)} vs {len(b)})")
     goals = [
         Goal(f"output {labels.get(key, key)}", value, right.outputs[key])
         for key, value in left.outputs.items()
@@ -182,7 +143,7 @@ def _observations(
         for c, word in right.replies[y].items():
             if c in left.replies[x]:
                 replies[word] = left.replies[x][c]
-    return goals, assumptions, replies
+    return goals, replies
 
 
 def dependencies(terms: Terms, goals: list[Goal], extra: dict[int, tuple[int, ...]]) -> list[int]:
@@ -301,11 +262,11 @@ def _induction(
 
 
 def relate(t: Terms, left: Execution, right: Execution, labels: dict[str, str]) -> Problem:
-    goals, assumptions, replies = _observations(t, left, right, labels)
+    goals, replies = _observations(t, left, right, labels)
     states = {**left.carries, **right.carries}
     hypotheses = _infer(t, goals, states, replies)
     _induction(t, goals, states, hypotheses)
     return Problem(
-        t, goals, {**hypotheses, **replies}, assumptions, left.loops, len(states), len(left.quads),
+        t, goals, {**hypotheses, **replies}, left.loops, len(states), len(left.quads),
         sum(bool(e.slot) or e.kind.startswith("sync") for e in left.events), len(labels),
     )

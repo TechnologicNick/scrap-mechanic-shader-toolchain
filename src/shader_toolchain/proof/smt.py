@@ -208,7 +208,6 @@ class Encoding:
         source = [
             "; SM5 translation validation. UNSAT proves all listed obligations.",
             "; Free words include every input, environment response and arbitrary loop state.",
-            *(f"; Requires {item}" for item in p.assumptions),
             *(f"; Requires symmetric {op}" for op in sorted(laws)),
             "(set-logic QF_UFBV)", "(define-sort W () (_ BitVec 32))",
             *(f"(declare-fun f_{op} ({' '.join(['W'] * n)}) W)" for op, n in functions.items()),

@@ -167,3 +167,28 @@ def test_memory_addresses_values_barriers_and_activation_are_observable():
     ]:
         b = c.compile(src.replace(*edit), "main", "cs_5_0")
         assert verify_bytecodes(a, b).record["status"] not in SUCCESS
+
+
+@pytest.mark.parametrize("first,second,tail,expected", [
+    ("a[0]=1;", "b[0]=2;", "", "unsupported"),
+    ("uint x=a[0];", "uint y=a[1];", "b[0]=x-y;", "inconclusive"),
+])
+def test_memory_order_is_required_even_between_slots_and_literal_addresses(first, second, tail, expected):
+    preamble = """
+    RWStructuredBuffer<uint> a : register(u0);
+    RWStructuredBuffer<uint> b : register(u1);
+    [numthreads(1,1,1)] void main() {
+    """
+    compiler = D3DCompiler()
+    a, b = [
+        compiler.compile(preamble + body + tail + "}", "main", "cs_5_0", skip_optimization=True)
+        for body in (first + second, second + first)
+    ]
+    assert verify_bytecodes(a, b).record["status"] == expected
+
+
+def test_crossed_dependencies_between_distinct_derivatives_are_rejected():
+    a = "return ddy_coarse(ddx_coarse(v.x));"
+    b = "return ddx_coarse(ddy_coarse(v.x));"
+    result = pair(a, b, "float").record
+    assert result["status"] == "unsupported" and "cyclic" in result["reason"]

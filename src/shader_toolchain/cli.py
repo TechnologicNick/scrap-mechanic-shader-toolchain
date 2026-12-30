@@ -157,7 +157,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     prove.add_argument(
         "--ordered-only", action="store_true",
-        help="require ordered floating-point operands and memory events without extra assumptions",
+        help="disable floating-point operand symmetry (memory order is always checked)",
     )
     prove.add_argument("--report", type=Path, help="write all results to a new JSON file")
     prove.add_argument(

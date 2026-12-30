@@ -97,7 +97,7 @@ def _discharge(
     problem: Problem, record: dict, timeout_ms: int, ordered_only: bool, keep_proof: bool,
 ) -> Evidence:
     query = _choose_query(Encoding(problem), ordered_only)
-    assumptions = [*problem.assumptions, *(f"symmetric-{law}" for law in query.laws)]
+    assumptions = [f"symmetric-{law}" for law in query.laws]
     smt2 = (
         f"; Original DXBC SHA256 {record['original_sha256']}\n"
         f"; Rebuilt DXBC SHA256 {record['rebuilt_sha256']}\n"
@@ -180,8 +180,6 @@ def verify_bytecodes(
         before = execute(terms, left, "original", labels)
         after = execute(terms, right, "rebuilt", labels)
         problem = relate(terms, before, after, labels)
-        if ordered_only and problem.assumptions:
-            raise Unsupported("event order requires " + ", ".join(problem.assumptions))
         evidence = _discharge(problem, record, timeout_ms, ordered_only, keep_proof)
         if cross_check and record["status"] in SUCCESS:
             try:

@@ -295,8 +295,6 @@ function gotoChange(direction) {
 }
 
 function explainLaw(name) {
-  if (name === "independent-memory-slots") return "The reordered memory slots are independent and do not alias.";
-  if (name.startsWith("stable-reads-")) return "No concurrent changes to " + name.slice(13) + " during reordered loads.";
   if (name.startsWith("symmetric-")) {
     const op = name.slice(10);
     const args = op === "mad" ? "the two factors" : "the operands";
