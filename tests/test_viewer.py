@@ -350,6 +350,13 @@ assert.notEqual(a.key, b.key);
 assert.match(a.location, /mul /);
 assert.equal(a.name, goals[0].names[0]);
 assert.equal(b.name, goals[0].names[1]);
+const refs = traceReferences(graph);
+assert.equal(refs.get(a.name), refs.get(b.name));
+const ordered = traceReferences(graph, true);
+assert.notEqual(ordered.get(a.name), ordered.get(b.name));
+const args = name => graph.values.get(name).expression.match(/\$input_[^\s()]+/g);
+assert.deepEqual(traceLinks(refs, args(a.name), args(b.name)), [[1,0],[1,0]]);
+assert.deepEqual(traceLinks(ordered, [a.name], [b.name]), [[],[]]);
 const scheduled = traceGraph(`; original DWORD 2
 (declare-const $phi_a W)
 (define-fun v1 () W (bvneg $phi_a))
@@ -368,6 +375,10 @@ assert.deepEqual(paired.map(([a,b]) => [a?.name,b?.name]), [
 ]);
 assert.notEqual(paired[3][1].id, paired[0][0].id);
 assert.equal(paired[2][0].key, paired[2][1].key);
+const matched = traceLinks(traceReferences(scheduled), ["v1","v2","v2"], ["v4","v8","v5"]);
+assert.deepEqual(matched, [[2,0,1],[1,2,0]]);
+assert.deepEqual(traceLinks(traceReferences(scheduled), ["v1"], ["v6"]), [[],[]]);
+assert.deepEqual(traceLinks(refs, ["$input_v0.x","$input_v0.x"], ["$input_v0.x"]), [[0],[0]]);
 """
     subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
 

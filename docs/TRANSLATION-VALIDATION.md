@@ -77,6 +77,13 @@ Start-Process .\build\library\index.html
    output, event, loop invariant or symmetry equation. The graphical alignment
    and expression IDs are navigation aids. The solver receives the complete
    ordered definitions in the SMT file.
+   With **Link operands** on, click a value on either side to follow the
+   matching operand through both definitions. A green source line shows
+   where FXC located the rebuilt instruction. Matching uses the saved
+   equations, including any explicit swap premises. Tracing a local check
+   only links structurally identical ordered subexpressions, so disabling
+   a rule cannot make a false match. Turn linking off to follow different
+   paths on the two sides.
 5. Click **Evidence → Check proof locally**. Toggle arithmetic rules off to
    see which obligations the browser can still prove. **None** restores
    every operand to its ordered definition. Open obligations appear first.

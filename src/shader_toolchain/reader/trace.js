@@ -47,6 +47,16 @@ function traceGraph(query) {
     if (!sites.has(key)) sites.set(key, []);
     sites.get(key).push(name);
   }
+  // Older exports put the oriented expression in a define-fun. Show the
+  // actual operand order even when following their definitions recursively.
+  for (const {names, equality} of premises) {
+    const node = values.get(names[1]);
+    const raw = /^\(= (\([^()]*\)) /.exec(equality);
+    if (node && raw && !node.oriented) {
+      node.oriented = node.expression;
+      node.expression = raw[1];
+    }
+  }
   return {values, goals, premises, sites};
 }
 
@@ -75,29 +85,54 @@ function traceSite(graph, key) {
 // recorded symmetry equation lets us pair a swap AND display the raw order.
 // This is a navigation aid only. The proof also covers guards, joins, effects
 // and loop steps, which need not have an individual instruction to display.
-function expressionRows(graph, data) {
-  const ids = new Map(), refs = new Map(), raw = new Map();
-  for (const {names, equality} of graph.premises) {
-    const first = /^\(= (\([^()]*\)) /.exec(equality);
-    if (first) raw.set(names[1], first[1]);
+function traceReferences(graph, ordered = false) {
+  const field = ordered ? "orderedRefs" : "refs";
+  if (graph[field]) return graph[field];
+  const ids = new Map(), refs = new Map();
+  for (const [name, node] of graph.values) {
+    if (name.startsWith("$")) continue;
+    const expr = (!ordered && node.oriented) || node.expression;
+    const normalized = expr.replace(/[^\s()]+/g, tok => refs.get(tok) || tok);
+    if (!ids.has(normalized)) ids.set(normalized, "e" + (ids.size + 1));
+    refs.set(name, ids.get(normalized));
   }
+  return graph[field] = refs;
+}
+
+// Pair the operands of *these two definitions*, not arbitrary uses in the
+// shader. Preserve separate occurrences in expressions such as mad(x,x,y).
+function traceLinks(refs, left, right) {
+  const key = name => refs.get(name) || name;
+  const available = new Map(), pairs = [[], []];
+  for (let j = right.length - 1; j >= 0; --j) {
+    const id = key(right[j]);
+    if (!available.has(id)) available.set(id, []);
+    available.get(id).push(j);
+  }
+  left.forEach((name, i) => {
+    const j = available.get(key(name))?.pop();
+    if (j === undefined) return;
+    pairs[0][i] = j;
+    pairs[1][j] = i;
+  });
+  return pairs;
+}
+
+function expressionRows(graph, data) {
+  const refs = traceReferences(graph);
   const bySide = {original: [], rebuilt: []};
   const locations = {};
   for (const side of Object.keys(bySide)) {
     locations[side] = new Map(data[side].offsets.map((offset, i) => [offset, i]));
   }
   const substitute = expr => expr.replace(/[^\s()]+/g, tok => refs.get(tok) || tok);
-  for (const [name, {expression, oriented, site}] of graph.values) {
-    if (name.startsWith("$")) continue;
-    const normalized = substitute(oriented || expression);
-    if (!ids.has(normalized)) ids.set(normalized, "e" + (ids.size + 1));
-    const id = ids.get(normalized);
-    refs.set(name, id);
-    if (!site) continue;
+  for (const [name, {expression, site}] of graph.values) {
+    if (!site || !refs.has(name)) continue;
+    const id = refs.get(name);
     const {side, offset} = site;
     const stream = data[side], i = locations[side].get(offset);
     const end = stream.offsets[i + 1] ?? stream.chunks[stream.program][1] / 4;
-    const text = id + " = " + (raw.has(name) ? substitute(raw.get(name)) : normalized);
+    const text = id + " = " + substitute(expression);
     const instruction = stream.listing[i]?.[0].trim();
     const location = name + " · DWORD " + offset + (instruction ? " · " + instruction : "");
     bySide[side].push({name, line: offset, offset, end, id, key: text, text, location});
@@ -204,14 +239,20 @@ function showTrace(op = "", site = "", selected = "", local = null) {
   }
   kind.value = groups.has(op) ? op : "goals";
   let matches;
+  let linked = true;
+  // A local experiment can disable arbitrary premises. Follow only
+  // structurally identical ordered subexpressions when tracing its result.
+  const ordered = Boolean(local && graph.premises.length);
+  const refs = traceReferences(graph, ordered);
 
   function definition(parent, name) {
     const node = graph.values.get(name);
     const head = traceElement(parent, "div", "", "traceSource");
-    traceElement(head, "strong", name);
+    const ref = !ordered && refs.get(name);
+    traceElement(head, "strong", ref ? name + " · " + ref : name);
     if (!node) {
       traceElement(head, "span", "Literal");
-      return;
+      return [];
     }
     if (node.site) {
       const {side, offset} = node.site;
@@ -231,10 +272,11 @@ function showTrace(op = "", site = "", selected = "", local = null) {
         }
         const line = diffData[side].listing[index];
         if (line) traceElement(parent, "code", line.at(-1).trim(), "traceAsm");
+        if (source) traceElement(parent, "code", source.text.trim(), "traceHlsl");
       } else traceElement(head, "span", label);
     }
     const expression = traceElement(parent, "code", "", "formula");
-    const child = traceElement(parent, "div");
+    const buttons = [];
     for (const piece of node.expression.split(/([^\s()]+)/)) {
       if (!graph.values.has(piece)) {
         expression.append(piece);
@@ -242,17 +284,45 @@ function showTrace(op = "", site = "", selected = "", local = null) {
       }
       const operand = traceElement(expression, "button", piece);
       operand.setAttribute("aria-expanded", "false");
+      buttons.push(operand);
+    }
+    return buttons;
+  }
+
+  function path(parents, names, depth = 1) {
+    const buttons = names.map((name, i) => {
+      const step = traceElement(parents[i], "div", "", "traceStep");
+      step.style.setProperty("--depth", depth);
+      return definition(step, name);
+    });
+    const children = parents.map(parent => traceElement(parent, "div", "", "tracePath"));
+    const paired = linked && names.length === 2;
+    const links = paired && traceLinks(refs, ...buttons.map(row => row.map(b => b.textContent)));
+    function clear(index) {
+      for (const button of buttons[index]) button.ariaExpanded = "false";
+      children[index].replaceChildren();
+    }
+    buttons.forEach((row, i) => row.forEach((operand, j) => {
+      const peer = paired && buttons[1 - i][links[i][j]];
+      if (peer) {
+        operand.title = "Follow with " + peer.textContent;
+        operand.onmouseenter = operand.onfocus = () => peer.classList.add("tracePeer");
+        operand.onmouseleave = operand.onblur = () => peer.classList.remove("tracePeer");
+      }
       operand.onclick = () => {
         const open = operand.ariaExpanded !== "true";
-        for (const b of expression.querySelectorAll("button")) b.ariaExpanded = "false";
-        child.replaceChildren();
-        if (open) {
-          operand.ariaExpanded = "true";
-          definition(child, piece);
-          child.scrollIntoView({block: "nearest"});
-        }
+        clear(i);
+        if (paired) clear(1 - i);
+        if (!open) return;
+        operand.ariaExpanded = "true";
+        if (peer) {
+          peer.ariaExpanded = "true";
+          const pair = i ? [peer, operand] : [operand, peer];
+          path(children, pair.map(b => b.textContent), depth + 1);
+        } else path([children[i]], [operand.textContent], depth + 1);
+        children[peer ? 1 : i].firstElementChild.scrollIntoView({block: "nearest"});
       };
-    }
+    }));
   }
 
   function display() {
@@ -279,9 +349,24 @@ function showTrace(op = "", site = "", selected = "", local = null) {
     } else {
       traceElement(detail, "p", "The solver checks whether the two words can differ. The definitions include loop invariants and matched replies.");
     }
-    traceElement(detail, "p", "Choose an operand to follow it. A DWORD link opens the first instruction that produced that definition.");
+    if (row.names.length === 2) {
+      const controls = traceElement(detail, "div", "", "traceLink");
+      const link = traceElement(controls, "button", "Link operands");
+      link.setAttribute("aria-pressed", String(linked));
+      link.onclick = () => {
+        linked = !linked;
+        display();
+        detail.querySelector(".traceLink button").focus({preventScroll: true});
+      };
+      const hint = !linked ? "Follow each side independently." : ordered ?
+        "Follow identical ordered expressions together. Disabled rules cannot link operands." :
+        "Follow matching expressions on both sides. IDs use the saved query" +
+          (graph.premises.length ? " including its FP premises." : ".");
+      traceElement(controls, "span", hint);
+    } else traceElement(detail, "p", "Choose an operand to follow it. A DWORD link opens its first instruction.");
     const columns = traceElement(detail, "div", "", row.site ? "traceSingle" : "traceColumns");
-    for (const name of row.names) definition(traceElement(columns, "div"), name);
+    columns.classList.toggle("linked", linked && row.names.length === 2);
+    path(row.names.map(() => traceElement(columns, "div", "", "tracePath")), row.names);
   }
 
   function populate() {
