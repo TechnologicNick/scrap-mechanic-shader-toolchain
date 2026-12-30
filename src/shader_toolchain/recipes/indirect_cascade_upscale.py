@@ -16,6 +16,7 @@ UPSCALE_PASSES = (
     "shadow_filter",
     "material_shadows",
     "indirect_upscale_spatial",
+    "indirect_upscale_sun",
     "indirect_upscale_temporal",
 )
 

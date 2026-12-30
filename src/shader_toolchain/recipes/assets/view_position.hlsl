@@ -8,12 +8,20 @@ float2 ViewPlane(float2 uv)
     return cb_vNearFarViewCorner.zw * (screen * 2.0 - 1.0);
 }
 
-float3 ReconstructViewPosition(float2 uv, float depth)
+// A perspective view scales XY with depth. An orthographic view
+// translates the view plane and only changes Z.
+float3 PositionAtDepth(float2 corner, float depth)
 {
-    float2 corner = ViewPlane(uv);
 #if ORTHO
-    return float3(corner + cb_vViewTranslate, -depth);
+    float3 position = float3(corner, -depth);
+    position.xy += cb_vViewTranslate;
+    return position;
 #else
     return float3(corner * depth, -depth);
 #endif
+}
+
+float3 ReconstructViewPosition(float2 uv, float depth)
+{
+    return PositionAtDepth(ViewPlane(uv), depth);
 }

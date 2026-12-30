@@ -11,7 +11,10 @@
 #if PS_AO || PS_SSS || PS_INDIRECT
 #define SM_UPSCALE_FILTER 1
 #endif
-#if SM_UPSCALE_FILTER || (PS_CASCADE && !PS_DISABLE_CASCADE_TEMPORAL)
+#if SM_UPSCALE_AO || (PS_CASCADE && !PS_DISABLE_CASCADE_TEMPORAL)
+#define SM_UPSCALE_VISIBILITY 1
+#endif
+#if SM_UPSCALE_FILTER || SM_UPSCALE_VISIBILITY
 #define SM_UPSCALE_HISTORY 1
 #endif
 
@@ -20,6 +23,6 @@ struct UpscaledLight
     float4 indirectAo;
     float4 shadows;
     float cascade;
-    float edge;
+    float shininess;
     float blocked;
 };

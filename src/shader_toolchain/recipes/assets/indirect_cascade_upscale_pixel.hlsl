@@ -14,77 +14,72 @@ struct UpscaleTargets
 #endif
 };
 
-#if PS_CASCADE
-float SunVisibility(float3 normal, float3 world, float depth)
-{
-    float cameraFade = 1.0 - depth * cb_vInverseCameraRange.x;
-    float shadow = CascadeVisibility(world, cameraFade);
-    float facing = dot(normal, -cb_vDirectionalLightDirectionView);
-    return saturate(smoothstep(-0.4, 0.2, facing) * shadow);
-}
-#endif
-
 UpscaledLight UpscaleLighting(uint2 pixel, float2 screenUv, float2 uv, float depth)
 {
     UpscaledLight light = (UpscaledLight)0;
     light.indirectAo.w = 1.0;
     light.cascade = 1.0;
-#if SM_UPSCALE_FILTER
 #if PS_INDIRECT
     FilterCross(pixel, depth, light);
-#else
+#elif SM_UPSCALE_FILTER
     if (depth < 499.9)
         FilterCross(pixel, depth, light);
 #endif
-#endif
 
-    float3 view = ReconstructViewPosition(screenUv, depth);
+    float2 corner = ViewPlane(screenUv);
+    float3 view = PositionAtDepth(corner, depth);
     float3 world = mul(viewToWorld, float4(view, 1)).xyz;
+
 #if PS_CASCADE
-    float3 normal = DecodeOctNormal(tNormal.Load(int3(pixel, 0)));
-#if PS_CASCADE_FROM_DEPTH
-    float deviceDepth = tDepth.Load(int3(pixel, 0));
-    float shadowDepth = cb_xViewToProjection._m23 / (cb_xViewToProjection._m22 + deviceDepth);
-    float3 shadowView = ReconstructViewPosition(screenUv, shadowDepth);
-    float3 shadowWorld = mul(viewToWorld, float4(shadowView, 1)).xyz;
-#else
-    float shadowDepth = depth;
-    float3 shadowWorld = world;
-#endif
+    SunReceiver receiver = ReadSunReceiver(pixel, corner, view, world, depth);
 #if PS_SSS
-    bool useSurface = shadowDepth < 499.9;
-#if PS_CASCADE_FROM_DEPTH
-    useSurface = useSurface && shadowDepth >= depth;
-#endif
-    // The packed path computes both components in a single vector MAD.
-#if PS_AO && !PS_INDIRECT
-    float2 coverage = float2(1.0 - light.shadows.x, light.shadows.x);
-#else
-    float2 coverage = lerp(float2(1.0, 0.0), float2(0.0, 1.0), light.shadows.x);
-#endif
-    coverage = useSurface ? coverage : float2(0.0, 1.0);
+    float2 coverage = SunCoverage(light.shadows.x, receiver.depth, depth);
     float transmission = coverage.y;
     light.blocked = coverage.x;
-    float visibility = 0.0;
-    if (transmission > 0.01)
-    {
-        visibility = SunVisibility(normal, shadowWorld, shadowDepth);
-        light.cascade = visibility;
-    }
+
+    // A fully blocked pixel skips the shadow map. Keep neutral cascade
+    // visibility for history and use zero sun for contact occlusion.
+    float2 sun = float2(1.0, 0.0);
+    [branch] if (transmission > 0.01)
+        sun = SunVisibility(receiver).xx;
+    light.cascade = sun.x;
 #if PS_AO
-    float amount = (saturate((shadowDepth - 4.0) * 0.001) * 0.25 + 0.075) * 0.5;
-    float influence = (1.0 - visibility) * amount + amount;
-    light.indirectAo.w -= (1.0 - min(transmission, visibility)) * influence;
+    light.indirectAo.w -= ContactOcclusion(transmission, sun.y, receiver.depth);
 #endif
 #else
-    if (dot(normal, cb_vDirectionalLightDirectionView) < 0.33)
-        light.cascade = SunVisibility(normal, shadowWorld, shadowDepth);
+    [branch] if (dot(receiver.normal, cb_vDirectionalLightDirectionView) < 0.33)
+        light.cascade = SunVisibility(receiver);
     else
         light.cascade = 0.0;
 #endif
 #endif
+
 #if SM_UPSCALE_HISTORY
-    ResolveHistory(uv, view, world, light);
+    float4 clip = mul(cb_xPrevWorldToViewProjection, float4(world, 1));
+    if (all(abs(clip.xy) < clip.w))
+    {
+        UpscaleHistory history = ReadUpscaleHistory(uv, clip, view, depth, light.shininess);
+#if SM_UPSCALE_VISIBILITY
+        float2 current = float2(light.indirectAo.w, light.cascade);
+        float2 weight = OcclusionWeights(history, current, depth);
+#endif
+#if PS_SSS
+        float shadowWeight = ScreenShadowWeight(history, light.blocked);
+        light.shadows = lerp(light.shadows, history.shadows, shadowWeight);
+#endif
+#if SM_UPSCALE_VISIBILITY
+        float2 resolved = lerp(current, history.occlusion, weight);
+#if SM_UPSCALE_AO
+        light.indirectAo.w = resolved.x;
+#endif
+#if !PS_DISABLE_CASCADE_TEMPORAL
+        light.cascade = resolved.y;
+#endif
+#endif
+#if PS_INDIRECT
+        light.indirectAo.xyz = ResolveIndirect(light.indirectAo.xyz, light.shininess, history);
+#endif
+    }
 #endif
 #if PS_CASCADE && PS_SSS
     light.cascade = min(light.shadows.x, light.cascade);
