@@ -34,6 +34,8 @@ def build_parser() -> argparse.ArgumentParser:
     check = commands.add_parser("check", help="incremental development checks for shared shaders")
     check.add_argument("modules", nargs="*", help="module names (default all)")
     check.add_argument("--corpus", type=Path, default=Path("output"))
+    check.add_argument("--assets-ref", metavar="COMMIT",
+                       help="overlay tracked HLSL asset edits relative to the corpus revision")
     check.add_argument("--shared", type=Path, help="compile a shared tree directly through FXC")
     check.add_argument("--selector", help="single shader key")
     check.add_argument("--cache", type=Path, default=Path("build/iteration.sqlite3"))

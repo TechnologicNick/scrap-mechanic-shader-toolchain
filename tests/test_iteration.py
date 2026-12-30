@@ -127,3 +127,35 @@ def test_device_cache_requires_the_same_driver_and_case_count(demo, tmp_path, mo
     passed = False
     assert evaluate(10)["failed"] == 1
     assert evaluate(10)["executed"] == 1
+
+
+def test_overlay_requires_complete_blocks_and_updates_every_consumer():
+    from shader_toolchain.asset_overlay import substitute
+
+    sources = {"first": "a\nx\nb\n", "second": "x\nxx\n", "third": "xx\n"}
+    changed = substitute(sources, {"a.hlsl": ("x\n", "y\n")})
+    assert changed == {"first": "a\ny\nb\n", "second": "y\nxx\n", "third": "xx\n"}
+    assert sources["second"] == "x\nxx\n"
+    with pytest.raises(ToolchainError, match="complete match"):
+        substitute(sources, {"a.hlsl": ("missing", "x")})
+    with pytest.raises(ToolchainError, match="overlapping"):
+        substitute(sources, {"a": ("x", "y"), "b": ("a\nx", "z")})
+
+
+def test_asset_preview_does_not_touch_the_corpus(demo, tmp_path, monkeypatch):
+    from shader_toolchain import asset_overlay
+
+    entry = demo / "semantic/demo.hlsl"
+    original = entry.read_bytes()
+    source = entry.read_text()
+    old = source[source.index("#ifdef"):source.index("#endif") + 6]
+    assets = tmp_path / asset_overlay.ASSETS
+    assets.mkdir(parents=True)
+    (assets / "demo.hlsl").write_text(old.replace("p.y * p.x", "p.y + p.x"))
+    monkeypatch.setattr(asset_overlay, "repository_root", lambda: tmp_path)
+    monkeypatch.setattr(asset_overlay, "baseline", lambda commit: {"demo.hlsl": old})
+    with asset_overlay.overlay(demo, "fixture") as folder:
+        result = check(demo, tmp_path / "cache.db", semantic=folder, jobs=1)
+        assert result["summary"]["unresolved"] == 1
+        assert folder != demo / "semantic"
+    assert entry.read_bytes() == original

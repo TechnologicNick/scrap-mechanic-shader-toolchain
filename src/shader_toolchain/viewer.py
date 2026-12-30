@@ -153,6 +153,7 @@ def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
     cross_check: bool = False, fp32: bool = False,
     probe_device: str | None = None, development=None, cached_diff=None,
+    semantic: Path | None = None,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
     assets = files("shader_toolchain").joinpath("reader")
@@ -188,10 +189,11 @@ def write_viewer(
         sources, jobs=min(jobs, len(rows)), cross_check=cross_check,
     )
     with closing(stream) as results:
-        return _publish(corpus, root, originals, groups, results, laws, cached_diff)
+        return _publish(corpus, root, originals, groups, results, laws, cached_diff, semantic)
 
 
-def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None, cached_diff=None) -> dict:
+def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None,
+             cached_diff=None, semantic=None) -> dict:
     data = root / "_reader"
     compiler = D3DCompiler()
     reflector = ShaderReflector()
@@ -202,7 +204,7 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
         module = _Module()
         shared = []
         if originals[variants[0]["selector"]].get("semantic_module_kind") == "shared":
-            shared = _shared_sources(module, SharedModule.read(corpus / "semantic", name), variants)
+            shared = _shared_sources(module, SharedModule.read(semantic or corpus / "semantic", name), variants)
         for column, row in enumerate(variants):
             selector = row["selector"]
             item = next(results)

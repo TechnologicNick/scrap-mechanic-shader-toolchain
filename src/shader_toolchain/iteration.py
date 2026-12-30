@@ -142,7 +142,7 @@ def _bodies(module, rows, direct):
 
 def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector=None,
           quick=None, strict=False, ordered_only=False, timeout_ms=5000, jobs=4, pool=None,
-          preview=None, device=None, cases=64):
+          preview=None, device=None, cases=64, semantic=None):
     """Reuse a row only after checking its full dependency snapshot and original bytes."""
     start = time.perf_counter()
     if cases < 1:
@@ -150,7 +150,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
     if jobs < 1 or timeout_ms < 1 or (quick is not None and quick < 1):
         raise ToolchainError("jobs, quick limit and timeout must be positive")
     corpus = corpus.resolve()
-    root = shared.resolve() if shared else corpus / "semantic"
+    root = shared.resolve() if shared else semantic or corpus / "semantic"
     if preview and shared:
         raise ToolchainError("--preview uses the specialized semantic corpus")
     if selector:
@@ -166,7 +166,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
     results = []
     pending = deque()
     owned = None
-    scope = key(str(corpus), str(root), options)
+    scope = key(str(corpus), str(shared), options)
     total = 0
     selected = []
 
@@ -230,14 +230,14 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
             if not pool and jobs > 1 and len(selected) > 1:
                 owned = pool = ProcessPoolExecutor(max_workers=jobs)
             results = render(preview, corpus, store, path, versions, options, records,
-                             selected, pool, jobs, stats)
+                             selected, pool, jobs, stats, root)
             for record in results:
                 store.write("failure", key(scope, record["selector"]), record["status"] not in SUCCESS)
         if device and results:
             from .iteration_devices import test_devices
 
             devices = test_devices(store, corpus, {"shaders": records}, results, versions,
-                                   device, cases, shared, preview)
+                                   device, cases, shared, preview, semantic)
     finally:
         if owned:
             owned.shutdown(cancel_futures=True)
@@ -247,7 +247,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
     results.sort(key=lambda r: r["selector"])
     summary = summarize(results)
     summary.update(eligible=total, sampled=len(results) < total, strict=strict,
-                   ordered_only=ordered_only, source="shared" if shared else "semantic",
+                   ordered_only=ordered_only, source="shared" if shared else "assets" if semantic else "semantic",
                    work=dict(stats), seconds=round(time.perf_counter() - start, 3))
     if device:
         summary["devices"] = devices
@@ -268,6 +268,12 @@ def run(args):
         from .proof.crosscheck import require_cvc5
         require_cvc5()
 
+    from .asset_overlay import ASSETS, overlay, resolve_commit
+    from .reconstruct import repository_root
+
+    commit = resolve_commit(args.assets_ref) if args.assets_ref else None
+    if commit and args.shared:
+        raise ToolchainError("choose either --assets-ref or --shared")
     live = None
     if args.preview and args.shared:
         raise ToolchainError("--preview uses the specialized semantic corpus")
@@ -283,6 +289,8 @@ def run(args):
         if manifest.is_file():
             snapshot[str(manifest)] = manifest.stat().st_mtime_ns
         pending = [args.shared or args.corpus / "semantic", args.corpus / "dxbc"]
+        if commit:
+            pending.append(repository_root() / ASSETS)
         while pending:
             try:
                 # On Windows directory enumeration already carries the timestamps.
@@ -303,11 +311,16 @@ def run(args):
             before = stamp() if args.watch else None
             try:
                 preview = live.next() if live else args.preview
-                result = check(args.corpus, args.cache, modules=args.modules, shared=args.shared,
-                               selector=args.selector, quick=args.quick, strict=args.strict,
-                               ordered_only=args.ordered_only, timeout_ms=args.timeout_ms,
-                               jobs=args.jobs, pool=pool, preview=preview,
-                               device=args.device, cases=args.cases)
+                with (overlay(args.corpus, commit) if commit else nullcontext()) as semantic:
+                    result = check(
+                        args.corpus, args.cache, modules=args.modules, shared=args.shared,
+                        selector=args.selector, quick=args.quick, strict=args.strict,
+                        ordered_only=args.ordered_only, timeout_ms=args.timeout_ms,
+                        jobs=args.jobs, pool=pool, preview=preview, semantic=semantic,
+                        device=args.device, cases=args.cases,
+                    )
+                if commit:
+                    result["summary"]["assets_ref"] = commit
                 if live:
                     live.publish(preview)
                 if preview:

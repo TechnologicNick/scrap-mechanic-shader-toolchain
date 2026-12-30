@@ -17,13 +17,13 @@ from .reconstruct import ToolchainError
 from .viewer import write_viewer
 
 
-def _prepared(store, version, corpus, selected, root):
+def _prepared(store, version, semantic, selected, root):
     groups = defaultdict(list)
     for row in selected:
         groups[row["source_name"]].append(row)
     index = []
     for name, group in groups.items():
-        module = SharedModule.read(corpus / "semantic", name)
+        module = SharedModule.read(semantic, name)
         snapshot = key(version, digest(module.expanded.encode()))
         hits, missing, keys = {}, [], {}
         for row in group:
@@ -45,7 +45,7 @@ def _prepared(store, version, corpus, selected, root):
     return index
 
 
-def render(destination, corpus, store, path, versions, options, records, selected, pool, jobs, stats):
+def render(destination, corpus, store, path, versions, options, records, selected, pool, jobs, stats, semantic):
     """Check the exact files the viewer will offer for download."""
     destination = destination.resolve()
     if destination.exists() or destination.is_relative_to(corpus):
@@ -89,8 +89,8 @@ def render(destination, corpus, store, path, versions, options, records, selecte
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         root = Path(temp) / "library"
-        index = _prepared(store, versions, corpus, selected, root)
-        write_viewer(corpus, root, records, index, development=compare, cached_diff=diff)
+        index = _prepared(store, versions, semantic, selected, root)
+        write_viewer(corpus, root, records, index, development=compare, cached_diff=diff, semantic=semantic)
         publish_new(root, destination)
     return rows
 

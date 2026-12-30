@@ -33,7 +33,7 @@ def _identity(harness: Path, warp: bool) -> dict:
     return info
 
 
-def test_devices(store, corpus, manifest, rows, versions, device, cases, shared, preview):
+def test_devices(store, corpus, manifest, rows, versions, device, cases, shared, preview, semantic):
     harness = repository_root() / "build/gpu_diff/sm-gpu-diff.exe"
     if not harness.is_file():
         raise ToolchainError("run scripts/build-gpu-harness.ps1 to enable device checks")
@@ -71,6 +71,9 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
                     )}
                 elif shared:
                     expanded = {selector: SharedModule.read(shared, module).compiler_source(shader["defines"])}
+                elif semantic:
+                    from .iteration import _bodies
+                    expanded = _bodies(SharedModule.read(semantic, module), [shader], False)
                 report = fuzz_semantic_shader(
                     corpus, source_name=module, pixel_selector=selector, cases=cases, seed=SEED,
                     harness=harness, warp=name == "warp", bitwise=True, verify_corpus=False,
