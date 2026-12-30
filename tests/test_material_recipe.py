@@ -53,7 +53,7 @@ void commonPS() {{ unusable(); }}
     for record in records:
         body = variants[record["selector"]]
         assert "unusable" not in body and "#if" not in body
-        assert ("PartPlacement(" in body) == (record["stage"] == "vertex")
+        assert ("float4x4 placement =" in body) == (record["stage"] == "vertex")
         assert ("commonPS(" in body) == (record["stage"] == "pixel")
         blobs.append(compiler.compile_variant(body, record))
 

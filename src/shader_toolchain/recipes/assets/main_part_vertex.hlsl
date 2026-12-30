@@ -43,25 +43,6 @@ struct PartVertex
     uint4 instance : INSTANCE_DATA;
 };
 
-float4x4 PartPlacement(PartVertex vertex)
-{
-#if VS_FULL_TRANSFORM
-    return float4x4(vertex.rowX, vertex.rowY, vertex.rowZ, float4(0.0, 0.0, 0.0, 1.0));
-#else
-    // Each orientation nibble selects one of six quarter-unit axes.
-    static const float3 axes[6] = {
-        float3(0.0, 0.0, -0.25), float3(0.0, -0.25, 0.0), float3(-0.25, 0.0, 0.0),
-        float3(0.25, 0.0, 0.0), float3(0.0, 0.25, 0.0), float3(0.0, 0.0, 0.25)
-    };
-    float3 right = axes[vertex.grid.w & 15];
-    float3 up = axes[(vertex.grid.w >> 4) & 15];
-    float3 forward = normalize(cross(up, right)) * 0.25;
-    float3 origin = float3(vertex.grid.xyz) * 0.125;
-    return transpose(float4x4(float4(right, 0.0), float4(forward, 0.0),
-                              float4(up, 0.0), float4(origin, 1.0)));
-#endif
-}
-
 #if VS_WAVE
 float PartScale(float4x4 placement)
 {
@@ -102,43 +83,50 @@ float2 PartUv(PartVertex vertex, float4x4 placement, float3 worldPosition, float
 #endif
 
 #if TRANSFER_OBJECT_TANGENT
-float3 ObjectTangent(float4x4 placement, float3 normal)
+float3 ObjectTangent(float4x4 placement, float3 worldNormal)
 {
     float3 right = normalize(mul((float3x3)placement, float3(1.0, 0.0, 0.0)));
     float3 forward = normalize(mul((float3x3)placement, float3(0.0, 1.0, 0.0)));
-    float3 worldNormal = mul((float3x3)placement, normal);
     float alignment = abs(dot(worldNormal, forward));
     float3 direction = lerp(forward, right, alignment);
-#if VS_SKIP_OPTIMIZATION
-    // Keep Y before X in the unoptimized dot products. The order controls
-    // which product the driver can fuse with the addition.
-    float3 rotated = direction.y * worldToView._m01_m11_m21 + direction.x * worldToView._m00_m10_m20;
-    return normalize(rotated + direction.z * worldToView._m02_m12_m22);
-#else
     return normalize(mul((float3x3)worldToView, direction));
-#endif
 }
 #endif
 
 MaterialVaryings mainVS(PartVertex vertex)
 {
     MaterialVaryings result;
-    float4x4 placement = PartPlacement(vertex);
+    static const float4 bottom = float4(0.0, 0.0, 0.0, 1.0);
+#if VS_FULL_TRANSFORM
+    float4x4 placement = float4x4(vertex.rowX, vertex.rowY, vertex.rowZ, bottom);
+#else
+    // Each orientation nibble selects one of six quarter-unit axes.
+    static const float3 axes[6] = {
+        float3(0.0, 0.0, -0.25), float3(0.0, -0.25, 0.0), float3(-0.25, 0.0, 0.0),
+        float3(0.25, 0.0, 0.0), float3(0.0, 0.25, 0.0), float3(0.0, 0.0, 0.25)
+    };
+    float3 right = axes[vertex.grid.w & 15u];
+    float3 up = axes[(vertex.grid.w >> 4u) & 15u];
+    float3 forward = normalize(cross(up, right)) * 0.25;
+    float3 gridOrigin = float3(vertex.grid.xyz) * 0.125;
+    float4x4 placement = float4x4(
+        right.x, forward.x, up.x, gridOrigin.x,
+        right.y, forward.y, up.y, gridOrigin.y,
+        right.z, forward.z, up.z, gridOrigin.z,
+        bottom);
+#endif
+
+#if TRANSFER_COLOR && !VS_PICKING_BUFFER
+    result.color = UnpackPaint(vertex.instance.x);
+#endif
 #if !VS_FULL_TRANSFORM || VS_TRANSFORM_BUFFER || VS_PICKING_BUFFER
     uint parent = vertex.instance.y & 1023u;
 #endif
-#if TRANSFER_COLOR
-#if VS_PICKING_BUFFER
-    result.color = PickingColor(parent);
-#else
-    result.color = UnpackPaint(vertex.instance.x);
-#endif
-#endif
 #if VS_SKIP_OPTIMIZATION
     // The unoptimized skinning path extracts the high half before masking.
-    uint upper = (vertex.instance.y >> 16) & 65535u;
+    uint upper = (vertex.instance.y >> 16u) & 65535u;
     uint meshIndex = upper & 16383u;
-    float shakeWeight = float(upper >> 10) * (1.0 / 63.0);
+    float shakeWeight = float(upper >> 10u) * (1.0 / 63.0);
 #else
     float shakeWeight = float(vertex.instance.y >> 26) * (1.0 / 63.0);
 #endif
@@ -155,8 +143,7 @@ MaterialVaryings mainVS(PartVertex vertex)
 #if TRANSFER_TANGENTS
     // The tangent frame belongs to the rest mesh, before the normal morphs.
     float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
-    float handedness = bool(vertex.tangent.w) ? 1.0 : -1.0;
-    float3 bitangent = cross(restNormal, tangent) * handedness;
+    float3 bitangent = cross(restNormal, tangent) * (bool(vertex.tangent.w) ? 1.0 : -1.0);
 #endif
     float3 normal = restNormal;
 
@@ -183,35 +170,54 @@ MaterialVaryings mainVS(PartVertex vertex)
     float laserOffset;
     position = DisplaceLaser(position, normal, vertex.uv.y, laserOffset);
 #endif
-#if VS_SKEL_ANIM
-#if VS_SKIP_OPTIMIZATION
-    uint4 bones = vertex.indices + (meshIndex & 1023u);
+#if VS_SKEL_ANIM && VS_SKIP_OPTIMIZATION
+    // One matrix fetch per bone feeds the position and the entire tangent frame.
+    // The unoptimized program accumulates four explicit MADs starting at zero.
+    uint boneBase = meshIndex & 1023u;
+    float3 skinnedPosition = 0.0;
+    float3 skinnedNormal = 0.0;
+#if TRANSFER_TANGENTS
+    float4 normalZxy = float4(normal.zxy, 0.0);
+    float3 skinnedTangent = 0.0;
+    float3 skinnedBitangent = 0.0;
+#endif
+    [unroll] for (uint i = 0; i < 4; ++i)
+    {
+        float3x4 bone = (float3x4)xBones[boneBase + vertex.indices[i]];
+        float weight = vertex.weights[i];
+        skinnedPosition = mad(mul(bone, float4(position, 1.0)), weight, skinnedPosition);
+#if TRANSFER_TANGENTS
+        // The normal dots retain the cross product's ZXY order. Reordering
+        // both sides of a dot can change the rounding of its partial sums.
+        float3 posed = float3(dot(bone[0].zxyw, normalZxy), dot(bone[1].zxyw, normalZxy),
+                              dot(bone[2].zxyw, normalZxy));
+        skinnedNormal = mad(posed, weight, skinnedNormal);
+        skinnedTangent = mad(mul(bone, float4(tangent, 0.0)), weight, skinnedTangent);
+        skinnedBitangent = mad(mul(bone, float4(bitangent, 0.0)), weight, skinnedBitangent);
 #else
+        skinnedNormal = mad(mul(bone, float4(normal, 0.0)), weight, skinnedNormal);
+#endif
+    }
+    position = skinnedPosition;
+    normal = skinnedNormal;
+#if TRANSFER_TANGENTS
+    tangent = skinnedTangent;
+    bitangent = skinnedBitangent;
+#endif
+#elif VS_SKEL_ANIM
     uint boneBase = (vertex.instance.y >> 16) & 1023u;
     uint4 bones = vertex.indices + boneBase;
-#endif
     position = SkinVertex(float4(position, 1.0), bones, vertex.weights);
+    normal = SkinVertex(float4(normal, 0.0), bones, vertex.weights);
 #if TRANSFER_TANGENTS
-    normal = SkinVertex(float4(normal, 0.0), bones, vertex.weights, true);
     tangent = SkinVertex(float4(tangent, 0.0), bones, vertex.weights);
     bitangent = SkinVertex(float4(bitangent, 0.0), bones, vertex.weights);
-#else
-    normal = SkinVertex(float4(normal, 0.0), bones, vertex.weights);
 #endif
 #endif
 
 #if TRANSFER_NORMAL
     float3x3 viewBasis = (float3x3)mul(worldToView, placement);
-    result.normal = normalize(mul(viewBasis, normal));
-#if TRANSFER_TANGENTS
-    result.tangent = normalize(mul(viewBasis, tangent));
-    result.bitangent = normalize(mul(viewBasis, bitangent));
 #endif
-#endif
-#if TRANSFER_OBJECT_TANGENT
-    result.objectTangent = ObjectTangent(placement, normal);
-#endif
-
     float3 worldPosition = mul(placement, float4(position, 1.0)).xyz + cb_vShake * shakeWeight;
     float4 viewPosition = mul(worldToView, float4(worldPosition, 1.0));
     result.position = mul(cb_xViewToProjection, viewPosition);
@@ -221,16 +227,26 @@ MaterialVaryings mainVS(PartVertex vertex)
 #if TRANSFER_WORLD_POSITION
     result.worldPosition = worldPosition;
 #endif
-#if PARALLAX_PLANE || DISCARD_BEHIND_CENTER
-    float3 origin = placement._m03_m13_m23;
-#if VS_SKIP_OPTIMIZATION
-    // Preserve all four products of the homogeneous transform in /Od.
-    float3 plane = origin.y * worldToView._m01_m11_m21 + origin.x * worldToView._m00_m10_m20;
-    plane += origin.z * worldToView._m02_m12_m22;
-    result.planeOrigin = float4(plane + 1.0 * worldToView._m03_m13_m23, 0.0);
-#else
-    result.planeOrigin = float4(mul(worldToView, float4(origin, 1.0)).xyz, 0.0);
+
+#if TRANSFER_OBJECT_TANGENT
+    float3 worldNormal = mul((float3x3)placement, normal);
 #endif
+#if TRANSFER_NORMAL
+    result.normal = normalize(mul(viewBasis, normal));
+#if TRANSFER_TANGENTS
+    result.tangent = normalize(mul(viewBasis, tangent));
+    result.bitangent = normalize(mul(viewBasis, bitangent));
+#endif
+#endif
+#if TRANSFER_SCREEN_UV
+    result.screen = ProjectScreenUv(result.position);
+#endif
+#if TRANSFER_OBJECT_TANGENT
+    result.objectTangent = ObjectTangent(placement, worldNormal);
+#endif
+#if PARALLAX_PLANE || DISCARD_BEHIND_CENTER
+    float3 origin = float3(placement[0].w, placement[1].w, placement[2].w);
+    result.planeOrigin = float4(mul(worldToView, float4(origin, 1.0)).xyz, 0.0);
 #endif
 
 #if TRANSFER_UV0
@@ -256,6 +272,9 @@ MaterialVaryings mainVS(PartVertex vertex)
     result.occlusion = 1.0 - result.occlusion;
 #endif
 #endif
+#if TRANSFER_COLOR && VS_PICKING_BUFFER
+    result.color = PickingColor(parent);
+#endif
 #if TRANSFER_COLOR && VS_LASER_DISPLACEMENT
     result.color.rgb += LaserEmission(position);
 #endif
@@ -275,9 +294,6 @@ MaterialVaryings mainVS(PartVertex vertex)
 #else
     result.laserOffset = 0.0;
 #endif
-#endif
-#if TRANSFER_SCREEN_UV
-    result.screen = ProjectScreenUv(result.position);
 #endif
 #if TRANSFER_FOG_COLOR
     result.fog = MaterialFog(worldPosition.z, length(viewPosition.xyz));

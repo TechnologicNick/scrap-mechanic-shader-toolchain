@@ -3,8 +3,8 @@
 float4 UnpackPaint(uint rgba)
 {
 #if VS_SKIP_OPTIMIZATION
-    float4 bytes = float4((rgba >> 24) & 255, (rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255);
-    return bytes / 255.0;
+    return float4(((rgba >> 24) & 255u) / 255.0, ((rgba >> 16) & 255u) / 255.0,
+                  ((rgba >> 8) & 255u) / 255.0, (rgba & 255u) / 255.0);
 #else
     float4 paint;
     paint.r = (rgba >> 24) / 255.0;

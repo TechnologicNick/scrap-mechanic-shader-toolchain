@@ -23,37 +23,13 @@ float3 PushBackFace(float3 view, float3 normal, float distance = 0.0002)
 #if VS_SKEL_ANIM
 // Blend transformed values so position includes the four translations while
 // tangent-frame vectors only see the bone basis. The weights are already scaled.
-float3 SkinVertex(float4 local, uint4 bones, float4 weights, bool tangentFrameNormal = false)
+float3 SkinVertex(float4 local, uint4 bones, float4 weights)
 {
-#if VS_SKIP_OPTIMIZATION
-    // The unoptimized permutations use four row dot products per component
-    // with an explicit multiply-add for each influence, starting at zero.
-    float3 blended = 0.0;
-    [unroll] for (uint i = 0; i < 4; ++i)
-    {
-        float4x4 bone = xBones[bones[i]];
-        // Normals used in the cross product retain zxy order in these dots.
-        // Keeping both operands in that order preserves the rounded sum.
-        float3 posed;
-        if (tangentFrameNormal)
-        {
-            posed = float3(dot(bone[0].zxyw, local.zxyw), dot(bone[1].zxyw, local.zxyw),
-                           dot(bone[2].zxyw, local.zxyw));
-        }
-        else
-        {
-            posed = float3(dot(bone[0], local), dot(bone[1], local), dot(bone[2], local));
-        }
-        blended = mad(posed, weights[i], blended);
-    }
-    return blended;
-#else
     float3 a = mul(xBones[bones.x], local).xyz;
     float3 b = mul(xBones[bones.y], local).xyz;
     float3 c = mul(xBones[bones.z], local).xyz;
     float3 d = mul(xBones[bones.w], local).xyz;
     return a * weights.x + b * weights.y + c * weights.z + d * weights.w;
-#endif
 }
 #endif
 
