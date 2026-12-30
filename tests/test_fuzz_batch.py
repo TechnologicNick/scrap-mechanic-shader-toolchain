@@ -74,13 +74,19 @@ def test_empty_batch_cannot_report_success(tmp_path, monkeypatch) -> None:
     ("--restore-order", "zero-values", False),
 ])
 def test_batch_requires_proof_for_the_actual_tested_bytes(tmp_path, monkeypatch, flag, status, ok):
+    source = tmp_path / "semantic/demo.hlsl"
+    source.parent.mkdir()
+    source.write_text("// SM_SHARED_MODULE 1\n// demo\n")
     row = {
         "stage": "pixel", "source_name": "demo", "selector": "SM_SHADER_0000000000000001",
-        "semantic_hlsl_path": "semantic/demo.hlsl", "dxbc_sha256": "original",
+        "semantic_hlsl_path": "semantic/demo.hlsl", "dxbc_sha256": "original", "defines": [],
     }
-    (tmp_path / "manifest.json").write_text(json.dumps({"shaders": [row]}))
+    other = {**row, "selector": "SM_SHADER_0000000000000002", "defines": ["SECOND"]}
+    (tmp_path / "manifest.json").write_text(json.dumps({"shaders": [row, other]}))
 
     def compare(*args, **kwargs):
+        assert list(kwargs["expanded_sources"]) == [row["selector"]]
+        assert "demo" in kwargs["expanded_sources"][row["selector"]]
         assert kwargs["prove"] == (flag == "--prove")
         assert kwargs["restore_order"] == (flag == "--restore-order")
         count = 0 if status == "zero-values" else 8
@@ -98,7 +104,7 @@ def test_batch_requires_proof_for_the_actual_tested_bytes(tmp_path, monkeypatch,
 
     monkeypatch.setattr(gpu_fuzz, "fuzz_semantic_shader", compare)
     target = tmp_path / "results.json"
-    monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(tmp_path), "demo", flag, "--bitwise",
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(tmp_path), "demo", flag, "--bitwise", "--count", "1",
                                       "--report", str(target)])
     assert runpy.run_path(str(SCRIPT))["main"]() == (0 if ok else 2)
     item, = json.loads(target.read_bytes())
