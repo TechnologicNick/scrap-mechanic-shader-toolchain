@@ -145,8 +145,19 @@ MaterialVaryings mainVS(PartVertex vertex)
 #if !VS_FULL_TRANSFORM || VS_TRANSFORM_BUFFER
     placement = mul(transformArray[parent], placement);
 #endif
+#if VS_POSE_0_ANIM || TRANSFER_CUTOFF
+    // The low half of W doubles as the third pose weight and dissolve cutoff.
+    float3 weights = float3(vertex.instance.z & 65535u, vertex.instance.z >> 16, vertex.instance.w & 65535u)
+                   * (1.0 / 65535.0);
+#endif
     float3 position = vertex.position;
     float3 restNormal = mad(vertex.normal, 2.0, -1.0);
+#if TRANSFER_TANGENTS
+    // The tangent frame belongs to the rest mesh, before the normal morphs.
+    float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
+    float handedness = bool(vertex.tangent.w) ? 1.0 : -1.0;
+    float3 bitangent = cross(restNormal, tangent) * handedness;
+#endif
     float3 normal = restNormal;
 
 #if VS_WAVE
@@ -157,8 +168,6 @@ MaterialVaryings mainVS(PartVertex vertex)
 
 #if VS_POSE_0_ANIM
     // Each morph target stores the whole pose. All deltas use the rest pose.
-    float3 weights = float3(vertex.instance.z & 65535u, vertex.instance.z >> 16, vertex.instance.w & 65535u)
-                   * (1.0 / 65535.0);
     position += (vertex.posePosition0 - vertex.position) * weights.x;
     normal += (vertex.poseNormal0 * 2.0 - 1.0 - restNormal) * weights.x;
 #if VS_POSE_1_ANIM
@@ -173,12 +182,6 @@ MaterialVaryings mainVS(PartVertex vertex)
 #if VS_LASER_DISPLACEMENT
     float laserOffset;
     position = DisplaceLaser(position, normal, vertex.uv.y, laserOffset);
-#endif
-#if TRANSFER_TANGENTS
-    float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
-    float handedness = vertex.tangent.w != 0.0 ? 1.0 : -1.0;
-    // The normal can morph, but the tangent frame comes from the rest mesh.
-    float3 bitangent = cross(restNormal, tangent) * handedness;
 #endif
 #if VS_SKEL_ANIM
 #if VS_SKIP_OPTIMIZATION
@@ -261,7 +264,7 @@ MaterialVaryings mainVS(PartVertex vertex)
     result.accentColor = cb_arrPaintPalette[paint / 4][paint % 4];
 #endif
 #if TRANSFER_CUTOFF
-    result.cutoff = float(vertex.instance.w & 65535u) * (1.0 / 65535.0);
+    result.cutoff = weights.z;
 #endif
 #if TRANSFER_LASER_MASK
     result.laserMask = vertex.color.r;

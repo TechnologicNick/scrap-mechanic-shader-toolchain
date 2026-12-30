@@ -1,6 +1,5 @@
-// RGBA runs high to low, including picking IDs. Decode the high byte with
-// a shift and the other three with a mask. Keeping the two scales separate
-// preserves the rounded paint before FXC blends it with another color.
+// RGBA runs high to low, including picking IDs. The middle two bytes
+// share a bit-field extraction. Alpha is the unshifted low byte.
 float4 UnpackPaint(uint rgba)
 {
 #if VS_SKIP_OPTIMIZATION
@@ -9,7 +8,8 @@ float4 UnpackPaint(uint rgba)
 #else
     float4 paint;
     paint.r = (rgba >> 24) / 255.0;
-    paint.gba = float3((rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255) / 255.0;
+    paint.gb = float2((rgba >> 16) & 255, (rgba >> 8) & 255) / 255.0;
+    paint.a = (rgba & 255) / 255.0;
     return paint;
 #endif
 }

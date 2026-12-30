@@ -42,7 +42,7 @@ MaterialVaryings mainVS(CharacterVertex vertex)
 #endif
 #if TRANSFER_TANGENTS
     float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
-    float handedness = vertex.tangent.w != 0.0 ? 1.0 : -1.0;
+    float handedness = bool(vertex.tangent.w) ? 1.0 : -1.0;
     float3 bitangent = cross(restNormal, tangent) * handedness;
 #endif
 #if VS_SKEL_ANIM
