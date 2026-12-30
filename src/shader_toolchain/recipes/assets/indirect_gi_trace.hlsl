@@ -101,7 +101,7 @@ GiSearch StartGiSearch(IndirectSurface surface, GiHistory history, GiSample cent
 #endif
     float radius = lerp(0.25, maxRadius, 1.0 - FourthPower(1.0 - depth * GI_DEPTH_SCALE));
     float range = lerp(radius, reflectionRange, specular);
-    search.maxDistance = max(radius, range);
+    search.maxDistance = max(range, radius);
     search.invRange = rcp(range);
 
     float projectedRadius = radius * cb_settings.fProjectionScale;

@@ -31,7 +31,7 @@ float3 NormalizeBounce(IndirectSurface surface, GiSample center, GiTrace trace, 
     float dim = max(0.0, 1.0 - trace.brightness * 0.5);
     float scale = max(0.45, gain - dim * gain);
     scale = lerp(scale, 0.0, shiny);
-    scale = max(scale, max(trace.brightness, 0.5) * (1.0 / 16.0));
+    scale = max(max(trace.brightness, 0.5) * (1.0 / 16.0), scale);
     scale = min(specular * 24.0 + 8.0, scale);
     float3 bounced = trace.count != 0.0 ? sum / (scale * trace.count) : 0.0;
     float threshold = 16.0 / (specular * -7.5 + 8.0);
@@ -104,7 +104,7 @@ ScreenBounce ResolveScreenGi(IndirectSurface surface, float materialTag, float s
         float stable = saturate((1.0 - abs(history.volatility)) + border);
         float strength = vignette * (agreement * (stable * (visibility * valid)));
         float base = materialTag >= 240.0 / 255.0 ? 0.0 : 1.0;
-        strength = max(strength, (base - search.farLimit) + 1.0);
+        strength = max((base - search.farLimit) + 1.0, strength);
         result.color = search.fade * (strength * bounce);
         result.probeWeight = 1.0 - saturate(search.fade * (density * FourthPower(proximity)));
 
