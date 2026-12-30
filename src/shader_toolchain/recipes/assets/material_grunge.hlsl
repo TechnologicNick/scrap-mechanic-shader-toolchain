@@ -4,8 +4,8 @@
 float GrungeMask(float3 world)
 {
     float first = tGrunge1.Sample(LinearWrapWrap, world * cb_grunge.fSizeLayer1Rcp).r;
-    float second = tGrunge2.Sample(LinearWrapWrap, world * cb_grunge.fSizeLayer2Rcp).r;
     float height1 = first * cb_grunge.fOpacityLayer1;
+    float second = tGrunge2.Sample(LinearWrapWrap, world * cb_grunge.fSizeLayer2Rcp).r;
     float height2 = second * cb_grunge.fOpacityLayer2;
     float threshold = max(height1, height2) - cb_grunge.fHeightFactor;
     float weight1 = max(0.0, height1 - threshold);

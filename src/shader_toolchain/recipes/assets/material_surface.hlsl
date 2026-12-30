@@ -249,9 +249,6 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #endif
 #if SM_GRUNGE
     float mask = GrungeMask(input.worldPosition);
-    float2 response = GrungeResponse(float2(surface.specular, surface.gloss), mask);
-    surface.specular = response.x;
-    surface.gloss = response.y;
 #if PS_GRUNGE_COLOR_ADD
     surface.albedo = lerp(surface.albedo, cb_grunge.vColor, mask);
 #else
@@ -262,8 +259,13 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #if TRANSFER_OCCLUSION
     occlusion *= input.occlusion;
 #endif
-    surface.albedo *= occlusion;
+#else
+    float occlusion = 1.0;
 #endif
+    float2 response = GrungeResponse(float2(surface.specular, surface.gloss), mask);
+    surface.specular = response.x;
+    surface.gloss = response.y;
+    surface.albedo *= occlusion;
 #elif TRANSFER_OCCLUSION && !PS_MATERIAL_FOILAGED
     surface.albedo *= input.occlusion;
 #endif
