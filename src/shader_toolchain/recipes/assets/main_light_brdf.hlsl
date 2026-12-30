@@ -141,7 +141,7 @@ float3 ShadeProfileLight(DeferredSurface surface, LightSample light)
         float lobe = HairLobe(surface, light, index);
         float strength = brightness * compensation + 1.0;
         narrow = lobe * (intensity * strength) * surface.specularScale;
-        float transmission = brightnessLoss * grazingSquared;
+        float transmission = grazingSquared * brightnessLoss;
         transmission = saturate(transmission * cb_profiles.arrHair[index].fTranslucency);
         diffuse += (albedo * light.rawColor) * (transmission * saturate(light.intensity));
         broad = StandardLobe(surface, alignment, intensity);

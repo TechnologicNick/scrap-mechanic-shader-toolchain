@@ -107,6 +107,46 @@ uint main(nointerpolation uint2 voxel : TEXCOORD) : SV_Target {
     assert record["status"] in {"proved", "program-exact", "dxbc-exact"}
 
 
+def test_seven_tap_filter_reduces_the_four_comparison_quads_in_rows() -> None:
+    declarations = """
+Texture2DArray<float4> cascades : register(t5);
+SamplerComparisonState shadows : register(s12);
+"""
+    entry = """
+float main(float4 at : TEXCOORD0, float2 f : TEXCOORD1) : SV_Target {
+    return FilterShadowSeven(cascades, shadows, at.xyz, at.w, f);
+}
+"""
+    # A scalar reference for the outer and inner row pairs.
+    # GatherCmp returns the upper pair in wz and the lower pair in xy.
+    reference = """
+float main(float4 at : TEXCOORD0, float2 f : TEXCOORD1) : SV_Target {
+    float4 a = cascades.GatherCmp(shadows, at.xyz, at.w, int2(-1, -1));
+    float4 b = cascades.GatherCmp(shadows, at.xyz, at.w, int2( 1, -1));
+    float4 c = cascades.GatherCmp(shadows, at.xyz, at.w, int2(-1,  1));
+    float4 d = cascades.GatherCmp(shadows, at.xyz, at.w, int2( 1,  1));
+    float x = f.x, y = f.y, u = 1 - x, v = 1 - y;
+    float l = 0.5 - x * 0.5, m = x * -0.5 + 1, r = 0.5 + x * 0.5;
+    float4 sums;
+    sums.x = v * (a.w * l + a.z * m) + v * (b.w * r + b.z * x * 0.5);
+    sums.y = y * (a.x * l + a.y * m) + y * (b.x * r + b.y * x * 0.5);
+    sums.x += v * (c.w * l + m * c.z);
+    sums.y += y * (c.x * l + m * c.y);
+    sums.x += v * (d.w * r + d.z * x * 0.5);
+    sums.y += y * (d.x * r + d.y * x * 0.5);
+    sums.z = v * (a.x * u + a.y) + v * (b.y * x + b.x);
+    sums.w = y * (c.w * u + c.z) + y * (d.z * x + d.w);
+    return dot(sums, 1.0);
+}
+"""
+    body = specialize_features(asset("shadow_filter.hlsl"), {"test": []})["test"]
+    compiler = D3DCompiler()
+    before = compiler.compile(declarations + reference, "main", "ps_5_0")
+    after = compiler.compile(declarations + body + entry, "main", "ps_5_0")
+    record = verify_bytecodes(before, after, ordered_only=True).record
+    assert record["status"] in {"proved", "program-exact", "dxbc-exact"}
+
+
 @pytest.mark.parametrize(("quality", "limit"), [("MEDIUM", 12), ("HIGH", 24)])
 def test_spot_shadow_selects_between_nine_quads_and_a_single_compare(quality, limit):
     source = """

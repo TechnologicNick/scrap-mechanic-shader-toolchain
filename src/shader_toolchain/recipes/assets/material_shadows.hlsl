@@ -74,14 +74,16 @@ CascadeProjection ProjectCascade(float3 world, uint layer, uint fallback)
 
 uint SelectCascade(float3 world, out float3 coordinate, out float2 edge)
 {
+    // A hit in the nearest layer skips the other three projections.
+    // Once outside it, evaluate the distant layers together.
     CascadeProjection p = ProjectCascade(world, 0, 4);
-    if (!p.inside)
+    [branch] if (!p.inside)
     {
         p = ProjectCascade(world, 1, p.layer);
-        if (!p.inside)
+        [flatten] if (!p.inside)
         {
             p = ProjectCascade(world, 2, p.layer);
-            if (!p.inside)
+            [flatten] if (!p.inside)
                 p = ProjectCascade(world, 3, p.layer);
         }
     }
@@ -95,7 +97,7 @@ uint SelectCascade(float3 world, out float3 coordinate, out float2 edge)
 #if SM_CASCADES || VS_SHADOWS
 float FilterCascade(float3 coordinate, uint layer, float cameraFade)
 {
-    float bias = (2.0 * float(layer) + 1.0) * cameraFade;
+    float bias = cameraFade * (2.0 * float(layer) + 1.0);
     float reference = coordinate.z + bias * 0.00006;
     float2 texel = cb_vCascadeSize * coordinate.xy + 0.5;
     float2 base = floor(texel);
@@ -113,17 +115,18 @@ float FilterCascade(float3 coordinate, uint layer, float cameraFade)
 #endif
 
 #if SM_CASCADES
-float CascadeVisibility(float3 world, float viewZ)
+float CascadeVisibility(float3 world, float cameraFade)
 {
     float3 coordinate;
     float2 edge;
     uint layer = SelectCascade(world, coordinate, edge);
     if (layer > 3) return 1.0;
 
-    float cameraFade = 1.0 + viewZ * cb_vInverseCameraRange.x;
-    float border = max(edge.x, edge.y);
-    float boundary = 1.0 - max(1.0 - coordinate.z * cb_vCascadeSplits[layer], border + border);
+    // Fade at the nearer of the projected XY border and the depth split.
     float width = 0.11 * (float(layer) + 1.0);
+    float border = max(edge.x, edge.y);
+    float extent = border + border;
+    float boundary = 1.0 - max(extent, 1.0 - coordinate.z * cb_vCascadeSplits[layer]);
     float visibility = FilterCascade(coordinate, layer, cameraFade);
     if (boundary < width)
     {
@@ -147,7 +150,8 @@ float TransparentVisibility(float3 world, float viewZ, float nDotL)
     if (cb_fTransparentUseCascade != 0.0)
     {
         float fade = min(1.0, (abs(nDotL) + 0.4) * (1.0 / 0.6));
-        visibility = fade * fade * (3.0 + -2.0 * fade) * CascadeVisibility(world, viewZ);
+        float cameraFade = 1.0 + viewZ * cb_vInverseCameraRange.x;
+        visibility = fade * fade * (3.0 + -2.0 * fade) * CascadeVisibility(world, cameraFade);
     }
     return saturate(visibility - CloudShadow(world));
 }

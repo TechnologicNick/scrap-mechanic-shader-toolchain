@@ -17,7 +17,8 @@ struct UpscaleTargets
 #if PS_CASCADE
 float SunVisibility(float3 normal, float3 world, float depth)
 {
-    float shadow = CascadeVisibility(world, -depth);
+    float cameraFade = 1.0 - depth * cb_vInverseCameraRange.x;
+    float shadow = CascadeVisibility(world, cameraFade);
     float facing = dot(normal, -cb_vDirectionalLightDirectionView);
     return saturate(smoothstep(-0.4, 0.2, facing) * shadow);
 }

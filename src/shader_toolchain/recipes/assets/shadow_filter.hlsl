@@ -119,20 +119,33 @@ float FilterShadowQuads(float2 f, ShadowTap tap)
 float FilterShadowSeven(Texture2DArray<float4> cascades, SamplerComparisonState shadowSampler,
                         float3 uv, float reference, float2 f)
 {
+    // The top two quads seed the outer ring. Keep the two rows separate
+    // until the final dot product to preserve the reduction order.
     float4 nw = cascades.GatherCmp(shadowSampler, uv, reference, int2(-1, -1));
-    float4 ne = cascades.GatherCmp(shadowSampler, uv, reference, int2( 1, -1));
-    float4 sw = cascades.GatherCmp(shadowSampler, uv, reference, int2(-1,  1));
-    float4 se = cascades.GatherCmp(shadowSampler, uv, reference, int2( 1,  1));
-
-    float2 rows = float2(1.0 - f.y, f.y);
+    float invY = 1.0 - f.y;
+    float invX = 1.0 - f.x;
     float3 shoulder;
     shoulder.x = 0.5 - f.x * 0.5;
     shoulder.yz = float2(-0.5, 0.5) * f.x + float2(1.0, 0.5);
-    float2 outer = rows * (ne.wx * shoulder.z + ne.zy * f.x * 0.5);
-    AccumulateRows(outer, (nw.wx * shoulder.x + nw.zy * shoulder.y), f.y);
-    AccumulateRows(outer, (sw.wx * shoulder.x + sw.zy * shoulder.y), f.y);
-    AccumulateRows(outer, (se.wx * shoulder.z + se.zy * f.x * 0.5), f.y);
-    float2 inner = rows * (float2(ne.y, se.z) * f.x + float2(ne.x, se.w));
-    AccumulateRows(inner, (float2(nw.x, sw.w) * (1.0 - f.x) + float2(nw.y, sw.z)), f.y);
+    float2 west = nw.wx * shoulder.x + nw.zy * shoulder.y;
+
+    float4 ne = cascades.GatherCmp(shadowSampler, uv, reference, int2( 1, -1));
+    float2 east = ne.wx * shoulder.z + ne.zy * f.x * 0.5;
+    float2 outer;
+    outer.x = invY * west.x + invY * east.x;
+    outer.y = f.y * west.y + f.y * east.y;
+
+    // Each lower quad finishes its side of the inner ring.
+    float4 sw = cascades.GatherCmp(shadowSampler, uv, reference, int2(-1,  1));
+    AccumulateRows(outer, sw.wx * shoulder.x + shoulder.y * sw.zy, f.y);
+    float2 left;
+    left.x = nw.x * invX + nw.y;
+    left.y = sw.w * invX + sw.z;
+
+    float4 se = cascades.GatherCmp(shadowSampler, uv, reference, int2( 1,  1));
+    AccumulateRows(outer, se.wx * shoulder.z + se.zy * f.x * 0.5, f.y);
+    float2 inner;
+    inner.x = invY * left.x + invY * (ne.y * f.x + ne.x);
+    inner.y = f.y * left.y + f.y * (se.z * f.x + se.w);
     return dot(float4(outer, inner), 1.0);
 }

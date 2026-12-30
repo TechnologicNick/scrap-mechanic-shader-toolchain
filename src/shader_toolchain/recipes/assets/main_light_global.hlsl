@@ -29,10 +29,10 @@ float3 DirectionalLight(DeferredSurface surface)
 #elif PS_TEMPORAL_AO_CASCADE
     float shadow = surface.sunVisibility;
 #else
-    float cascade = CascadeVisibility(surface.worldPosition, -surface.linearDepth);
-    float fade = saturate((facing + 0.4) * (1.0 / 0.6));
+    float cascade = CascadeVisibility(surface.worldPosition, 1.0 - surface.cameraRange);
+    float fade = smoothstep(-0.4, 0.2, facing);
     // The cascade and foliage paths each evaluate the cloud ray in the shipped shader.
-    float shadow = saturate(cascade * (fade * fade * (fade * -2.0 + 3.0)) - CloudShadow(surface.worldPosition));
+    float shadow = saturate(cascade * fade - CloudShadow(surface.worldPosition));
 #endif
     float angle = SunAngle(facing);
     float diffuse = SunAngle(facing * shadow);

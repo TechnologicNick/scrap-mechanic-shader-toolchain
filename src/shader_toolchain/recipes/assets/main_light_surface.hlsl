@@ -40,11 +40,13 @@ float3 ReconstructViewPosition(float2 uv, float depth)
     float2 clip = uv * float2(1, -1) + float2(0, 1);
     clip = clip * 2.0 - 1.0;
 #if ORTHO
-    float2 position = cb_vNearFarViewCorner.zw * clip + cb_vViewTranslate;
+    float3 position;
+    position.z = -depth;
+    position.xy = cb_vNearFarViewCorner.zw * clip + cb_vViewTranslate;
 #else
-    float2 position = (cb_vNearFarViewCorner.zw * clip) * depth;
+    float3 position = float3((cb_vNearFarViewCorner.zw * clip) * depth, -depth);
 #endif
-    return float3(position, -depth);
+    return position;
 }
 
 float3 DecodeViewNormal(float2 encoded)
@@ -147,7 +149,7 @@ DeferredSurface ReadDeferredSurface(float2 uv)
     surface.viewDistance = length(surface.viewPosition);
     surface.worldPosition = mul(viewToWorld, float4(surface.viewPosition, 1)).xyz;
     surface.viewDirection = normalize(-surface.viewPosition);
-    surface.cameraRange = cb_vInverseCameraRange.x * surface.linearDepth;
+    surface.cameraRange = surface.linearDepth * cb_vInverseCameraRange.x;
     uint packed = (uint)(surface.material.w * 255.0 + 0.5);
     surface.profileIndex = (packed >> 3) & 31u;
     surface.profile = packed & 7u;
