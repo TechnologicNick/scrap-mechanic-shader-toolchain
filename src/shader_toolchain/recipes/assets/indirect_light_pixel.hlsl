@@ -87,8 +87,8 @@ IndirectSample PrepareIndirectSample(float2 screenUv, float2 scaledUv, uint2 pix
     result.gi.traceEnabled = depth < cb_hdr.fMaxDepth;
     float gloss = IndirectShininess(result.material.specular, result.material.roughness);
     result.gi.water = response.w == WATER_REFLECTION_TAG;
-    result.gi.response = GiMaterialResponse(gloss);
-    result.gi.spread = GiSpread(result.surface, result.gi.history, result.gi.response);
+    result.gi.response = GiMaterialResponse(gloss, depth);
+    result.gi.spread = GiSpread(result.gi.history, result.gi.response);
     result.surface.spatialNoise = result.surface.noise;
 #endif
 #if SM_INDIRECT_AO || PS_SSS_COUNT || SM_SCREEN_GI
@@ -133,6 +133,7 @@ IndirectLight mainPS(float4 position : SV_Position0, float2 uv : UV0, float2 scr
 #if SM_SCREEN_GI
     ScreenGi gi = lighting.gi;
 #endif
+    // x feeds the output alpha, y controls the screen-space bounce.
     float2 visibility = 1.0;
 #if SM_INDIRECT_AO
     if (lighting.near && lighting.lit)
@@ -165,7 +166,7 @@ IndirectLight mainPS(float4 position : SV_Position0, float2 uv : UV0, float2 scr
                                              visibility, light.hitCache);
     light.colorAo.rgb = environment.rgb;
 #endif
-    light.colorAo.a = visibility.y;
+    light.colorAo.a = visibility.x;
 #if PS_PROBE_GI && SM_INDIRECT_AO
     float distanceFade = 1.0 - saturate((surface.distance - 1.0) * 0.02);
     float probeAo = max(distanceFade, (1.0 - environment.w) * 0.8 + 0.2);

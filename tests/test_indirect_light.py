@@ -148,6 +148,7 @@ def test_all_policies_specialize_without_register_state_or_abi_sentinels(variant
         assert ("ReadSurfaceProbes(" in source) == ("PS_REFLECTION" in flags)
         assert ("ProbeIrradiance(" in source) == ("PS_PROBE_GI" in flags)
         assert ("ReprojectGi(" in source) == rays
+        assert ("HistoryResponse(" in source) == rays
         assert ("TraceScreenGi(" in source) == rays
         assert ("tSSGITemporal.GatherGreen(" in source) == ("PS_ULTRA" in flags)
         assert ("tSSR.Load(" in source) == ("PS_SSGI" in flags)
@@ -250,6 +251,20 @@ def test_horizon_products_follow_the_game_operand_order(variants):
     assert [a in roots for a, _ in products] == [
         True, False, False, True, True, True, True, False, False, True, False, False,
     ]
+
+
+@pytest.mark.parametrize("quality", ["PS_SSGI", "PS_ULTRA"])
+def test_gi_hit_cache_keeps_the_rounded_history_coefficients(variants, quality):
+    flags = frozenset({"PIXEL_SHADER", "PS_REFLECTION", "PS_PROBE_GI", quality,
+                       "PS_SSAO_QUALITY_LOW", "PS_SSS_COUNT=0"})
+    code = D3DCompiler().compile(variants[flags], "mainPS", "ps_5_0", release=True)
+    terms = Terms()
+    execute(terms, decode(parse(code)), "fxc", {"o1.x": "hitCache"})
+    # Both 0x3D8F5C28 and its successor print as 0.070000 in D3DDisassemble.
+    # The game subtracts the rounded endpoints, as in the AO upscaler.
+    slope = terms.word(0x3E0F5C28)
+    offsets = [args[2] for op, args in terms.nodes if op == "mad" and args[1] == slope]
+    assert offsets == [terms.word(0x3D8F5C28)]
 
 
 @pytest.mark.parametrize("quality", ["PS_SSGI", "PS_ULTRA"])

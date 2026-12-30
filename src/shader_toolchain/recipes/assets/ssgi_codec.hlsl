@@ -31,7 +31,7 @@ float3 DecodeCascadeIndirect(uint packedIndirect)
     float r = (orange * 2.0 + 1.0) - green * 2.0;
     float g = green * 2.0 + 1.0;
     float b = 1.0 + (-(green * 2.0) - orange * 2.0);
-    return max(0.0, float3(r, g, b) * luminance);
+    return max(float3(r, g, b) * luminance, 0.0);
 }
 
 float EncodeCascadeIndirect(float3 indirect)

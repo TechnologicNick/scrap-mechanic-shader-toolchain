@@ -16,6 +16,7 @@ float FourthPower(float x)
 // transition from diffuse bounce to a sharp reflection.
 struct GiResponse
 {
+    float depthFade;
     float gloss;
     float gloss4;
     float gloss8;
@@ -25,7 +26,7 @@ struct GiResponse
     float blur;
 };
 
-GiResponse GiMaterialResponse(float gloss)
+GiResponse GiMaterialResponse(float gloss, float depth)
 {
     GiResponse response;
     response.gloss = gloss;
@@ -37,6 +38,7 @@ GiResponse GiMaterialResponse(float gloss)
     response.coneWeight = 1.0 - diffuse2;
     response.specular = 1.0 - diffuse4;
     response.blur = min(1.0, gloss * 4.0);
+    response.depthFade = saturate(depth * 0.001);
     return response;
 }
 
@@ -70,13 +72,13 @@ GiHistory ReprojectGi(IndirectSurface surface)
     return history;
 }
 
-float GiSpread(IndirectSurface surface, GiHistory history, GiResponse response)
+float GiSpread(GiHistory history, GiResponse response)
 {
     float missing = (1.0 - history.hitCache) * response.diffuse;
 #if PS_CASCADE
     float spread = missing * 3.5 + 0.5;
 #else
-    float spread = missing * (2.5 - saturate(surface.depth * 0.001)) + 0.5;
+    float spread = missing * (2.5 - response.depthFade) + 0.5;
 #endif
     return lerp(spread, 1.0, max(response.gloss4, Square(history.volatility) * 0.125));
 }
@@ -94,8 +96,8 @@ struct ScreenGi
 struct GiSample
 {
     float3 color;
-    float3 position;
     float3 offset;
+    float3 position;
 };
 
 uint2 GiGridSize(uint mip)
@@ -129,14 +131,16 @@ GiSample GiCenter(float2 uv)
     return center;
 }
 
-GiSample SampleGi(float2 uv, uint mip, uint2 dimensions, float3 origin)
+// An off-screen tap has a fixed far offset, independent of the ray origin.
+float3 SampleGi(float2 uv, uint mip, uint2 dimensions, float3 origin,
+                out float3 color, out float3 offset)
 {
-    GiSample tap;
+    float3 position;
     if (all(uv <= 1.0) && all(uv >= 0.0))
     {
         float2 size = float2(dimensions);
         float2 encoded = tSSGITemporal.Load(int3(uint2(uv * size), mip));
-        tap.color = UnpackRadiance(encoded.x);
+        color = UnpackRadiance(encoded.x);
         float scale = cb_hdr.fMaxDepth - 0.1;
 #if PS_ULTRA
         // The mip is also a diagonal texel offset for the depth gather.
@@ -146,15 +150,15 @@ GiSample SampleGi(float2 uv, uint mip, uint2 dimensions, float3 origin)
         float depth = encoded.y * encoded.y * scale + 0.1;
 #endif
         float2 planeUv = SnapToDepthGrid(uv * cb_settings.vInvRenderScale, size);
-        tap.position = DepthGridPosition(planeUv, depth);
-        tap.offset = tap.position - origin;
+        position = DepthGridPosition(planeUv, depth);
+        offset = position - origin;
     }
     else
     {
-        tap.color = 0.0;
-        tap.position = float3(0.0, 0.0, 800.0);
-        tap.offset = tap.position;
+        color = 0.0;
+        position = float3(0.0, 0.0, 800.0);
+        offset = position;
     }
-    return tap;
+    return position;
 }
 #endif

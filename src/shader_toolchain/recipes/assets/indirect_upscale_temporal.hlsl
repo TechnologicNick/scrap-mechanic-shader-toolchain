@@ -125,12 +125,7 @@ float VisibilityWeight(float current, bool similar, float nearWeight, float base
 float2 OcclusionWeights(UpscaleHistory history, float2 current, float depth)
 {
 #if SM_UPSCALE_AO
-    float2 falloff = saturate(depth * float2(0.1, 0.5));
-    // Form the differences in float32. Rounding literal 0.14 and 0.07
-    // directly changes the last bit of both history coefficients.
-    float2 base = float2(0.75, 0.82);
-    float2 delta = falloff * (0.96 - base.y) + (base.yy - base);
-    float2 response = cb_fFrameRateScale * delta + base;
+    float2 response = HistoryResponse(depth, cb_fFrameRateScale);
     float cascadeResponse = response.y;
 #else
     float cascadeResponse = lerp(0.82, 0.96, cb_fFrameRateScale * saturate(0.5 * depth));

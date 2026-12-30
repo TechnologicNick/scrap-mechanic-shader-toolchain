@@ -87,7 +87,7 @@ GiSearch StartGiSearch(IndirectSurface surface, GiHistory history, GiResponse re
     float edgeFade = 1.0 - FourthPower(grazing);
     search.mip = SelectGiMip(surface, shiny);
     search.gridSize = GiGridSize(search.mip);
-    float facing = saturate(surface.facing + 1.0);
+    float facing = saturate(1.0 + surface.facing);
     float facing4 = FourthPower(facing);
 #if PS_CASCADE
     float rangeFade = surface.fadeSquared * daylight;
@@ -140,7 +140,7 @@ GiSearch StartGiSearch(IndirectSurface surface, GiHistory history, GiResponse re
     float start = phase * 0.98 + (response.gloss4 * skip) * (1.0 - abs(history.volatility));
     search.cursor = float4(surface.uv, rcp(-center.position.z), 1.0) + search.rayStep * start;
     float range = lerp(radius, reflectionRange, specular);
-    search.maxDistance = max(range, radius);
+    search.maxDistance = max(radius, range);
     search.blur = max(Square(shiny), float(search.mip) * 0.25);
     search.threshold = threshold * 0.25;
     search.minDistance = threshold * (Square(shiny) * -0.9 + 1.0);
@@ -172,7 +172,9 @@ GiSample AdvanceGiRay(inout GiSearch search, inout GiTrace trace, float2 offset,
 {
     search.cursor += search.rayStep;
     trace.lastUv = search.cursor.xy + offset;
-    GiSample tap = SampleGi(trace.lastUv, search.mip, search.gridSize, search.origin);
+    GiSample tap;
+    tap.position = SampleGi(trace.lastUv, search.mip, search.gridSize, search.origin,
+                            tap.color, tap.offset);
     float delta = search.cursor.z * (tap.position.z - search.thickness * 3.5) + 1.0;
     bool hit = delta > search.threshold;
     trace.closest = min(trace.closest, hit ? search.cursor.w : trace.closest);
@@ -203,16 +205,17 @@ void AccumulateGiPair(GiSearch search, inout GiTrace trace, GiSample a, GiSample
     float2 cone = min(1.0, saturate(facing - search.cutoff) * search.invSpread);
     float2 valid = float2(distance < search.maxDistance && distance > search.minDistance);
     trace.count += dot(valid, 1.0);
-    trace.occlusion += dot(cone * valid, 1.0);
+    float2 coverage = valid * cone;
+    trace.occlusion += dot(coverage, 1.0);
 
     // Keep shortening the two sides independently as they encounter geometry.
-    float2 opaque = (cone * valid) * behind;
+    float2 opaque = coverage * behind;
     opaque *= opaque;
     float2 clear = 1.0 - opaque * opaque;
     trace.reach *= lerp(clear.xxyy, 1.0, search.blur);
 
     float2 fraction = saturate(distance * search.invRange);
-    float2 weight = cone * (1.0 - fraction * fraction);
+    float2 weight = (1.0 - fraction * fraction) * cone;
     trace.color += a.color * weight.x + b.color * weight.y;
     trace.distanceSum += dot(distance, weight);
     trace.weight += dot(weight, 1.0);

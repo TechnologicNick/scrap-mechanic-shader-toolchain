@@ -19,6 +19,17 @@ float IndirectShininess(float specular, float roughness)
     return min(1.0, max(0.0, reflectivity - 0.15) * (1.0 / 0.7));
 }
 
+// The GI hit cache and upscaled AO share the first channel. Cascade
+// visibility uses the second. Form the differences in float32 because
+// rounding 0.14 and 0.07 directly changes both coefficients by one ULP.
+float2 HistoryResponse(float depth, float frameRateScale)
+{
+    float2 falloff = saturate(depth * float2(0.1, 0.5));
+    float2 base = float2(0.75, 0.82);
+    float2 delta = falloff * (0.96 - base.y) + (base.yy - base);
+    return frameRateScale * delta + base;
+}
+
 // The denoiser reads this coefficient from its settings. The temporal
 // and upscale passes interpolate it from the render resolution.
 float HistoryToleranceScale(float resolution)
