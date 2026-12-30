@@ -11,12 +11,12 @@ void RecordSpot(uint id, float3 toLight, float3 world, float3 otherWorld)
     float2 uv = ShadowUv(world, cb_arrSpot[id].xClip);
     float2 otherUv = ShadowUv(otherWorld, cb_arrSpot[id].xClip);
     float2 delta = (uv - otherUv) * 4096.0;
-    float mip = round(0.5 * log2(dot(delta, delta)));
+    float mip = clamp(round(0.5 * log2(dot(delta, delta))), 0.0, 16.0);
 
-    InterlockedAdd(sbFeedback[8 + 3 * id], (uint)clamp(mip, 0.0, 16.0));
-    InterlockedAdd(sbFeedback[9 + 3 * id], 1);
+    InterlockedAdd(sbFeedback[8 + id * 3], (uint)mip);
+    InterlockedAdd(sbFeedback[9 + id * 3], 1);
     float distance = saturate(dot(cb_arrSpot[id].vForward, toLight) * (-1.0 / 256.0));
-    InterlockedMax(sbFeedback[10 + 3 * id], (uint)(distance * 4294967296.0));
+    InterlockedMax(sbFeedback[10 + id * 3], (uint)(distance * 4294967296.0));
 }
 
 void TestSpot(uint id, float3 view, float3 world, float3 otherWorld)
@@ -52,12 +52,17 @@ void ShadowFeedback(uint2 pixel, float2 depths)
     uint words = cluster.header & 0x00ff0000u;
     while (words)
     {
-        uint word = TakeBit(words);
-        uint bits = sbVoxelLightIds[cluster.firstWord + word];
+        uint word = firstbitlow(words);
+        uint address = cluster.firstWord + word;
+        words ^= 1u << word;
+        uint bits = sbVoxelLightIds[address];
         while (bits)
         {
             // The spot masks occupy words 16..23.
-            uint id = word * 32 + TakeBit(bits) - 512;
+            uint bit = firstbitlow(bits);
+            uint light = word * 32 + bit;
+            bits ^= 1u << bit;
+            uint id = light - 512;
             TestSpot(id, view, world, otherWorld);
         }
     }

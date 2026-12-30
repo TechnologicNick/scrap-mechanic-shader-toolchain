@@ -55,7 +55,7 @@ groupshared float sharedMinimum[256];
 groupshared float sharedMaximum[256];
 #endif
 
-float ViewDepth(float hardwareDepth)
+float4 ViewDepth(float4 hardwareDepth)
 {
 #if ORTHO
     return (1.0 - hardwareDepth) * cb_vInverseCameraRange.y
@@ -66,23 +66,20 @@ float ViewDepth(float hardwareDepth)
 #endif
 }
 
+float4 ReadDepthQuad(Texture2D<float> source, uint2 basePixel)
+{
+    return float4(
+        source.Load(int3(min(basePixel, cb_vuMaxPixel), 0)),
+        source.Load(int3(min(basePixel + uint2(1, 0), cb_vuMaxPixel), 0)),
+        source.Load(int3(min(basePixel + uint2(0, 1), cb_vuMaxPixel), 0)),
+        source.Load(int3(min(basePixel + uint2(1, 1), cb_vuMaxPixel), 0)));
+}
+
 float4 LoadDepthQuad(uint2 basePixel)
 {
-    uint2 p00 = min(basePixel, cb_vuMaxPixel);
-    uint2 p10 = min(basePixel + uint2(1, 0), cb_vuMaxPixel);
-    uint2 p01 = min(basePixel + uint2(0, 1), cb_vuMaxPixel);
-    uint2 p11 = min(basePixel + uint2(1, 1), cb_vuMaxPixel);
-    float4 depth = float4(
-        ViewDepth(tDepthIn.Load(int3(p00, 0))),
-        ViewDepth(tDepthIn.Load(int3(p10, 0))),
-        ViewDepth(tDepthIn.Load(int3(p01, 0))),
-        ViewDepth(tDepthIn.Load(int3(p11, 0))));
+    float4 depth = ViewDepth(ReadDepthQuad(tDepthIn, basePixel));
 #if DEPTH_EXPORT
-    float4 exported = float4(
-        tDepthExport.Load(int3(p00, 0)),
-        tDepthExport.Load(int3(p10, 0)),
-        tDepthExport.Load(int3(p01, 0)),
-        tDepthExport.Load(int3(p11, 0)));
+    float4 exported = ReadDepthQuad(tDepthExport, basePixel);
     exported = exported * exported * 99.9 + 0.1;
     exported = exported >= 100.0 ? 3.402823466e+38 : exported;
     depth = min(depth, exported);
@@ -90,7 +87,22 @@ float4 LoadDepthQuad(uint2 basePixel)
     return depth;
 }
 
+float ReadTileDepth(uint x, uint y)
+{
+    return sharedDepth[y * 16 + x];
+}
+
+float MaxOfFour(float4 v)
+{
+    return max(max(v.x, v.y), max(v.z, v.w));
+}
+
 #if HDR
+float MinOfFour(float4 v)
+{
+    return min(min(v.x, v.y), min(v.z, v.w));
+}
+
 float MinChannel(float3 v)
 {
     return min(min(v.x, v.y), v.z);
@@ -101,55 +113,97 @@ float MaxChannel(float3 v)
     return max(max(v.x, v.y), v.z);
 }
 
-void LoadColorSummary(
-    uint2 basePixel, out float3 average, out float minimum, out float maximum)
+struct ColorQuad
 {
-    uint2 p00 = min(basePixel, cb_vuPrevMaxPixel);
-    uint2 p10 = min(basePixel + uint2(1, 0), cb_vuPrevMaxPixel);
-    uint2 p01 = min(basePixel + uint2(0, 1), cb_vuPrevMaxPixel);
-    uint2 p11 = min(basePixel + uint2(1, 1), cb_vuPrevMaxPixel);
-    float3 a = tColorIn.Load(int3(p00, 0));
-    float3 b = tColorIn.Load(int3(p10, 0));
-    float3 c = tColorIn.Load(int3(p01, 0));
-    float3 d = tColorIn.Load(int3(p11, 0));
-    average = (a + b + c + d) * 0.25;
-    minimum = min(min(MinChannel(a), MinChannel(b)), min(MinChannel(c), MinChannel(d)));
-    maximum = max(max(MaxChannel(a), MaxChannel(b)), max(MaxChannel(c), MaxChannel(d)));
+    float3 topLeft, topRight, bottomLeft, bottomRight;
+};
+
+struct ColorSummary
+{
+    float3 average;
+    float minimum;
+    float maximum;
+};
+
+float3 LoadColor(uint2 pixel)
+{
+    return tColorIn.Load(int3(min(pixel, cb_vuPrevMaxPixel), 0));
+}
+
+ColorQuad LoadColorQuad(uint2 pixel)
+{
+    ColorQuad q;
+    q.topLeft = LoadColor(pixel);
+    q.topRight = LoadColor(pixel + uint2(1, 0));
+    q.bottomLeft = LoadColor(pixel + uint2(0, 1));
+    q.bottomRight = LoadColor(pixel + uint2(1, 1));
+    return q;
+}
+
+ColorSummary SummarizeColor(ColorQuad q)
+{
+    ColorSummary result;
+    result.average = (q.topLeft + q.topRight + q.bottomLeft + q.bottomRight) * 0.25;
+    float4 low = float4(
+        MinChannel(q.topLeft), MinChannel(q.topRight),
+        MinChannel(q.bottomLeft), MinChannel(q.bottomRight));
+    result.minimum = MinOfFour(low);
+    float4 high = float4(
+        MaxChannel(q.topLeft), MaxChannel(q.topRight),
+        MaxChannel(q.bottomLeft), MaxChannel(q.bottomRight));
+    result.maximum = MaxOfFour(high);
+    return result;
+}
+
+float3 TileColorSum(uint4 q)
+{
+    float3 a = sharedColor[q.x];
+    float3 b = sharedColor[q.y];
+    float3 c = sharedColor[q.z];
+    float3 d = sharedColor[q.w];
+    return a + b + c + d;
+}
+
+float TileMinimum(uint4 q)
+{
+    float4 taps = float4(
+        sharedMinimum[q.x], sharedMinimum[q.y],
+        sharedMinimum[q.z], sharedMinimum[q.w]);
+    return MinOfFour(taps);
+}
+
+float TileMaximum(uint4 q)
+{
+    float4 taps = float4(
+        sharedMaximum[q.x], sharedMaximum[q.y],
+        sharedMaximum[q.z], sharedMaximum[q.w]);
+    return MaxOfFour(taps);
 }
 
 void ReduceColor(uint4 q)
 {
-    sharedColor[q.x] = (sharedColor[q.x] + sharedColor[q.y]
-        + sharedColor[q.z] + sharedColor[q.w]) * 0.25;
-    sharedMinimum[q.x] = min(
-        min(sharedMinimum[q.x], sharedMinimum[q.y]),
-        min(sharedMinimum[q.z], sharedMinimum[q.w]));
-    sharedMaximum[q.x] = max(
-        max(sharedMaximum[q.x], sharedMaximum[q.y]),
-        max(sharedMaximum[q.z], sharedMaximum[q.w]));
+    sharedColor[q.x] = TileColorSum(q) * 0.25;
+    sharedMinimum[q.x] = TileMinimum(q);
+    sharedMaximum[q.x] = TileMaximum(q);
 }
 
 // Each contributing lane summarizes a 16x16 patch. These eight counters
 // are consumed by cmp_auto_hdr in a separate dispatch.
-void WriteHdrFeedback(uint4 q)
+void WriteHdrFeedback(uint2 cell)
 {
-    float depthSum = sharedDepth[q.x] + sharedDepth[q.y]
-        + sharedDepth[q.z] + sharedDepth[q.w];
+    float depthSum = ReadTileDepth(cell.x, cell.y) + ReadTileDepth(cell.x + 4, cell.y)
+        + ReadTileDepth(cell.x, cell.y + 4) + ReadTileDepth(cell.x + 4, cell.y + 4);
     InterlockedMax(sbFeedback[7], (uint)(saturate(depthSum * (0.25 / 800.0)) * 255.0));
 
-    float3 colorSum = sharedColor[q.x] + sharedColor[q.y]
-        + sharedColor[q.z] + sharedColor[q.w];
+    uint4 q = TileQuad(cell, 16, 4);
+    float3 colorSum = TileColorSum(q);
     float3 colorAverage = colorSum * 0.25;
     InterlockedAdd(sbFeedback[0], (uint)(colorSum.x * 63.75));
     InterlockedAdd(sbFeedback[1], (uint)(colorSum.y * 63.75));
     InterlockedAdd(sbFeedback[2], (uint)(colorSum.z * 63.75));
-    float minimum = min(
-        min(sharedMinimum[q.x], sharedMinimum[q.y]),
-        min(sharedMinimum[q.z], sharedMinimum[q.w]));
+    float minimum = TileMinimum(q);
     InterlockedAdd(sbFeedback[3], (uint)(minimum * 255.0));
-    float maximum = max(
-        max(sharedMaximum[q.x], sharedMaximum[q.y]),
-        max(sharedMaximum[q.z], sharedMaximum[q.w]));
+    float maximum = TileMaximum(q);
     InterlockedAdd(sbFeedback[4], (uint)(maximum * 255.0));
     if (dot(colorAverage, 1.0 / 3.0) <= 0.1)
         InterlockedAdd(sbFeedback[5], 1);
@@ -158,10 +212,13 @@ void WriteHdrFeedback(uint4 q)
 }
 #endif
 
-float MaxDepth(uint4 q)
+float MaxDepth(uint2 cell, uint stride)
 {
-    float top = max(sharedDepth[q.x], sharedDepth[q.y]);
-    return max(max(top, sharedDepth[q.z]), sharedDepth[q.w]);
+    float depth = ReadTileDepth(cell.x, cell.y);
+    depth = max(depth, ReadTileDepth(cell.x + stride, cell.y));
+    depth = max(depth, ReadTileDepth(cell.x, cell.y + stride));
+    depth = max(depth, ReadTileDepth(cell.x + stride, cell.y + stride));
+    return depth;
 }
 
 #if SHADOW_FEEDBACK
@@ -182,7 +239,13 @@ void mainCS(
     tDepthOut0[basePixel + uint2(0, 1)] = depth.z;
     tDepthOut0[basePixel + uint2(1, 1)] = depth.w;
 
-    float reducedDepth = max(max(depth.x, depth.y), max(depth.z, depth.w));
+#if HDR
+    ColorQuad color = LoadColorQuad(basePixel);
+#endif
+    float reducedDepth = MaxOfFour(depth);
+#if HDR
+    ColorSummary summary = SummarizeColor(color);
+#endif
     // Each AO level samples the top-left child before the max reduction.
     tAoDepth0[dispatchThread.xy] = EncodeAoDepth(depth.x);
     tDepthOut1[dispatchThread.xy] = reducedDepth;
@@ -190,25 +253,20 @@ void mainCS(
     uint index = thread.y * 16 + thread.x;
     sharedDepth[index] = reducedDepth;
 #if HDR
-    float3 average;
-    float minimum;
-    float maximum;
-    LoadColorSummary(basePixel, average, minimum, maximum);
-    sharedColor[index] = average;
-    sharedMinimum[index] = minimum;
-    sharedMaximum[index] = maximum;
+    sharedColor[index] = summary.average;
+    sharedMinimum[index] = summary.minimum;
+    sharedMaximum[index] = summary.maximum;
 #endif
     GroupMemoryBarrierWithGroupSync();
 
     if ((thread.x & 1) == 0 && (thread.y & 1) == 0)
     {
         tAoDepth1[dispatchThread.xy >> 1] = EncodeAoDepth(reducedDepth);
-        uint4 q = TileQuad(thread.xy, 16, 1);
-        reducedDepth = MaxDepth(q);
+        reducedDepth = MaxDepth(thread.xy, 1);
         tDepthOut2[dispatchThread.xy >> 1] = reducedDepth;
         sharedDepth[index] = reducedDepth;
 #if HDR
-        ReduceColor(q);
+        ReduceColor(TileQuad(thread.xy, 16, 1));
 #endif
     }
     GroupMemoryBarrierWithGroupSync();
@@ -220,19 +278,18 @@ void mainCS(
             ShadowFeedback(basePixel, depth.xz);
 #endif
         tAoDepth2[dispatchThread.xy >> 2] = EncodeAoDepth(reducedDepth);
-        uint4 q = TileQuad(thread.xy, 16, 2);
-        reducedDepth = MaxDepth(q);
+        reducedDepth = MaxDepth(thread.xy, 2);
         tDepthOut3[dispatchThread.xy >> 2] = reducedDepth;
 #if HDR
         sharedDepth[index] = reducedDepth;
-        ReduceColor(q);
+        ReduceColor(TileQuad(thread.xy, 16, 2));
 #endif
     }
 #if HDR
     GroupMemoryBarrierWithGroupSync();
     if ((thread.x & 7) == 0 && (thread.y & 7) == 0)
     {
-        WriteHdrFeedback(TileQuad(thread.xy, 16, 4));
+        WriteHdrFeedback(thread.xy);
     }
 #endif
 }
