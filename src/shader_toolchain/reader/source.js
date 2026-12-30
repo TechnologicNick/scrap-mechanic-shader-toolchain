@@ -181,7 +181,7 @@ function initSource() {
     e.preventDefault();
     // Back should return to this exact operation, including folded listings.
     const {file, line, offset} = activeLocation;
-    history.replaceState(null, "", "#" + current.id + "/diff/rebuilt/" + offset);
+    history.replaceState(null, "", "#" + current.id + diffBase() + "/rebuilt/" + offset);
     const shared = e.currentTarget === $("sourceShared") && otherSource(false, file, line);
     if (shared) navigate(current, sharedTab(current) + shared.file, shared.line);
     else navigate(current, file, line);

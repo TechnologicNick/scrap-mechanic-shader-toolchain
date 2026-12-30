@@ -152,7 +152,7 @@ def _device_tests(root: Path, device: str | None, cross_check: bool) -> None:
 def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
     cross_check: bool = False, fp32: bool = False,
-    probe_device: str | None = None,
+    probe_device: str | None = None, restore_order: bool = False,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
     assets = files("shader_toolchain").joinpath("reader")
@@ -184,7 +184,9 @@ def write_viewer(
     )
     if jobs is None:
         jobs = DEFAULT_WORKERS if len(rows) >= DEFAULT_WORKERS else 1
-    with closing(comparisons(sources, jobs=min(jobs, len(rows)), cross_check=cross_check)) as results:
+    with closing(comparisons(
+        sources, jobs=min(jobs, len(rows)), cross_check=cross_check, restore_order=restore_order,
+    )) as results:
         return _publish(corpus, root, originals, groups, results, laws)
 
 
@@ -233,6 +235,13 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
                 "obligations": proof.get("obligations", 0),
                 "loops": proof.get("loops", 0),
                 "crossChecked": proof.get("cross_check", {}).get("checked", False),
+                **({"restored": {
+                    "status": proof["restored"]["status"],
+                    "instructions": len(proof["restored"]["operand_order"]["swaps"]),
+                    "splits": proof["restored"]["operand_order"]["splits"],
+                    "obligations": proof["restored"].get("obligations", 0),
+                    "crossChecked": proof["restored"].get("cross_check", {}).get("checked", False),
+                }} if item.restored else {}),
             })
         _script(data / f"module-{name}.js", "loadShaderModule", {
             "name": name, "lines": list(module.lines), "code": module.code, "links": module.links(),

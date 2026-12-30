@@ -99,6 +99,10 @@
     </div>
     <section id="delta" aria-label="Original and recompiled DXBC" hidden>
       <div id="diffBar" hidden>
+        <select id="backend" aria-label="Recompiled output" hidden>
+          <option value="fxc">Raw FXC</option>
+          <option value="restored">Restored order</option>
+        </select>
         <select id="diffMode" aria-label="DXBC representation">
           <option value="asm">Instructions</option>
           <option value="ssa" id="ssaMode">SSA expressions</option>
@@ -163,6 +167,7 @@
     <div class="summaryFilters">
       <select id="summaryMode" aria-label="Summary view">
         <option value="modules">Module totals</option>
+        <option value="restored" hidden>Restored order</option>
         <option value="swaps">Operand swaps</option>
         <option value="devices" hidden>Device probes</option>
       </select>
@@ -182,7 +187,9 @@
     </div>
     <div class="summaryFoot">
       <span id="moduleHint">Select a count to open those variants in DXBC diff.
-        Each variant counts once. Conditional proofs require the listed arithmetic rules.</span>
+        These results describe plain FXC output. Conditional proofs require the listed arithmetic rules.</span>
+      <span id="orderHint" hidden>The optional compiler pass changes operand order on conditional shaders.
+        The counts include unchanged FXC results. Each changed binary has its own proof without swap assumptions.</span>
       <span id="swapHint" hidden>Each equation swaps operands at one SSA value. Identical
         HLSL text is grouped by module and operation. Select a line for an example proof
         or a variant count for the full list.</span>
@@ -195,6 +202,7 @@
         From a trusted copy of this library, run <code>node _reader/check-library.js .</code>
         to check all saved binaries and proofs. Add <code>--ordered-only</code> to disable
         floating-point operand swaps. This check uses the saved FXC output.
+        <span id="orderOffline" hidden>Use <code>--restored</code> to check both binaries, the edit plan and the ordered result.</span>
       </details>
     </div>
   </dialog>

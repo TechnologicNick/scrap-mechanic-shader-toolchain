@@ -88,6 +88,10 @@ function flagDistance(a, b) {
   return a.filter(x => !b.includes(x)).length + b.filter(x => !a.includes(x)).length;
 }
 
+function activeValidation(row) {
+  return restoredView && row.restored ? row.restored.status : row.validation;
+}
+
 function searchResults() {
   const moduleName = $("module").value;
   const terms = $("query").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -114,9 +118,10 @@ function searchResults() {
   choices($("group"), counts(inStage, "group"), "All passes and features", label);
   const group = $("group").value;
   const inGroup = inStage.filter(row => !group || row.group === group);
-  choices($("validation"), counts(inGroup, "validation"), "All validation results", key => verdicts[key]);
+  choices($("validation"), counts(inGroup.map(row => ({result: activeValidation(row)})), "result"),
+    restoredView ? "Restored order · all results" : "All validation results", key => verdicts[key]);
   const validation = $("validation").value;
-  results = inGroup.filter(row => (!validation || row.validation === validation) && terms.every(term => {
+  results = inGroup.filter(row => (!validation || activeValidation(row) === validation) && terms.every(term => {
     const negative = term.startsWith("-");
     const word = negative ? term.slice(1) : term;
     if (!word) return true;
@@ -180,8 +185,8 @@ function showMore() {
     sub.textContent = $("module").value ? detail(row) : title(row) + " · " + detail(row);
     const verdict = document.createElement("span");
     verdict.className = "validation";
-    verdict.dataset.result = row.validation;
-    verdict.textContent = verdicts[row.validation];
+    verdict.dataset.result = activeValidation(row);
+    verdict.textContent = verdicts[activeValidation(row)] + (restoredView && row.restored ? " · Restored" : "");
     b.title = row.selector + "\n" + row.defines.join(" ") + "\n" + verdict.textContent;
     b.append(mark, name, id, sub, verdict);
     fragment.append(b);
@@ -308,7 +313,7 @@ function selectLine(line) {
   jump.hidden = !source;
   if (source) {
     jump.textContent = "DXBC · L" + line + " ↗";
-    jump.href = "#" + current.id + "/diff/source/" + source.file + "/" + source.line;
+    jump.href = "#" + current.id + diffBase() + "/source/" + source.file + "/" + source.line;
     jump.title = tab >= offset
       ? "Find instructions for the identical line in " + fileList(current)[source.file] + " · L" + source.line
       : "Find the rebuilt instructions attributed to this source line";
@@ -455,28 +460,29 @@ function draw() {
 }
 
 function hashState() {
-  const premise = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/premise\/(v\d+)$/i);
+  const hash = location.hash.replace(/\/diff\/restored(?=\/|$)/i, "/diff");
+  const premise = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/premise\/(v\d+)$/i);
   if (premise) return {
     row: shaders.get(premise[1].toUpperCase()), tab: DIFF, mode: "asm", premise: premise[2].toLowerCase(),
   };
-  const source = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/source\/(\d+)\/(\d+)$/i);
+  const source = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/source\/(\d+)\/(\d+)$/i);
   if (source) return {
     row: shaders.get(source[1].toUpperCase()), tab: DIFF, mode: "asm",
     source: {file: Number(source[2]), line: Number(source[3])},
   };
-  const view = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(ssa|hex|words|container|reflection)(?:\/(e\d+))?$/i);
+  const view = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(ssa|hex|words|container|reflection)(?:\/(e\d+))?$/i);
   if (view) return {
     row: shaders.get(view[1].toUpperCase()), tab: DIFF,
     mode: view[2].toLowerCase(), expression: view[3]?.toLowerCase(),
   };
-  const word = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(original|rebuilt)\/(\d+)$/i);
+  const word = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(original|rebuilt)\/(\d+)$/i);
   if (word) {
     return {
       row: shaders.get(word[1].toUpperCase()), tab: DIFF,
       word: {side: word[2].toLowerCase(), offset: Number(word[3])},
     };
   }
-  const match = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})(?:\/(shared|diff))?(?:\/(\d+))?(?:\/L(\d+))?$/i);
+  const match = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})(?:\/(shared|diff))?(?:\/(\d+))?(?:\/L(\d+))?$/i);
   if (!match) return {};
   const row = shaders.get(match[1].toUpperCase());
   if (match[2]?.toLowerCase() === "diff") return {row, tab: DIFF, mode: "asm"};
@@ -490,6 +496,9 @@ function selectVariant(row) {
 
 function navigate(row, file = 0, line = 0, restore = false) {
   if (!row) return;
+  if (restore && file === DIFF) {
+    restoredView = !$("backend").hidden && /\/diff\/restored(?=\/|$)/i.test(location.hash);
+  }
   if ($("evidence").open) $("evidence").close();
   const offset = sharedTab(row);
   const path = file === DIFF ? diffPath() : file >= offset ? "/shared" + (file > offset ? "/" + (file - offset) : "")
@@ -499,6 +508,7 @@ function navigate(row, file = 0, line = 0, restore = false) {
   document.body.classList.remove("browsing");
   if (!restore && current === row && tab === file && moduleData) {
     if (file !== DIFF) selectLine(line);
+    else if (diffData?.record.selector === row.selector) showDiff();
     return;
   }
   if (pinned && (row.stage !== pinned.stage || row.source_name !== pinned.source_name || file >= offset || file === DIFF)) {
@@ -533,6 +543,8 @@ function navigate(row, file = 0, line = 0, restore = false) {
 
 function loadShaderCatalog(catalog) {
   variants = catalog;
+  $("backend").hidden = $("orderOffline").hidden =
+    $("summaryMode").querySelector('[value="restored"]').hidden = !catalog.some(row => row.restored);
   const ranks = new Map([...examples.keys()].map((id, i) => [id, i]));
   for (const row of variants) {
     row.id = row.selector.slice(10);

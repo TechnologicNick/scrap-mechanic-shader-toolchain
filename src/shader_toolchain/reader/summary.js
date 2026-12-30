@@ -142,9 +142,10 @@ function initSummary() {
   function open(name, result) {
     unpin();
     clearFilters();
+    restoredView = mode.value === "restored";
     $("module").value = name;
     stage = selectedStage.value;
-    $("query").value = law.value;
+    $("query").value = restoredView ? "" : law.value;
     searchResults();
     $("validation").value = result;
     searchResults();
@@ -153,11 +154,13 @@ function initSummary() {
   }
 
   function render() {
-    const swaps = mode.value === "swaps", probes = mode.value === "devices";
-    $("moduleHint").hidden = swaps || probes;
+    const swaps = mode.value === "swaps", probes = mode.value === "devices", ordered = mode.value === "restored";
+    $("moduleHint").hidden = swaps || probes || ordered;
+    $("orderHint").hidden = !ordered;
     $("swapHint").hidden = !swaps;
     $("probeTable").hidden = $("probeHint").hidden = !probes;
-    table.hidden = query.hidden = selectedStage.hidden = law.hidden = probes;
+    table.hidden = query.hidden = selectedStage.hidden = probes;
+    law.hidden = probes || ordered;
     $("proofReport").hidden = $("offlineInfo").hidden = probes;
     if (probes) {
       $("summaryTitle").textContent = "Device probes";
@@ -168,7 +171,8 @@ function initSummary() {
       renderDeviceProbes($("probeTable"));
       return;
     }
-    $("summaryTitle").textContent = swaps ? "Operand swaps by source line" : "Validation by module";
+    $("summaryTitle").textContent = swaps ? "Operand swaps by source line"
+      : ordered ? "Validation after restoring operand order" : "Validation by module";
     query.placeholder = swaps ? "Find module or HLSL" : "Find module";
     query.setAttribute("aria-label", query.placeholder);
     table.setAttribute("aria-label", $("summaryTitle").textContent);
@@ -179,12 +183,21 @@ function initSummary() {
     const premises = scope.flatMap(row => row.assumptions.map(assumption => ({assumption})));
     choices(law, counts(premises, "assumption"), "All arithmetic rules", item => item.replace("symmetric-", "Swap "));
     if (swaps) return swapTable(table, scope, law.value, filter, count);
-    const rows = scope.filter(row => !law.value || row.assumptions.includes(law.value));
+    const rows = ordered ? scope.map(row => row.restored ? {
+      ...row, validation: row.restored.status, obligations: row.restored.obligations,
+      crossChecked: row.restored.crossChecked, loops: row.restored.status === "proved" ? row.loops : 0,
+    } : row) : scope.filter(row => !law.value || row.assumptions.includes(law.value));
     const totals = counts(rows, "validation");
     const groups = summaryRows(rows, sort, ascending);
     const columns = ["name", "total", ...Object.keys(verdicts).filter(key => totals.has(key))];
     const stats = [count(groups.length) + (groups.length === 1 ? " module" : " modules"),
       count(rows.length) + (rows.length === 1 ? " variant" : " variants")];
+    if (ordered) {
+      const changes = rows.map(r => r.restored).filter(Boolean);
+      stats.push(count(changes.length) + " changed binaries",
+        count(changes.reduce((n, r) => n + r.instructions, 0)) + " reordered instructions",
+        count(changes.reduce((n, r) => n + r.splits, 0)) + " vector splits");
+    }
     if (rows.some(row => row.obligations)) {
       const proven = rows.filter(row => ["proved", "conditional"].includes(row.validation));
       const total = field => count(proven.reduce((n, row) => n + row[field], 0));

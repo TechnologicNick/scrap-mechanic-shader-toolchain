@@ -18,7 +18,7 @@ async function showLocalCheck(disabled = new Set(), selected = -1, premise = nul
   const integrity = traceElement(header, "span", "Checking the saved binaries…");
   let proof;
   try {
-    proof = await checkShaderSnapshot(snapshot);
+    proof = snapshot.record.operand_order ? await checkRestoredSnapshot(rawDiff) : await checkShaderSnapshot(snapshot);
     if (!root.isConnected) return;
     if (!binary && proof.goals.length !== diffGraph.goals.length) throw new Error("Trace length mismatch");
   } catch (error) {
@@ -28,6 +28,11 @@ async function showLocalCheck(disabled = new Set(), selected = -1, premise = nul
   }
   integrity.textContent = "✓ SHA-256 fingerprints match the record";
   integrity.className = "closedCheck";
+  if (snapshot.record.operand_order) {
+    const plan = snapshot.record.operand_order;
+    traceElement(root, "p", "✓ Checked the raw FXC proof and verified every token change across " +
+      plan.swaps.length + " reordered instructions, including " + plan.splits + " splits.");
+  }
   if (binary) {
     const unit = proof.exact ? "DXBC" : "program";
     traceElement(root, "strong", "All " + proof.checkedBytes.toLocaleString("en-US") + " " + unit + " bytes match.");

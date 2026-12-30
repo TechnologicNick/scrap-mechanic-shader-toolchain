@@ -297,7 +297,133 @@ async function checkShaderSnapshot({record, original, rebuilt, input, query}) {
   return proof;
 }
 
+// Expose the result of the optional compiler pass as its own comparison.
+// An unchanged shader continues to use its original FXC evidence.
+function restoredSnapshot(raw) {
+  if (!raw.restored && !raw.record.restored) return raw;
+  if (!raw.restored || !raw.record.restored) throw new Error("Missing ordered evidence");
+  return {
+    ...raw.restored, input: raw.input, original: raw.original, record: raw.record.restored,
+  };
+}
+
+// Check raw token spans, without trusting the line listings, offsets or source
+// mapping from the viewer. This test is in addition to validating both proofs.
+function checkShaderOrder(raw) {
+  const ordered = restoredSnapshot(raw), from = raw.record, to = ordered.record;
+  function check(condition, message) {
+    if (!condition) throw new Error("Operand order · " + message);
+  }
+  function same(a, b) {
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  }
+  if (ordered === raw) {
+    check(!from.assumptions.length, "missing restored output for a conditional shader");
+    return;
+  }
+  const plan = to.operand_order;
+  check(from.status === "conditional" && to.ordered_only === true && !to.assumptions.length &&
+    ["dxbc-exact", "program-exact", "proved"].includes(to.status), "unexpected proof pair");
+  for (const key of ["selector", "source_name", "stage", "entry_point", "profile", "compiler_flags",
+    "bundle_index", "source_sha256", "original_sha256"]) check(from[key] === to[key], key);
+  check(same(from.defines, to.defines) && plan?.fxc_sha256 === from.rebuilt_sha256, "FXC reference");
+  const read = typeof module !== "undefined" && module.exports ? require("./binary.js") : readShaderPair;
+  const parse = side => checkContainer(Uint8Array.from(atob(side.binary), c => c.charCodeAt(0)));
+  const left = parse(raw.rebuilt), right = parse(ordered.rebuilt);
+  check(same([...left.chunks.keys()], [...right.chunks.keys()]), "changed DXBC layout");
+  const {a, b} = read(left, right, {profile: from.profile, changed_chunks: []}, true);
+  const changes = new Map();
+  let last = 1;
+  for (const pair of plan.swaps) {
+    const [offset, mask] = pair;
+    check(Array.isArray(pair) && pair.length === 2 && Number.isInteger(offset) && offset > last &&
+      Number.isInteger(mask) && mask > 0 && mask < 16, "invalid swap plan");
+    changes.set(offset, mask);
+    last = offset;
+  }
+  const start = a.body[0].offset * 4;
+  check(start === b.body[0].offset * 4 &&
+    same(left.code.subarray(8, start), right.code.subarray(8, start)), "changed declarations");
+  let next = 0, splits = 0;
+  for (const op of a.body) {
+    const out = b.body[next++], mask = changes.get(op.offset);
+    const where = "at FXC DWORD " + op.offset;
+    if (!mask) {
+      check(out && same(op.words, out.words), "unexpected instruction change " + where);
+      continue;
+    }
+    changes.delete(op.offset);
+    const [dst, x, y] = op.args;
+    const full = op.words[1] >>> 4 & 15;
+    check(["add", "mul", "mad", "min", "max", "dp2", "dp3", "dp4"].includes(op.name) &&
+      op.args.every(d => !d.precision) && dst.mask && ["r", "o"].includes(dst.bank) && !(mask & ~full),
+      "invalid permutation " + where);
+    function verify(piece, written, flip, interleaved = false) {
+      const expected = op.operands.map(v => v.slice());
+      expected[0][0] = (expected[0][0] & ~240) | (written << 4);
+      if (interleaved) {
+        check(x.slot === y.slot && ["v", "r"].includes(x.bank) && x.modifier === y.modifier &&
+          !x.mask && !y.mask && x.lanes.length === 4 && y.lanes.length === 4, "incompatible swizzles");
+        for (const lane of dst.lanes) {
+          if (!(mask & (1 << lane))) continue;
+          for (const i of [1, 2]) {
+            const shift = 4 + lane * 2;
+            expected[i][0] = (expected[i][0] & ~(3 << shift)) | (op.args[3 - i].lanes[lane] << shift);
+          }
+        }
+      } else if (flip) [expected[1], expected[2]] = [expected[2], expected[1]];
+      check(piece && piece.words[0] === op.words[0] &&
+        expected.every((t, i) => same(t, piece.operands[i])), "unexpected tokens " + where);
+    }
+    if (full === mask) {
+      verify(out, full, true);
+      continue;
+    }
+    check(!op.name.startsWith("dp") && !(op.flags & ~0x2000), "invalid split " + where);
+    const first = out.words[1] >>> 4 & 15;
+    if (first === full) {
+      verify(out, full, false, true);
+      continue;
+    }
+    check((first === mask || first === (full ^ mask)) && op.args.every(d => !d.relative),
+      "incorrect split " + where);
+    const second = b.body[next++];
+    verify(out, first, first === mask);
+    verify(second, full ^ first, first !== mask);
+    for (const arg of second.args.slice(1)) {
+      if (arg.slot !== dst.slot) continue;
+      for (const lane of second.args[0].lanes) {
+        const c = arg.lanes[arg.lanes.length === 1 ? 0 : lane];
+        check(Number.isInteger(c) && !(first & (1 << c)), "split read after write " + where);
+      }
+    }
+    ++splits;
+  }
+  check(!changes.size && next === b.body.length && splits === plan.splits, "plan coverage");
+  for (const [tag, bytes] of left.chunks) {
+    if (tag === left.program) continue;
+    const expected = bytes.slice();
+    if (tag === "STAT" && splits) {
+      check(expected.length === 148, "STAT layout");
+      const view = new DataView(expected.buffer);
+      for (const at of [0, 16]) view.setUint32(at, view.getUint32(at, true) + splits, true);
+    }
+    check(same(expected, right.chunks.get(tag)), "changed " + tag);
+  }
+  check(!splits || left.chunks.has("STAT"), "missing STAT");
+}
+
+async function checkRestoredSnapshot(raw) {
+  const ordered = restoredSnapshot(raw);
+  if (ordered !== raw) {
+    const primary = await checkShaderSnapshot(raw);
+    if (!primary.goals?.every(goal => goal.proved)) throw new Error("Raw FXC proof did not close");
+  }
+  checkShaderOrder(raw);
+  return checkShaderSnapshot(ordered);
+}
+
 // Node can run the exact same checker over offline bundles without a browser.
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = {checkShaderQuery, checkShaderSnapshot};
+  module.exports = {checkShaderQuery, checkShaderSnapshot, restoredSnapshot, checkRestoredSnapshot};
 }

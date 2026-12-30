@@ -84,6 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export_parser.add_argument("-j", "--jobs", type=int, help="compiler and solver processes for --viewer")
     export_parser.add_argument(
+        "--restore-order", action="store_true", help="include separate ordered backend proofs in --viewer",
+    )
+    export_parser.add_argument(
         "--cvc5", action="store_true", help="independently check the viewer's SMT proofs with cvc5",
     )
     export_parser.add_argument(
@@ -289,6 +292,7 @@ def main() -> int:
                 args.corpus, args.output, modules=args.module, stage=args.stage,
                 required_defines=args.define, excluded_defines=args.without, viewer=args.viewer,
                 jobs=args.jobs, cross_check=args.cvc5, fp32=args.fp32, probe_device=args.probe_fp32,
+                restore_order=args.restore_order,
             )
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0

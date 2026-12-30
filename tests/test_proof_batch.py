@@ -123,6 +123,51 @@ def test_restored_evidence_replays_both_claims_and_rejects_a_forged_plan(demo, t
         prove_corpus(demo, ordered_only=True, restore_order=True)
 
 
+@pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")
+def test_restored_viewer_payload_can_be_recompiled_as_a_whole_or_separately(demo, tmp_path):
+    dest = tmp_path / "ordered"
+    result = export_library(demo, dest, viewer=True, restore_order=True)
+    assert result["restored"]["statuses"] == {"dxbc-exact": 2}
+    assert replay(dest, jobs=1, corpus=demo)["summary"]["restored"] == result["restored"]
+    path = dest / "_reader/diff/000000000000000B.js"
+    envelope = json.loads(path.read_text().strip()[len("loadShaderDiff("):-2])
+    data = json.loads(gzip.decompress(base64.b64decode(envelope["gzip"])))
+    assert data["restored"]["rebuilt"]["binary"] == data["original"]["binary"]
+    single = tmp_path / "bundle.json"
+    single.write_text(json.dumps(data))
+    assert replay(single, jobs=1)["summary"]["restored"]["statuses"] == {"dxbc-exact": 1}
+    data["restored"]["rebuilt"] = data["rebuilt"]
+    single.write_text(json.dumps(data))
+    with pytest.raises(ToolchainError, match="SHA-256 mismatch"):
+        replay(single, jobs=1)
+
+
+@pytest.mark.skipif(not has_writer or not shutil.which("node"), reason="requires Node and vkd3d-shader")
+def test_offline_checker_requires_both_the_original_proof_and_each_logged_permutation(demo, tmp_path):
+    dest = tmp_path / "ordered"
+    export_library(demo, dest, viewer=True, restore_order=True)
+    command = ["node", dest / "_reader/check-library.js", "--restored"]
+    result = subprocess.run([*command, dest], capture_output=True, check=True)
+    report = json.loads(result.stdout)
+    assert report["exact"] == 2 and report["restored"] == report["reorderedInstructions"] == 1
+    path = dest / "_reader/diff/000000000000000B.js"
+    envelope = json.loads(path.read_text().strip()[len("loadShaderDiff("):-2])
+    encoded = gzip.decompress(base64.b64decode(envelope["gzip"]))
+    bundle = tmp_path / "bundle.json"
+    for edit, message in (
+        (lambda d: d["record"]["restored"]["operand_order"].update(swaps=[]), b"unexpected instruction"),
+        (lambda d: d["record"]["restored"]["operand_order"].update(splits=42), b"plan coverage"),
+        (lambda d: d["record"].update(query_sha256="changed"), b"query fingerprint"),
+        (lambda d: d.update(rebuilt=d["original"]), b"binary comparison"),
+        (lambda d: d["restored"].update(rebuilt=d["rebuilt"]), b"unexpected tokens"),
+    ):
+        data = json.loads(encoded)
+        edit(data)
+        bundle.write_text(json.dumps(data))
+        bad = subprocess.run([*command, bundle], capture_output=True)
+        assert bad.returncode == 2 and message in bad.stderr, bad.stderr
+
+
 def test_replay_viewer_download_and_stale_source(demo, tmp_path, monkeypatch, capsys):
     dest = tmp_path / "viewer"
     export_library(demo, dest, viewer=True)

@@ -128,7 +128,7 @@ function expressionHTML(text) {
     if (token[0] === "#" || token[0] === "$") return '<span class="number">' + token + "</span>";
     if (token[0] === "f") return '<span class="call">' + token + "</span>";
     if (!diffGraph.locations.has(token)) return token;
-    return '<a class="expression" tabindex="-1" href="#' + current.id + '/diff/ssa/' + token
+    return '<a class="expression" tabindex="-1" href="#' + current.id + diffBase() + '/ssa/' + token
       + '" data-expression="' + token + '" title="Go to ' + token + '">' + token + "</a>";
   });
 }
@@ -163,7 +163,7 @@ function diffRow(pair, i, mode) {
     if (line.offset !== undefined && diffData) {
       const key = (side ? "rebuilt/" : "original/") + line.offset;
       const label = key.replace("/", " DWORD ");
-      number = '<a class="word" href="#' + current.id + '/diff/' + key + '" data-word="' + key
+      number = '<a class="word" href="#' + current.id + diffBase() + '/' + key + '" data-word="' + key
         + '" tabindex="-1" title="Link to ' + label + '">' + number + '</a>';
       if (diffGraph?.sites.has(key)) {
         const name = /^[vp]\d+$/.test(line.name) ? ' data-name="' + line.name + '"' : "";
@@ -205,7 +205,8 @@ function diffHTML(rows, mode, fold) {
   return html.join("");
 }
 
-let diffData, diffLines, starts, focusIndex, diffGraph;
+let rawDiff, diffData, diffLines, starts, focusIndex, diffGraph;
+let restoredView = false;
 let foldExpressions = true, foldListings = false;
 const loadingDiffs = new Set();
 
@@ -214,9 +215,21 @@ function diffError(message) {
   $("status").textContent = "Comparison unavailable";
 }
 
+function diffBase() {
+  return restoredView ? "/diff/restored" : "/diff";
+}
+
 function diffPath() {
   const mode = $("diffMode").value;
-  return mode === "asm" ? "/diff" : "/diff/" + mode;
+  return diffBase() + (mode === "asm" ? "" : "/" + mode);
+}
+
+function switchBackend(useOrder) {
+  restoredView = useOrder;
+  $("validation").value = "";
+  searchResults();
+  history.pushState(null, "", "#" + current.id + diffPath());
+  requestDiff(current);
 }
 
 function requestDiff(row) {
@@ -255,10 +268,10 @@ async function loadShaderDiff({id, gzip}) {
     const data = await new Response(stream).json();
     if (tab !== DIFF || current.id !== id) return;
     if (data.record.selector !== current.selector) throw new Error("The selector does not match.");
-    for (const side of [data.original, data.rebuilt]) {
+    for (const side of [data.original, data.rebuilt, data.restored?.rebuilt]) {
       if (side) side.bytes = unpack64(side.binary);
     }
-    diffData = data;
+    rawDiff = data;
     showDiff();
   } catch (error) {
     if (tab === DIFF && current.id === id) diffError("Cannot open this comparison. " + error.message);
@@ -268,6 +281,8 @@ async function loadShaderDiff({id, gzip}) {
 }
 
 function showDiff() {
+  $("backend").value = restoredView ? "restored" : "fxc";
+  diffData = restoredView ? restoredSnapshot(rawDiff) : rawDiff;
   const {record, original, rebuilt} = diffData;
   diffGraph = diffData.query ? traceGraph(diffData.query) : null;
   const status = verdicts[record.status];
@@ -327,7 +342,9 @@ function renderDiff(keepFocus = false) {
     return (stream.offsets.length - 1).toLocaleString("en-US") + " instructions";
   }
   $("before").textContent = "Original DXBC · " + count(diffData.original, 0);
-  $("after").textContent = "Recompiled HLSL · " + count(diffData.rebuilt, 1);
+  const result = diffData.record.operand_order ? "Restored order" :
+    restoredView ? "Unchanged FXC" : "Recompiled HLSL";
+  $("after").textContent = result + " · " + count(diffData.rebuilt, 1);
   attachSource(mode);
   starts = changes(diffLines);
   focusIndex = keepFocus && focusIndex < starts.length ? focusIndex : -1;
@@ -442,7 +459,7 @@ function gotoMatch(step) {
 function jumpToExpression(id, remember = true) {
   const index = diffGraph.locations.get(id);
   if (index === undefined) return;
-  const hash = "#" + current.id + "/diff/ssa/" + id;
+  const hash = "#" + current.id + diffBase() + "/ssa/" + id;
   if (remember && location.hash !== hash) history.pushState(null, "", hash);
   focusIndex = starts.findLastIndex(i => i <= index);
   focusRow(index);
@@ -458,7 +475,7 @@ function jumpToWord(side, offset, remember = true) {
   }
   const position = diffLines.findIndex(pair => pair[side === "original" ? 0 : 1]?.offset === offset);
   if (position < 0) return;
-  const hash = "#" + current.id + "/diff/" + side + "/" + offset;
+  const hash = "#" + current.id + diffBase() + "/" + side + "/" + offset;
   if (remember && location.hash !== hash) {
     history.pushState(null, "", hash);
   }
@@ -523,6 +540,62 @@ function showFloatLaws(r, add) {
   }
 }
 
+function orderEvidence(add) {
+  const raw = rawDiff, final = raw.record.restored;
+  if (!final) return;
+  const plan = final.operand_order;
+  add("h3", "Operand order");
+  add("p", "Raw FXC · " + verdicts[raw.record.status] + ". Restored order · " + verdicts[final.status] + ".");
+  add("p", "The optional compiler pass reorders the first two sources in the indicated lanes. " +
+    "The ordered proof compares the resulting binary with the game shader. Plain FXC keeps its own result.");
+  const change = add("button", restoredView ? "View raw FXC ↗" : "View restored order ↗");
+  change.className = "inspect";
+  change.onclick = () => {
+    $("evidence").close();
+    switchBackend(!restoredView);
+  };
+  const edits = add("details", "");
+  edits.className = "orderEdits";
+  add("summary", plan.swaps.length + " reordered instructions · " + plan.splits + " vector splits", edits);
+  edits.ontoggle = () => {
+    if (!edits.open || edits.children.length > 1) return;
+    const old = raw.rebuilt, fresh = raw.restored.rebuilt;
+    const offsets = new Map(old.offsets.map((v, i) => [v, i]));
+    let extra = 0;
+    function operation(label, stream, index, useOrder) {
+      const offset = stream.offsets[index];
+      const row = add("div", "", edits);
+      const b = add("button", label + " · " + offset, row);
+      b.title = "View instruction at DWORD " + offset;
+      b.className = "inspect";
+      b.onclick = () => {
+        $("evidence").close();
+        if (restoredView !== useOrder) switchBackend(useOrder);
+        jumpToWord("rebuilt", offset);
+      };
+      add("code", stream.listing[index]?.at(-1)?.trim() || "Listing unavailable", row);
+    }
+    for (const [offset, mask] of plan.swaps) {
+      const index = offsets.get(offset), after = index + extra;
+      const size = old.offsets[index + 1] - offset;
+      const changed = fresh.offsets[after + 1] - fresh.offsets[after];
+      const lanes = [..."xyzw"].filter((_, bit) => mask & (1 << bit)).join("");
+      const read = new DataView(fresh.bytes.buffer, fresh.bytes.byteOffset, fresh.bytes.byteLength);
+      const at = fresh.chunks[fresh.program][0] + (fresh.offsets[after] + 1) * 4;
+      const full = new DataView(old.bytes.buffer, old.bytes.byteOffset, old.bytes.byteLength)
+        .getUint32(old.chunks[old.program][0] + (offset + 1) * 4, true) >>> 4 & 15;
+      const split = size === changed && (read.getUint32(at, true) >>> 4 & 15) !== full;
+      add("h4", "Swap ." + lanes + (split ? " · split write" : ""), edits);
+      operation("FXC", old, index, false);
+      operation("Ordered", fresh, after, true);
+      if (split) {
+        operation("Ordered", fresh, after + 1, true);
+        ++extra;
+      }
+    }
+  };
+}
+
 function showEvidence() {
   const {record: r, original, rebuilt, query, input} = diffData;
   const panel = $("proofInfo");
@@ -543,7 +616,9 @@ function showEvidence() {
     check.onclick = () => showLocalCheck();
   }
   add("p", r.source_name + " · " + r.entry_point + " · " + r.profile + " · " + r.compiler_flags);
-  if (r.dxbc_exact) add("p", "FXC produced the same bytes across the entire DXBC file.");
+  orderEvidence(add);
+  if (r.dxbc_exact) add("p", (r.operand_order ? "The restored output" : "FXC") +
+    " produced the same bytes across the entire DXBC file.");
   else if (r.status === "program-exact") {
     add("p", "The executable token stream and runtime interface match. The container differs.");
   } else if (r.status === "interface-changed") {
@@ -644,24 +719,36 @@ function showEvidence() {
   $("downloads").replaceChildren();
   if (canReplay) {
     const snapshot = {
-      record: r, input, query, original: {binary: original.binary}, rebuilt: {binary: rebuilt.binary},
+      record: rawDiff.record, input, query: rawDiff.query, original: {binary: original.binary},
+      rebuilt: {binary: rawDiff.rebuilt.binary},
     };
-    if (floatLaws && r.status === "conditional") snapshot.fp32 = floatLaws;
+    if (rawDiff.restored) {
+      snapshot.restored = {
+        rebuilt: {binary: rawDiff.restored.rebuilt.binary}, query: rawDiff.restored.query,
+      };
+    }
+    if (floatLaws && rawDiff.record.status === "conditional") snapshot.fp32 = floatLaws;
     downloadFile("Replay bundle", "evidence.json", JSON.stringify(snapshot));
   }
-  if (query) downloadFile("SMT-LIB", "query.smt2", query);
+  const prefix = r.operand_order ? "restored-" : "";
+  if (query) downloadFile("SMT-LIB", prefix + "query.smt2", query);
   if (diffData.witness) downloadFile("Witness", "witness.smt2", diffData.witness);
-  downloadFile("Result", "result.json", JSON.stringify(r, null, 2) + "\n");
+  downloadFile("Result", prefix + "result.json", JSON.stringify(r, null, 2) + "\n");
   downloadFile("FXC input", "input.hlsl", input);
   if (rebuilt && fxLocations.size) {
-    downloadFile("FXC lines", "lines.json", JSON.stringify({
+    downloadFile("FXC lines", prefix + "lines.json", JSON.stringify({
       files: fileList(current), rebuilt_sha256: r.rebuilt_sha256,
       fields: ["program_dword", "file_index", "line", "optional_register_note"],
       ...diffData.sourceMap,
     }));
   }
   downloadFile("Original", "original.dxbc", original.bytes);
-  if (rebuilt) downloadFile("Rebuilt", "rebuilt.dxbc", rebuilt.bytes);
+  if (rebuilt) downloadFile("Rebuilt", "rebuilt.dxbc", rawDiff.rebuilt.bytes);
+  if (rawDiff.restored) {
+    const plan = rawDiff.record.restored.operand_order;
+    downloadFile("Restored", "restored.dxbc", rawDiff.restored.rebuilt.bytes);
+    downloadFile("Swap plan", "order.json", JSON.stringify(plan, null, 2) + "\n");
+  }
   const all = add("a", "All results ↗", $("downloads"));
   all.href = "proofs.json";
   all.target = "_blank";
@@ -672,6 +759,7 @@ function showEvidence() {
 
 function initDiff() {
   initSource();
+  $("backend").onchange = () => switchBackend($("backend").value === "restored");
   $("evidence").onclose = () => {
     for (const link of $("downloads").querySelectorAll("[download]")) URL.revokeObjectURL(link.href);
   };

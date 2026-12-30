@@ -3,7 +3,7 @@
 // Portable reader for the SM5 programs in a proof. Decode the two raw binaries,
 // never the disassembly or the offsets supplied for the side-by-side view.
 // Field definitions: Microsoft d3d11TokenizedProgramFormat.hpp.
-function readShaderPair(left, right, record) {
+function readShaderPair(left, right, record, keepTokens = false) {
   function check(condition, message) {
     if (!condition) throw new Error("DXBC check · " + message);
   }
@@ -178,9 +178,19 @@ function readShaderPair(left, right, record) {
         check(/^(sample|gather|ld)/.test(name) && [1, 2, 3].includes(extension & 63), "opcode extension");
         mode += "_" + extension.toString(16).padStart(8, "0");
       }
-      const args = Array.from({length: count}, () => operand());
+      const ranges = keepTokens ? [] : null;
+      const args = Array.from({length: count}, () => {
+        const start = pc, arg = operand();
+        if (ranges) ranges.push(code.subarray(start, pc));
+        return arg;
+      });
       check(pc === limit, "unused instruction words");
-      body.push({offset, name, flags, args, mode});
+      const inst = {offset, name, flags, args, mode};
+      if (ranges) {
+        inst.operands = ranges;
+        inst.words = code.subarray(offset, limit);
+      }
+      body.push(inst);
     }
     check(body.at(-1)?.name === "ret", "no final return");
     return {body, arrays, constants, shapes, declarations: declarations.sort().join(";")};

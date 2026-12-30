@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
 const assert = require("node:assert/strict");
-const {checkShaderSnapshot, checkShaderQuery} = require("./check.js");
+const {checkShaderSnapshot, checkShaderQuery, checkRestoredSnapshot} = require("./check.js");
 globalThis.crypto ??= require("node:crypto").webcrypto;
 
 function json(file) {
@@ -69,16 +69,24 @@ function* snapshots(target) {
 
 async function main(args) {
   const ordered = args.includes("--ordered-only");
-  const targets = args.filter(a => a !== "--ordered-only");
+  const restored = args.includes("--restored");
+  const targets = args.filter(a => a !== "--ordered-only" && a !== "--restored");
   if (targets.length !== 1 || targets[0].startsWith("-")) {
-    throw new Error("Usage: node check-library.js [--ordered-only] <library-directory | replay-bundle.json>");
+    throw new Error("Usage: node check-library.js [--ordered-only] [--restored] <library-directory | replay-bundle.json>");
   }
   const summary = {snapshots: 0, exact: 0, program: 0, proved: 0, conditional: 0,
     unresolved: 0, translations: 0, instructions: 0, obligations: 0, open: 0};
+  if (restored) Object.assign(summary, {restored: 0, reorderedInstructions: 0, splits: 0});
   for (const data of snapshots(targets[0])) {
     ++summary.snapshots;
     try {
-      const result = await checkShaderSnapshot(data);
+      const result = restored ? await checkRestoredSnapshot(data) : await checkShaderSnapshot(data);
+      if (restored && data.restored) {
+        ++summary.restored;
+        const plan = data.record.restored.operand_order;
+        summary.reorderedInstructions += plan.swaps.length;
+        summary.splits += plan.splits;
+      }
       if (result.checkedBytes) {
         ++summary[result.exact ? "exact" : "program"];
         continue;

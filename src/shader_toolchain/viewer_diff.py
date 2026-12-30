@@ -129,6 +129,13 @@ def diff_payload(item: Comparison, compiler: D3DCompiler, original_assembly: str
     }
     if item.locations:
         data["sourceMap"] = item.locations
+    if item.restored:
+        ordered = item.restored
+        data["restored"] = {
+            "rebuilt": _side(ordered.bytecode, compiler),
+            "query": ordered.evidence.smt2,
+            "sourceMap": ordered.locations,
+        }
     if item.evidence.witness:
         data["witness"] = item.evidence.witness
     # Keep index.html fast even for a 4,500-instruction program. Load and
