@@ -1,6 +1,8 @@
 "use strict";
 
 const DIFF = -1;
+let floatLaws = null;
+function loadFloatLaws(data) { floatLaws = data; }
 const verdicts = {
   "dxbc-exact": "Identical DXBC",
   "program-exact": "Identical program",
@@ -311,6 +313,44 @@ function downloadFile(label, suffix, bytes) {
   $("downloads").append(link);
 }
 
+function showFloatLaws(r, add) {
+  if (!floatLaws || r.status !== "conditional") return;
+  const {lemmas, policy} = floatLaws;
+  const used = new Set();
+  function include(op) {
+    if (used.has(op)) return;
+    used.add(op);
+    for (const dep of lemmas[op].requires) include(dep);
+  }
+  const remaining = [];
+  for (const law of r.assumptions) {
+    const op = law.slice(10);
+    if (law.startsWith("symmetric-") && Object.hasOwn(lemmas, op)) include(op);
+    else remaining.push(law);
+  }
+  if (!used.size) return;
+  const detail = add("details", "");
+  add("summary", "Reference FP32 proofs · " + (remaining.length
+    ? remaining.length + " assumptions remain" : "all listed assumptions covered"), detail);
+  add("p", policy, detail);
+  add("p", "These proofs use one specific arithmetic policy. Direct3D allows other NaN encodings and zero tie rules.", detail);
+  if (remaining.length) add("p", "Still required · " + remaining.join(", "), detail);
+  const list = add("ul", "", detail);
+  for (const op of Object.keys(lemmas).filter(k => used.has(k))) {
+    const item = add("li", "", list);
+    const link = add("a", op + ".smt2 ↓", item);
+    link.href = "fp32/" + op + ".smt2";
+    link.download = op + ".smt2";
+    const proof = lemmas[op];
+    let text = " · " + proof.solver + " proof";
+    if (proof.cross_check) {
+      text += " · " + proof.cross_check.solver + (proof.cross_check.checked ? " proof checked" : " UNSAT");
+    }
+    if (proof.requires.length) text += " · Uses " + proof.requires.join(" and ");
+    item.append(text);
+  }
+}
+
 function showEvidence() {
   const {record: r, original, rebuilt, query, input} = diffData;
   const panel = $("proofInfo");
@@ -358,6 +398,7 @@ function showEvidence() {
       if (r.assumptions.some(x => x.startsWith("symmetric-"))) {
         add("p", "NaN payloads, signed zero and hardware-specific arithmetic can make operand order matter.");
       }
+      showFloatLaws(r, add);
     }
     if (r.countermodel) {
       add("h3", "Countermodel in the abstraction");
@@ -379,6 +420,7 @@ function showEvidence() {
     const snapshot = {
       record: r, input, query, original: {binary: original.binary}, rebuilt: {binary: rebuilt.binary},
     };
+    if (floatLaws && r.status === "conditional") snapshot.fp32 = floatLaws;
     downloadFile("Replay bundle", "evidence.json", JSON.stringify(snapshot));
     const instructions = add("details", "");
     add("summary", "Recompile and verify the replay bundle", instructions);

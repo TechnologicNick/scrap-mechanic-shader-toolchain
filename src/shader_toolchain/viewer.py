@@ -124,13 +124,19 @@ def _shared_sources(module: _Module, source: SharedModule, variants: list[dict])
 
 def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
-    cross_check: bool = False,
+    cross_check: bool = False, fp32: bool = False,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
     assets = files("shader_toolchain").joinpath("reader")
     data = root / "_reader"
     data.mkdir()
     (data / "diff").mkdir()
+    laws = None
+    if fp32:
+        from .proof.fp32 import prove_laws
+
+        laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
+    _script(data / "fp32.js", "loadFloatLaws", laws)
     for path in (root / "index.html", *(data / p for p in ("viewer.css", "code.js", "diff.js", "viewer.js"))):
         path.write_bytes(assets.joinpath(path.name).read_bytes())
 
@@ -145,10 +151,10 @@ def write_viewer(
     if jobs is None:
         jobs = DEFAULT_WORKERS if len(rows) >= DEFAULT_WORKERS else 1
     with closing(comparisons(sources, jobs=min(jobs, len(rows)), cross_check=cross_check)) as results:
-        return _publish(corpus, root, originals, groups, results)
+        return _publish(corpus, root, originals, groups, results, laws)
 
 
-def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results) -> dict:
+def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None) -> dict:
     data = root / "_reader"
     compiler = D3DCompiler()
     reflector = ShaderReflector()
@@ -193,8 +199,13 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results) -
     _script(data / "catalog.js", "loadShaderCatalog", catalog)
     summary = summarize(proofs)
     summary["source"] = "standalone"
+    report = {"format_version": 1, "summary": summary, "shaders": proofs}
+    if laws:
+        from .proof.fp32 import coverage
+
+        summary["fp32"] = coverage(proofs, laws)
+        report["fp32"] = laws
     (root / "proofs.json").write_text(
-        json.dumps({"format_version": 1, "summary": summary, "shaders": proofs}, indent=2)
-        + "\n", encoding="utf-8", newline="\n",
+        json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n",
     )
     return summary

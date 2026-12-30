@@ -35,6 +35,14 @@ def _context() -> z3.Context:
     return z3.Context(proof=True)
 
 
+def refutation(solver: z3.Solver) -> z3.ExprRef:
+    """Require a refutation even for goals solved entirely by simplification."""
+    tree = solver.proof()
+    if not tree.num_args() or not z3.is_false(tree.arg(tree.num_args() - 1)):
+        raise RuntimeError("Z3 did not supply a refutation")
+    return tree
+
+
 def _solver(query: Query, timeout_ms: int) -> z3.Solver:
     ctx = _context()
     simplify = z3.With(z3.Tactic("simplify", ctx=ctx), bv_ite2id=True)
@@ -113,11 +121,7 @@ def _discharge(
     record["solver_result"] = str(result)
     proof = ""
     if result == z3.unsat:
-        # Demand a proof term concluding false, including for goals solved
-        # entirely by simplification. Only serialize the large tree on demand.
-        tree = solver.proof()
-        if not tree.num_args() or not z3.is_false(tree.arg(tree.num_args() - 1)):
-            raise RuntimeError("Z3 did not supply a refutation")
+        tree = refutation(solver)
         record["proof_rule"] = str(tree.decl())
         if keep_proof:
             proof = tree.sexpr() + "\n"

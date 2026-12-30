@@ -138,6 +138,17 @@ def test_replay_regenerates_claims_even_if_all_saved_hashes_agree(demo, tmp_path
         replay(entry, corpus=demo)
 
 
+def test_reference_policy_retains_primary_claims_and_replays_its_lemmas(demo, tmp_path):
+    dest = tmp_path / "viewer"
+    summary = export_library(demo, dest, viewer=True, fp32=True)
+    assert summary["statuses"] == {"dxbc-exact": 1, "conditional": 1}
+    assert summary["fp32"]["conditional_covered"] == 1
+    assert replay(dest, jobs=1)["summary"]["fp32"] == summary["fp32"]
+    (dest / "fp32/mul.smt2").write_text("(assert false)")
+    with pytest.raises(ToolchainError, match="FP32 query changed"):
+        replay(dest, jobs=1)
+
+
 def test_cli_can_refuse_added_assumptions(demo, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", [
         "sm-shaders", "prove", str(demo), "-m", "demo", "--selector", "000000000000000b",

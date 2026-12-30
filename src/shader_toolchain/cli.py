@@ -178,6 +178,18 @@ def build_parser() -> argparse.ArgumentParser:
     replay_parser.add_argument("-j", "--jobs", type=int, help="compiler and solver processes (up to 8 by default)")
     replay_parser.add_argument("--timeout-ms", type=int, default=10000, help="per solver check")
     replay_parser.add_argument("--cvc5", action="store_true", help="also check a new cvc5 refutation")
+    for parser_with_proofs in (export_parser, prove, replay_parser):
+        parser_with_proofs.add_argument(
+            "--fp32", action="store_true",
+            help="prove the arithmetic symmetry laws for a binary32 reference policy",
+        )
+    laws_parser = commands.add_parser(
+        "prove-fp32", help="prove just the binary32 reference arithmetic laws",
+    )
+    laws_parser.add_argument("--evidence", type=Path, help="write the SMT-LIB lemmas to a new directory")
+    laws_parser.add_argument("--proof-tree", action="store_true", help="also write the Z3 proof trees")
+    laws_parser.add_argument("--cvc5", action="store_true", help="independently solve the lemmas in cvc5")
+    laws_parser.add_argument("--timeout-ms", type=int, default=10000, help="per solver check")
     fuzz_parser = commands.add_parser(
         "gpu-fuzz", help="differentially fuzz exact and semantic shaders on D3D11"
     )
@@ -232,7 +244,7 @@ def main() -> int:
             result = export_library(
                 args.corpus, args.output, modules=args.module, stage=args.stage,
                 required_defines=args.define, excluded_defines=args.without, viewer=args.viewer,
-                jobs=args.jobs, cross_check=args.cvc5,
+                jobs=args.jobs, cross_check=args.cvc5, fp32=args.fp32,
             )
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0
@@ -295,6 +307,15 @@ def main() -> int:
             )
             print(json.dumps(summary, indent=2, sort_keys=True))
             return 0
+        if args.command == "prove-fp32":
+            from .proof.fp32 import prove_laws
+
+            result = prove_laws(
+                evidence=args.evidence, timeout_ms=args.timeout_ms,
+                keep_proof=args.proof_tree, cross_check=args.cvc5,
+            )
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0
         if args.command in ("prove", "replay"):
             from .proof.batch import prove_corpus
 
@@ -306,7 +327,7 @@ def main() -> int:
                 from .proof.replay import replay
                 result = replay(
                     args.evidence, corpus=args.corpus, selector=args.selector, jobs=args.jobs,
-                    timeout_ms=args.timeout_ms, cross_check=args.cvc5, progress=progress,
+                    timeout_ms=args.timeout_ms, cross_check=args.cvc5, fp32=args.fp32, progress=progress,
                 )
             else:
                 result = prove_corpus(
@@ -314,11 +335,13 @@ def main() -> int:
                     required_defines=args.define, excluded_defines=args.without,
                     library=args.library, shared=args.shared, jobs=args.jobs, timeout_ms=args.timeout_ms,
                     ordered_only=args.ordered_only, keep_proof=args.proof_tree, report=args.report,
-                    evidence=args.evidence, progress=progress, cross_check=args.cvc5,
+                    evidence=args.evidence, progress=progress, cross_check=args.cvc5, fp32=args.fp32,
                 )
             summary = result["summary"]
             if summary["variants"] == 1 and args.command == "prove":
-                display = result["shaders"][0]
+                display = dict(result["shaders"][0])
+                if "fp32" in summary:
+                    display["fp32"] = summary["fp32"]
             else:
                 display = {k: v for k, v in summary.items() if k != "by_module"}
                 if summary["unresolved"]:

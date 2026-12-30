@@ -15,21 +15,26 @@ def require_cvc5():
     return cvc5
 
 
-def check(smt2: str, timeout_ms: int) -> dict:
+def check(smt2: str, timeout_ms: int, *, floating_point: bool = False) -> dict:
     """Check a *regenerated* query. Never execute commands from a downloaded file."""
     cvc5 = require_cvc5()
     manager = cvc5.TermManager()
     solver = cvc5.Solver(manager)
-    for name, value in {
+    solver.setOption("tlimit-per", str(timeout_ms))
+    # cvc5's FP rewrites can contain trust steps. Use its independent
+    # decision procedure on the FP lemmas and make no proof-checking claim
+    # there. Every shader query itself is QF_UFBV and always uses strict mode.
+    strict = {
         "proof-mode": "full-proof-strict",
         "check-proofs": "true",
         "proof-check": "lazy",
         "check-proofs-complete": "true",
         "proof-allow-trust": "false",
         "proof-granularity": "dsl-rewrite-strict",
-        "tlimit-per": str(timeout_ms),
-    }.items():
-        solver.setOption(name, value)
+    }
+    if not floating_point:
+        for name, value in strict.items():
+            solver.setOption(name, value)
 
     parser = cvc5.InputParser(solver)
     parser.setStringInput(
@@ -50,7 +55,7 @@ def check(smt2: str, timeout_ms: int) -> dict:
         "solver_result": str(result),
         "checked": False,
     }
-    if not result.isUnsat():
+    if not result.isUnsat() or floating_point:
         return record
 
     # FULL proofs discharge the definitions and assertions with SCOPE. Check

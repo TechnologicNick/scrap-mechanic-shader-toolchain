@@ -78,36 +78,51 @@ def _index(rows: list[dict]) -> dict[str, dict]:
     return by_key
 
 
-def _load(root: Path) -> tuple[dict[str, dict], Callable[[dict], tuple[bytes, bytes, bytes, bytes]]]:
+def _load(root: Path) -> tuple[dict[str, dict], Callable, dict | None]:
     if root.is_file() and root.name in {"report.json", "proofs.json", "result.json"}:
         root = root.parent
     if root.is_file():
         bundle = json.loads(root.read_bytes())
-        return _index([bundle["record"]]), lambda row: _unpack(bundle, row)
+        return _index([bundle["record"]]), lambda row: _unpack(bundle, row), bundle.get("fp32")
     if (root / "result.json").is_file():
         row = json.loads((root / "result.json").read_bytes())
-        return _index([row]), lambda row: _directory(root, row)
+        return _index([row]), lambda row: _directory(root, row), None
     viewer = (root / "proofs.json").is_file()
     report = json.loads((root / ("proofs.json" if viewer else "report.json")).read_bytes())
     rows = _index(report["shaders"])
     if report["format_version"] != 1 or report["summary"]["variants"] != len(rows):
         raise ToolchainError("invalid proof report version or variant count")
+    laws = report.get("fp32")
+    if laws:
+        from .fp32 import lemmas
+
+        folder = root / "fp32"
+        if json.loads((folder / "laws.json").read_bytes()) != laws:
+            raise ToolchainError("FP32 results differ from the report")
+        for lemma in lemmas():
+            saved = (folder / f"{lemma.name}.smt2").read_bytes()
+            if saved != lemma.query.encode():
+                raise ToolchainError(f"{lemma.name}: FP32 query changed")
+            proof = laws["lemmas"][lemma.name].get("proof_sha256")
+            if proof and hashlib.sha256((folder / f"{lemma.name}.proof").read_bytes()).hexdigest() != proof:
+                raise ToolchainError(f"{lemma.name}: FP32 proof hash mismatch")
     if viewer:
         index = _index(json.loads((root / "index.json").read_bytes())["shaders"])
         if index.keys() != rows.keys():
             raise ToolchainError("library selectors differ from proof report")
-        return rows, lambda row: _viewer(root, row, index[row["selector"]])
-    return rows, lambda row: _directory(root / row["selector"][10:], row)
+        return rows, lambda row: _viewer(root, row, index[row["selector"]]), laws
+    return rows, lambda row: _directory(root / row["selector"][10:], row), laws
 
 
 def replay(
     root: Path, *, corpus: Path | None = None, selector: str | None = None,
     jobs: int | None = None, timeout_ms: int = 10000, cross_check: bool = False,
+    fp32: bool = False,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     """Rebuild the archived HLSL and require byte-for-byte identical queries."""
     try:
-        rows, load = _load(root.resolve())
+        rows, load, saved_laws = _load(root.resolve())
         if selector:
             key = "SM_SHADER_" + selector.upper().removeprefix("SM_SHADER_")
             if key not in rows:
@@ -161,6 +176,23 @@ def replay(
                 progress(len(fresh), len(rows))
         summary = summarize(fresh)
         summary.update({"source": "replay", "matched_corpus": corpus is not None})
-        return {"format_version": 1, "summary": summary, "shaders": fresh}
+        result = {"format_version": 1, "summary": summary, "shaders": fresh}
+        if fp32 or saved_laws:
+            from .fp32 import coverage, prove_laws
+
+            laws = prove_laws(cross_check=cross_check, timeout_ms=timeout_ms)
+            if saved_laws and (
+                saved_laws["profile"] != laws["profile"] or saved_laws["policy"] != laws["policy"]
+                or saved_laws["lemmas"].keys() != laws["lemmas"].keys()
+                or any(
+                    saved_laws["lemmas"][name][field] != record[field]
+                    for name, record in laws["lemmas"].items()
+                    for field in ("query_sha256", "solver_result", "requires")
+                )
+            ):
+                raise ToolchainError("replayed FP32 lemmas differ from the saved evidence")
+            result["fp32"] = laws
+            summary["fp32"] = coverage(fresh, laws)
+        return result
     except (AttributeError, TypeError, KeyError, EOFError, zlib.error) as error:
         raise ToolchainError(f"invalid replay evidence: {error}") from error

@@ -164,6 +164,7 @@ def prove_corpus(
     shared: Path | None = None, report: Path | None = None, evidence: Path | None = None,
     jobs: int | None = None, timeout_ms: int = 5000, ordered_only: bool = False,
     keep_proof: bool = False, cross_check: bool = False,
+    fp32: bool = False,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     corpus = corpus.resolve()
@@ -230,6 +231,14 @@ def prove_corpus(
         summary = summarize(rows)
         summary["source"] = "standalone" if library else "shared" if shared else "semantic"
         result = {"format_version": 1, "summary": summary, "shaders": rows}
+        if fp32:
+            from .fp32 import coverage, prove_laws
+
+            result["fp32"] = prove_laws(
+                evidence=dest / "fp32" if dest else None, cross_check=cross_check,
+                timeout_ms=timeout_ms, keep_proof=keep_proof,
+            )
+            summary["fp32"] = coverage(rows, result["fp32"])
         if dest and evidence:
             (dest / "report.json").write_bytes(_json(result))
             _output(evidence, corpus)

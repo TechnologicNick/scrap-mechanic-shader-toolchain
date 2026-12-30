@@ -134,10 +134,13 @@ def export_library(
     viewer: bool = False,
     jobs: int | None = None,
     cross_check: bool = False,
+    fp32: bool = False,
 ) -> dict[str, Any]:
     """Publish a new, self-contained source library only after all checks pass."""
     if cross_check and not viewer:
         raise ToolchainError("--cvc5 requires --viewer when exporting")
+    if fp32 and not viewer:
+        raise ToolchainError("--fp32 requires --viewer when exporting")
     corpus = corpus.resolve()
     if output.exists() or output.is_symlink():
         raise ToolchainError(f"output path already exists: {output}")
@@ -175,7 +178,9 @@ def export_library(
         )
         if viewer:
             from .viewer import write_viewer
-            proofs = write_viewer(corpus, root, shaders, rows, jobs=jobs, cross_check=cross_check)
+            proofs = write_viewer(
+                corpus, root, shaders, rows, jobs=jobs, cross_check=cross_check, fp32=fp32,
+            )
         if output.exists() or output.is_symlink():
             raise ToolchainError(f"output path already exists: {output}")
         root.rename(output)
@@ -188,6 +193,7 @@ def export_library(
             "report": str(output / "proofs.json"),
             "statuses": proofs["statuses"],
             "cross_checked": proofs["cross_checked"],
+            **({"fp32": proofs["fp32"]} if fp32 else {}),
             "unresolved": proofs["unresolved"],
         } if viewer else {}),
     }

@@ -183,7 +183,10 @@ class Encoding:
                 args = tuple(names[a] for a in operands)
                 raw = masks.expression(f"v{i}", op, args, functions)
                 expression = raw
-                if symmetry and op.partition("_mp")[0] not in exclude and (other := swap(op, operands)):
+                if (
+                    symmetry and op not in exclude and op.partition("_mp")[0] not in exclude
+                    and (other := swap(op, operands))
+                ):
                     # The rank merely chooses an orientation. The actual
                     # symmetry equation is an explicit SMT hypothesis, never
                     # a conclusion drawn from the ranks of the inputs.
@@ -192,7 +195,8 @@ class Encoding:
                     if order != reverse and (op, reverse) in orientations:
                         flipped = tuple(names[a] for a in other)
                         expression = _expression(op, flipped, functions)
-                        laws.add(op.partition("_mp")[0])
+                        # The FP32 lemmas do not cover minimum precision.
+                        laws.add(op)
                         definitions.append(f"(assert (= {raw} {expression})) ; symmetry of {op}")
                     else:
                         orientations.add((op, order))
