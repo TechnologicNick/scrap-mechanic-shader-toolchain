@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// Run with a trusted copy of this script and check.js. Read exports as data.
+// Run with a trusted copy of the reader scripts. Read exports as data.
 // No FXC, Python, Windows installation or external npm packages are needed.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -74,7 +74,7 @@ async function main(args) {
     throw new Error("Usage: node check-library.js [--ordered-only] <library-directory | replay-bundle.json>");
   }
   const summary = {snapshots: 0, exact: 0, program: 0, proved: 0, conditional: 0,
-    unresolved: 0, obligations: 0, open: 0};
+    unresolved: 0, translations: 0, instructions: 0, obligations: 0, open: 0};
   for (const data of snapshots(targets[0])) {
     ++summary.snapshots;
     try {
@@ -83,6 +83,8 @@ async function main(args) {
         ++summary[result.exact ? "exact" : "program"];
         continue;
       }
+      ++summary.translations;
+      summary.instructions += result.translation.original + result.translation.rebuilt;
       const proof = ordered && result.laws.size
         ? checkShaderQuery(data.query, new Set(result.laws.keys())) : result;
       summary.obligations += proof.goals.length;

@@ -96,14 +96,30 @@ node src/shader_toolchain/reader/check-library.js 6499CBF6AC5FDE82-evidence.json
 node src/shader_toolchain/reader/check-library.js --ordered-only build/library
 ```
 
-The export also includes both scripts in `_reader`. The command reads the
+The export also includes the checker scripts in `_reader`. The command reads the
 library payloads as data, checks the shader descriptors and re-expands the
 on-disk HLSL and quoted includes. A lone bundle has only the captured input.
-The checker verifies fingerprints against the record, compares the binaries
-and rederives equalities from the saved SMT formula. It parses the complete
-restricted grammar, checks sorts, requires every operand to be defined and
-admits only the explicit arithmetic equations described below. An unrecognized
-command stops the check.
+The portable checker verifies the fingerprints and performs two separate checks.
+
+1. **Is this the right formula?** The JavaScript [decoder](../src/shader_toolchain/reader/binary.js)
+   reads the token stream and output signature directly from each binary.
+   A [second interpreter](../src/shader_toolchain/reader/execute.js) builds
+   structured blocks, keeps a separate symbolic register state on each branch
+   and reconstructs the observations. The [translation check](../src/shader_toolchain/reader/lift.js)
+   matches both sides of every obligation to the saved formula **with every
+   arithmetic swap removed**. It uses suggestions about loop variables and
+   quad responses only after checking their obligations, including induction
+   and causal order. It rejects missing and extra goals. Replacing a shader
+   and updating all the hashes still fails if the old proof describes
+   different behavior. The local interface test is conservative. It requires
+   identical signature, reflection and feature chunks, apart from the empty
+   compute signatures discussed below. Some metadata changes require native
+   reflection and can only be checked with `replay`.
+2. **Does the formula prove equivalence?** The checker parses the complete
+   restricted grammar, checks sorts, requires every operand to be defined
+   and admits only the explicit arithmetic equations described below.
+   An unrecognized command stops the check. It tries to prove the resulting
+   equalities, using only the enabled equations.
 
 The key idea is [congruence](https://www.cs.upc.edu/~roberto/papers/IC06.pdf).
 Equal terms receive a common ID. Applying the same operation to the same
@@ -115,9 +131,11 @@ When every goal has identical IDs on both sides, the disjunction of
 inequalities must be false. An open goal means this limited procedure
 could not finish. It supplies no counterexample.
 
-This is a third check of the shader formulas. It does not check the solvers'
-proof trees, recompile the source, regenerate the SSA or discharge the FP32
-laws. Use `replay` below for fresh compilation, translation and SMT checks.
+The portable checker independently interprets the binaries under the same
+SM5 model. Both interpreters can still share a misunderstanding of the
+specification. The browser does not check solver proof trees, recompile the
+source or discharge the FP32 laws. Use `replay` below for fresh compilation,
+translation and SMT checks.
 
 ## What the proof checks
 

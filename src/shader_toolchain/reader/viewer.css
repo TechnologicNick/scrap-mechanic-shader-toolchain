@@ -266,6 +266,9 @@ dialog::backdrop { background: #000a }
 .summaryFilters select { flex: 1; min-width: 116px; padding: 0 6px }
 #summaryStats, .summaryFoot { color: var(--soft); font-size: 12px; padding: 10px 18px }
 .summaryFoot { border-top: 1px solid var(--edge) }
+.summaryFoot details { margin-top: 6px; line-height: 1.5 }
+.summaryFoot summary { width: fit-content; color: var(--blue); cursor: pointer }
+.summaryFoot code { user-select: text; color: var(--text); overflow-wrap: anywhere }
 .summaryFoot a { color: var(--blue); margin-left: .3em; white-space: nowrap }
 .summaryScroll { flex: 1; overflow: auto; scrollbar-color: #495463 transparent; scrollbar-width: thin }
 #summaryTable { width: 100%; border-spacing: 0; font-variant-numeric: tabular-nums }

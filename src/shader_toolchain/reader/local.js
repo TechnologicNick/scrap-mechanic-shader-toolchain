@@ -14,7 +14,7 @@ async function showLocalCheck(disabled = new Set(), selected = -1) {
   const back = traceElement(header, "button", "← Evidence", "inspect");
   back.onclick = showEvidence;
   back.focus({preventScroll: true});
-  const integrity = traceElement(header, "span", "Checking the saved files…");
+  const integrity = traceElement(header, "span", "Checking the saved binaries…");
   let proof;
   try {
     proof = await checkShaderSnapshot(snapshot);
@@ -33,12 +33,17 @@ async function showLocalCheck(disabled = new Set(), selected = -1) {
     if (!proof.exact) {
       traceElement(root, "p", "Different chunks · " + snapshot.record.changed_chunks.join(", "));
     }
-    traceElement(root, "p", "The browser read the chunk directories and compared the two saved binaries. The export checked the runtime interface. Use replay to recompile the HLSL.");
+    traceElement(root, "p", "The browser compared the two saved binaries and checked the interface chunks. Use replay to recompile the HLSL.");
     return;
   }
 
   const summary = traceElement(root, "strong", "", "localCount");
   summary.setAttribute("role", "status");
+  const translation = proof.translation;
+  const format = n => n.toLocaleString("en-US");
+  traceElement(root, "p", "✓ Reconstructed the ordered checks from " +
+    format(translation.original) + " original and " + format(translation.rebuilt) +
+    " rebuilt instructions. All match the saved formula.");
   const description = traceElement(root, "p");
   const toggles = new Map(), ops = [...proof.laws.keys()].sort();
   if (ops.length) {
@@ -64,8 +69,12 @@ async function showLocalCheck(disabled = new Set(), selected = -1) {
 
   const details = traceElement(root, "details");
   traceElement(details, "summary", "How this check works");
-  traceElement(details, "p", "The browser reads the full saved SMT formula. It gives the same ID to identical inputs and operations on equal arguments. It checks every swap, then applies exact bit and Boolean identities. If both sides of a check reduce to the same ID, they agree for every input under these assumptions.");
-  traceElement(details, "p", "This independent check covers the formula. It relies on the saved translation from DXBC. Use replay to repeat compilation, interface checks and translation with the native tools.");
+  traceElement(details, "p", "The browser decodes the DXBC itself. It reconstructs the outputs, control flow and resource accesses, then matches them to the ordered formula with all arithmetic swaps removed. Loop invariants must have both an initial and a preservation check.");
+  traceElement(details, "p", format(translation.outputs) + " output lanes · " +
+    format(translation.sites) + " event and quad sites · " + format(translation.loops) +
+    " loops · " + format(translation.invariants) + " invariants");
+  traceElement(details, "p", "The browser checks each enabled operand swap, then applies exact bit and Boolean identities. Equal expressions get the same ID. When both sides of a check have the same ID, they agree for every input under the selected assumptions.");
+  traceElement(details, "p", "This checks the two saved binaries under the shared instruction model. Use replay to recompile the HLSL, verify its origin against your corpus and check the FP32 laws.");
   const stats = traceElement(details, "p");
   const rewrites = traceElement(details, "dl");
   const heading = traceElement(root, "h3");

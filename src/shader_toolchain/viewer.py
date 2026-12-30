@@ -138,7 +138,8 @@ def write_viewer(
         laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
     _script(data / "fp32.js", "loadFloatLaws", laws)
     scripts = (
-        "viewer.css", "code.js", "diff.js", "trace.js", "check.js",
+        "viewer.css", "code.js", "diff.js", "trace.js",
+        "binary.js", "words.js", "execute.js", "lift.js", "check.js",
         "check-library.js", "local.js", "summary.js", "viewer.js",
     )
     for path in (root / "index.html", *(data / p for p in scripts)):

@@ -114,7 +114,11 @@ Open **Proof summary** to filter by module, result, stage or arithmetic rule.
 **DXBC diff** shows original and recompiled instructions, exact literal bits,
 token words, SSA expressions, reflection and bytes. Use **Trace SSA** to
 follow a proof back to individual instructions. Click the result for evidence
-downloads. You can limit the export with `-m main_part` or `--stage pixel`.
+downloads. **Check proof locally** decodes both binaries again in the browser,
+matches the formula to their behavior and checks the proof with the selected
+arithmetic rules. Run `node src/shader_toolchain/reader/check-library.js build/library`
+to check a whole export without FXC. You can limit the export with
+`-m main_part` or `--stage pixel`.
 
 Shared modules contain no per-selector dispatch. `main_part` combines material
 helpers with a common vertex and pixel pipeline. `indirect_light` and

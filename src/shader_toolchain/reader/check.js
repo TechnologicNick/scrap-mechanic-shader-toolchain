@@ -3,8 +3,9 @@
 // An independent, deliberately small checker for the generated SMT-LIB subset.
 // Parse the complete formula. Every accepted definition is acyclic. Equal keys
 // mean equal values by congruence, never by approximate floating-point math.
-// This checks the formula, not the DXBC-to-formula translation or its origin.
-function checkShaderQuery(query, disabled = new Set()) {
+// A second pass can send the ordered terms, before any rewrites, to the
+// binary interpreter. Its job is to check what the formula actually covers.
+function checkShaderQuery(query, disabled = new Set(), inspect = null) {
   const values = new Map(), arities = new Map(), nodes = new Map();
   const laws = new Map(), rules = new Map(), goals = [];
   function requireThat(ok, detail) {
@@ -124,7 +125,8 @@ function checkShaderQuery(query, disabled = new Set()) {
       const op = parts[i++], args = [];
       while (i < parts.length && parts[i] !== ")") args.push(read());
       requireThat(parts[i++] === ")", "unbalanced term");
-      return apply(op, args);
+      const checked = apply(op, args);
+      return inspect ? intern(op, args, checked.sort) : checked;
     }
     const result = read();
     requireThat(i === parts.length, "extra tokens");
@@ -171,7 +173,7 @@ function checkShaderQuery(query, disabled = new Set()) {
         b.every((v, i) => v === swapped[i]), "invalid swap");
       // Both raw and oriented expressions equal the declared word. With
       // the premise removed only the original definition is available.
-      const expression = apply("f_" + op, (disabled.has(op) ? a : b).map(word));
+      const expression = apply("f_" + op, (inspect || disabled.has(op) ? a : b).map(word));
       define(name, expression);
       laws.set(op, (laws.get(op) || 0) + 1);
     } else requireThat(false, "unsupported command at line " + (index + 1));
@@ -187,7 +189,9 @@ function checkShaderQuery(query, disabled = new Set()) {
   expect("))");
   expect("(check-sat)");
   requireThat(index === lines.length && goals.length, "incomplete query or trailing commands");
-  return {goals, laws, rules, terms: nodes.size, definitions: values.size};
+  const result = {goals, laws, rules, terms: nodes.size, definitions: values.size};
+  if (inspect) result.translation = inspect(goals.map(g => [g.label, ...g.names.map(word)]));
+  return result;
 }
 
 // Read both programs from the directory in the captured binaries. In
@@ -242,6 +246,9 @@ async function checkShaderSnapshot({record, original, rebuilt, input, query}) {
     check(Array.from(digest, n => n.toString(16).padStart(2, "0")).join("") === record[name + "_sha256"],
       name + " fingerprint");
   }));
+  const node = typeof module !== "undefined" && module.exports;
+  const programs = exact ? null :
+    (node ? require("./binary.js") : readShaderPair)(left, right, record);
   if (program) {
     check(!query && !record.assumptions.length &&
       record.status === (exact ? "dxbc-exact" : "program-exact"), "binary result");
@@ -258,6 +265,9 @@ async function checkShaderSnapshot({record, original, rebuilt, input, query}) {
       [...proof.laws].every(([op, n]) => record.symmetry_instances[op] === n), "premise counts");
   }
   check(record.status === (proof.laws.size ? "conditional" : "proved"), "proof category");
+  const audit = node ? require("./lift.js") : checkShaderLift;
+  proof.translation = checkShaderQuery(query, new Set(),
+    goals => audit(programs, query, record, goals)).translation;
   return proof;
 }
 
