@@ -144,6 +144,36 @@ assert.ok(!checkShaderQuery(different).goals[0].proved);
 """)
 
 
+def test_disable_one_swap_without_dropping_another_of_the_same_kind():
+    t = Terms()
+    a, b, c = [t.app(f"$input_v0.{lane}") for lane in "xyz"]
+    first, second = t.app("mul", a, b), t.app("mul", a, c)
+    t.begin_side()
+    x, y = t.app("mul", b, a), t.app("mul", c, a)
+    goals = [Goal("output A", first, x), Goal("output B", second, y)]
+    enc = Encoding(Problem(t, goals, {}, 0, 0, 0, 0, 2))
+    both = enc.query(symmetry=True).standalone()
+    one = enc.query(symmetry=True, skip_sites=frozenset({x})).standalone()
+    neither = enc.query().standalone()
+    for text, expected in ((both, z3.unsat), (one, z3.sat), (neither, z3.sat)):
+        solver = z3.Solver()
+        solver.from_string(text)
+        assert solver.check() == expected
+
+    node([both, one, neither, f"v{x}", f"v{y}"], """
+const [both, one, neither, x, y] = data;
+const result = checkShaderQuery(both, new Set([x]));
+assert.deepEqual(result.goals.map(g => g.proved), [false, true]);
+assert.equal(result.selection, one);
+assert.deepEqual(checkShaderQuery(one).goals, result.goals);
+assert.equal(checkShaderQuery(both, new Set([x, y])).selection, neither);
+assert.equal(checkShaderQuery(both, new Set(["mul"])).selection, neither);
+assert.equal(checkShaderQuery(both, new Set(["mul", y])).selection, neither);
+assert.equal(checkShaderQuery(both).selection, undefined);
+assert.ok(checkShaderQuery(both).goals.every(g => g.proved));
+""")
+
+
 def test_snapshot_bound_to_program_bytes_input_and_query():
     import struct
 

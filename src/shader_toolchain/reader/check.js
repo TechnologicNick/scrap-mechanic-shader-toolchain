@@ -8,6 +8,7 @@
 function checkShaderQuery(query, disabled = new Set(), inspect = null) {
   const values = new Map(), arities = new Map(), nodes = new Map();
   const laws = new Map(), rules = new Map(), goals = [];
+  const restored = new Map(), enabled = new Set();
   function requireThat(ok, detail) {
     if (!ok) throw new Error("Cannot check query · " + detail);
   }
@@ -173,7 +174,14 @@ function checkShaderQuery(query, disabled = new Set(), inspect = null) {
         b.every((v, i) => v === swapped[i]), "invalid swap");
       // Both raw and oriented expressions equal the declared word. With
       // the premise removed only the original definition is available.
-      const expression = apply("f_" + op, (inspect || disabled.has(op) ? a : b).map(word));
+      const skip = disabled.has(op) || disabled.has(name);
+      if (skip) {
+        restored.set(line, {
+          premise: lines[index - 1], raw: lines[index],
+          definition: "(define-fun " + name + " () W (f_" + op + " " + raw[3] + "))",
+        });
+      } else enabled.add(op);
+      const expression = apply("f_" + op, (inspect || skip ? a : b).map(word));
       define(name, expression);
       laws.set(op, (laws.get(op) || 0) + 1);
     } else requireThat(false, "unsupported command at line " + (index + 1));
@@ -190,6 +198,24 @@ function checkShaderQuery(query, disabled = new Set(), inspect = null) {
   expect("(check-sat)");
   requireThat(index === lines.length && goals.length, "incomplete query or trailing commands");
   const result = {goals, laws, rules, terms: nodes.size, definitions: values.size};
+  if (restored.size) {
+    // Export exactly this experiment. Keep the two binary hashes, source
+    // offsets, induction notes and every goal. Only replace validated swap
+    // blocks by their original ordered definitions.
+    const source = query.split("\n"), kept = [];
+    for (let i = 0; i < source.length; ++i) {
+      const line = source[i], replacement = restored.get(line);
+      if (replacement) {
+        requireThat(source[++i] === replacement.premise && source[++i] === replacement.raw,
+          "non-contiguous swap block");
+        kept.push(replacement.definition);
+      } else {
+        const law = /^; Requires symmetric (\w+)$/.exec(line);
+        if (!law || enabled.has(law[1])) kept.push(line);
+      }
+    }
+    result.selection = kept.join("\n");
+  }
   if (inspect) result.translation = inspect(goals.map(g => [g.label, ...g.names.map(word)]));
   return result;
 }

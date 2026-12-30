@@ -2,7 +2,7 @@
 
 // Keep the exported result unchanged. Disabling a premise only changes the
 // local proof attempt. Each attempt starts from the original SMT-LIB.
-async function showLocalCheck(disabled = new Set(), selected = -1) {
+async function showLocalCheck(disabled = new Set(), selected = -1, premise = null) {
   const snapshot = diffData, panel = $("proofInfo");
   const binary = snapshot.record.program_exact;
   $("evidenceTitle").textContent = binary ? "Local byte comparison" : "Local proof check";
@@ -11,8 +11,9 @@ async function showLocalCheck(disabled = new Set(), selected = -1) {
   panel.scrollTop = 0;
   const root = traceElement(panel, "div", "", "localProof");
   const header = traceElement(root, "div", "", "traceControls");
-  const back = traceElement(header, "button", "← Evidence", "inspect");
-  back.onclick = showEvidence;
+  const site = premise?.names[1];
+  const back = traceElement(header, "button", site ? "← Swap " + site : "← Evidence", "inspect");
+  back.onclick = site ? () => showTrace(premise.op, "", site) : showEvidence;
   back.focus({preventScroll: true});
   const integrity = traceElement(header, "span", "Checking the saved binaries…");
   let proof;
@@ -46,25 +47,35 @@ async function showLocalCheck(disabled = new Set(), selected = -1) {
     " rebuilt instructions. All match the saved formula.");
   const description = traceElement(root, "p");
   const toggles = new Map(), ops = [...proof.laws.keys()].sort();
+  let download;
   if (ops.length) {
     const group = traceElement(root, "div", "", "localChoices");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", "Allowed operand swaps");
-    traceElement(group, "span", "Allow swaps");
-    for (const op of ops) {
-      const button = traceElement(group, "button", op + " · " + proof.laws.get(op));
-      button.setAttribute("aria-label", "Allow " + op + " swaps");
+    traceElement(group, "span", site ? "Allow this swap" : "Allow swaps");
+    for (const key of site ? [site] : ops) {
+      const op = site ? premise.op : key;
+      const button = traceElement(group, "button", op + " · " + (site || proof.laws.get(op)));
+      button.setAttribute("aria-label", site ? "Allow swap at " + site : "Allow " + op + " swaps");
       button.title = explainLaw("symmetric-" + op);
       button.onclick = () => {
-        if (disabled.has(op)) disabled.delete(op);
-        else disabled.add(op);
+        if (disabled.has(key)) disabled.delete(key);
+        else disabled.add(key);
         run();
       };
-      toggles.set(op, button);
+      toggles.set(key, button);
     }
-    traceElement(group, "button", "All", "inspect").onclick = () => { disabled.clear(); run(); };
-    traceElement(group, "button", "None", "inspect").onclick = () => { disabled = new Set(ops); run(); };
-    traceElement(root, "p", "Each number counts swap equations in the formula. Turn one off to restore DXBC operand order. The saved result and downloads stay unchanged.");
+    if (site) {
+      traceElement(group, "button", "Group by operation", "inspect").onclick = () => showLocalCheck();
+      traceElement(root, "p", "Only " + site + " changes here. All other equations stay enabled.");
+      traceElement(root, "code", premise.equality, "traceLaw");
+    } else {
+      traceElement(group, "button", "All", "inspect").onclick = () => { disabled.clear(); run(); };
+      traceElement(group, "button", "None", "inspect").onclick = () => { disabled = new Set(ops); run(); };
+      traceElement(root, "p", "Each number counts swap equations in the formula. Turn one operation off to restore its DXBC order. To test a single equation, open an FP premise in Trace SSA.");
+    }
+    download = traceElement(group, "button", "Selected SMT-LIB ↓", "inspect downloadSelection");
+    download.title = "Save a separate query with the disabled swaps removed. The evidence below stays unchanged.";
   }
 
   const details = traceElement(root, "details");
@@ -85,13 +96,23 @@ async function showLocalCheck(disabled = new Set(), selected = -1) {
     const open = result.goals.filter(item => !item.proved).length;
     summary.textContent = (total - open) + " / " + total + " obligations proved locally";
     summary.className = "localCount " + (open ? "openCheck" : "closedCheck");
-    const count = ops.length - disabled.size;
+    const count = site ? diffGraph.premises.length - disabled.size : ops.length - disabled.size;
     description.textContent = open
       ? open + (open === 1 ? " check remains" : " checks remain") +
         " open under this selection. An open check alone cannot show a difference on a GPU."
       : count ? "All checks follow under the enabled arithmetic assumptions."
         : "All checks follow with floating-point operands in DXBC order.";
     for (const [op, button] of toggles) button.setAttribute("aria-pressed", String(!disabled.has(op)));
+    if (download) {
+      download.hidden = !result.selection;
+      download.onclick = () => {
+        const link = document.createElement("a");
+        link.download = current.id + "-without-" + [...disabled].sort().join("-") + ".smt2";
+        link.href = URL.createObjectURL(new Blob([result.selection], {type: "text/plain"}));
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      };
+    }
     stats.textContent = result.definitions.toLocaleString("en-US") + " definitions · " +
       result.terms.toLocaleString("en-US") + " distinct terms";
     rewrites.replaceChildren();
@@ -110,7 +131,7 @@ async function showLocalCheck(disabled = new Set(), selected = -1) {
       traceElement(button, "span", row.label);
       traceElement(button, "code", row.names.join(" = ") + " ↗");
       button.onclick = () => showTrace("goals", "", "", {
-        index: row.i, back: () => showLocalCheck(disabled, row.i),
+        index: row.i, back: () => showLocalCheck(disabled, row.i, premise),
       });
     }
   }

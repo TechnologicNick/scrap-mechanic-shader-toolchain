@@ -82,7 +82,13 @@ Start-Process .\build\library\index.html
    every operand to its ordered definition. Open obligations appear first.
    Click one to trace it to the operations on both sides. For exact results,
    **Compare bytes locally** reads the actual DXBC chunk directories.
-6. Click the result for the compiler input, original and rebuilt bytes, JSON
+6. To test just one equation, open an FP premise in **Trace SSA** and
+   choose **Check without** followed by its SSA name. All other equations,
+   including swaps of the same kind, stay enabled. Toggle the named swap
+   to see which obligations close. **Selected SMT-LIB** downloads this
+   experiment for a fresh solver run. The **SMT-LIB** link in the footer
+   always downloads the original evidence.
+7. Click the result for the compiler input, original and rebuilt bytes, JSON
    record, applicable SMT-LIB queries and a **Replay bundle**. The browser
    reads compressed local files on demand. A current browser supporting
    `DecompressionStream` works directly from disk.
@@ -295,6 +301,14 @@ operand orders, the [SMT encoder](../src/shader_toolchain/proof/smt.py)
 can try dropping the repeated swaps. A solver still has to prove the
 result with the smaller set. Earlier queries can replay when their exact
 bytes and assumptions regenerate and the stronger proof succeeds.
+
+The browser restores a disabled swap by replacing its declaration and two
+equations with a single ordered `define-fun`. This is the same form that
+the native encoder emits when it omits that premise. Run a downloaded
+selection with `z3 file.smt2` or `cvc5 file.smt2`. An UNSAT result discharges
+the whole shader with those fewer hypotheses. A SAT result shows why that
+weaker model permits disagreement. The observer can still agree on a real
+device whose arithmetic has properties missing from the model.
 
 `--fp32` proves a separate set of [arithmetic lemmas](../src/shader_toolchain/proof/fp32.py)
 over **all** binary32 inputs including both zeros, subnormals, infinities and

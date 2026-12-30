@@ -270,6 +270,12 @@ function showTrace(op = "", site = "", selected = "", local = null) {
       traceElement(detail, "p", "This premise swaps operands at " + row.names[1] +
         ". The earlier value " + row.names[0] + " suggested the order. The proof uses the equation below.");
       traceElement(detail, "code", row.equality, "traceLaw");
+      if (diffData.record.status === "conditional" && row.oriented) {
+        const name = row.names[1];
+        const omit = traceElement(detail, "button", "Check without " + name, "inspect omitSwap");
+        omit.title = "Restore the original operands here and leave all other premises enabled.";
+        omit.onclick = () => showLocalCheck(new Set([name]), -1, row);
+      }
     } else {
       traceElement(detail, "p", "The solver checks whether the two words can differ. The definitions include loop invariants and matched replies.");
     }
