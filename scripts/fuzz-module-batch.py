@@ -61,11 +61,12 @@ def main() -> int:
         semantic = [s for s in records if s.get("semantic_hlsl_path")]
         if not all(s.get("semantic_hlsl_path") for s in selected):
             parser.error(f"{name} includes a shader without a semantic source")
-        # A single selector can be cheaper than expanding a whole large module.
         if library:
             sources = {s["selector"]: library.read(s["selector"]) for s in selected}
         else:
-            sources = expand_semantic_records(args.corpus, semantic) if len(selected) > 1 else None
+            sources = expand_semantic_records(
+                args.corpus, semantic, selector={s["selector"] for s in selected},
+            )
 
         def run(shader: dict) -> dict:
             row = {k: shader[k] for k in ("source_name", "stage", "selector")}

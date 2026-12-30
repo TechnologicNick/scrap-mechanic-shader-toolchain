@@ -71,7 +71,7 @@ def select_semantic_record(
 
 
 def expand_semantic_records(
-    corpus: Path, records: list[dict[str, Any]], *, selector: str | None = None
+    corpus: Path, records: list[dict[str, Any]], *, selector: str | set[str] | None = None
 ) -> dict[str, str]:
     relative_paths = {record["semantic_hlsl_path"] for record in records}
     if len(relative_paths) != 1:

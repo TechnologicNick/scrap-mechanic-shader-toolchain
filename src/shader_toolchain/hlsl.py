@@ -86,7 +86,8 @@ def semantic_module_variants(
 
 
 def load_semantic_records(
-    path: Path, root: Path, records: Iterable[dict[str, Any]], *, selector: str | None = None,
+    path: Path, root: Path, records: Iterable[dict[str, Any]], *,
+    selector: str | set[str] | None = None,
 ) -> dict[str, str]:
     """Use both the recovered definitions and the original compiler entry point."""
     definitions = {}
@@ -104,7 +105,7 @@ def load_semantic_variants(
     root: Path,
     definitions: dict[str, list[str]],
     *,
-    selector: str | None = None,
+    selector: str | set[str] | None = None,
     entry_points: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Resolve shared includes once before specializing their feature guards.
@@ -112,17 +113,23 @@ def load_semantic_variants(
     Factored sources still need the complete selector set to validate the
     dispatch tree, even when only one permutation will be compiled.
     """
+    selected = {selector} if isinstance(selector, str) else selector
+
+    def select(items: dict[str, Any]) -> dict[str, Any]:
+        if selected is None:
+            return items
+        missing = selected.difference(items)
+        if missing:
+            raise KeyError(min(missing))
+        return {key: value for key, value in items.items() if key in selected}
+
     source = path.read_text(encoding="utf-8")
     includes = _LocalIncludes(path, root)
     if SHARED_MARKER in source:
-        if selector is not None:
-            definitions = {selector: definitions[selector]}
         return semantic_module_variants(
-            includes.expand(source), definitions, entry_points=entry_points,
+            includes.expand(source), select(definitions), entry_points=entry_points,
         )
-    variants = module_variants(source, definitions)
-    if selector is not None:
-        variants = {selector: variants[selector]}
+    variants = select(module_variants(source, definitions))
     expanded = {}
     for key, body in variants.items():
         body = includes.expand(body)

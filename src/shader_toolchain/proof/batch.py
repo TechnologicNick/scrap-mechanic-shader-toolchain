@@ -277,7 +277,9 @@ def prove_corpus(
                     path = (corpus / record["semantic_hlsl_path"]).resolve()
                     if not path.is_relative_to(corpus / "semantic"):
                         raise ToolchainError(f"module outside semantic directory: {path}")
-                bodies = expand_semantic_records(corpus, group, selector=selector)
+                bodies = expand_semantic_records(
+                    corpus, group, selector={record["selector"] for record in matches},
+                )
             for record in sorted(matches, key=lambda s: s["selector"]):
                 key = record["selector"]
                 hlsl = files.read(key) if files is not None else bodies[key]

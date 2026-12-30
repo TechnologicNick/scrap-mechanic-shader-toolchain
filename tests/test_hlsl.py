@@ -169,3 +169,37 @@ def test_includes_are_read_once_per_load_and_specialized_per_selector(tmp_path, 
     after = load_semantic_variants(module, tmp_path, definitions)
     assert reads.count(shared) == 2
     assert all("updated();" in body for body in after.values())
+    reads.clear()
+    assert load_semantic_variants(module, tmp_path, definitions, selector={second}) == {
+        second: after[second],
+    }
+    assert tmp_path / "a.hlsl" not in reads
+
+
+def test_select_specializes_only_requested_variants_in_manifest_order(tmp_path, monkeypatch):
+    from shader_toolchain import hlsl
+
+    module = tmp_path / "module.hlsl"
+    module.write_text(render_shared_module("demo", """// SM_FEATURE_MODULE 1
+#if FEATURE
+float f() { return 1; }
+#else
+float f() { return 2; }
+#endif
+"""))
+    definitions = {"c": [], "b": ["FEATURE=0"], "a": ["FEATURE"]}
+    full = load_semantic_variants(module, tmp_path, definitions)
+    specialize = hlsl.specialize_features
+    visits = []
+
+    def track(source, variants):
+        visits.extend(variants)
+        return specialize(source, variants)
+
+    monkeypatch.setattr(hlsl, "specialize_features", track)
+    subset = load_semantic_variants(module, tmp_path, definitions, selector={"a", "c"})
+    assert visits == ["c", "a"]
+    assert subset == {key: full[key] for key in visits}
+    with pytest.raises(KeyError, match="missing"):
+        load_semantic_variants(module, tmp_path, definitions, selector={"c", "missing"})
+    assert visits == ["c", "a"]
