@@ -34,12 +34,13 @@ float3 HorizonOffset(float2 uv, float3 center, uint mip, uint2 dimensions)
     return delta;
 }
 
-// A linear approximation to acos(x) / sqrt(1 - x). The exponent
-// adjustment approximates sqrt in exactly the way used by this pass.
+// Approximate acos on [0, 1] with a linear factor times sqrt(1 - x).
+// The exponent adjustment is the pass's fast square root.
 float HorizonAngle(float x)
 {
+    float factor = abs(x) * -0.156583 + 0.5 * AO_PI;
     float root = asfloat((asint(1.0 - abs(x)) >> 1) + 0x1fbd1df5);
-    float angle = (abs(x) * -0.156583 + 0.5 * AO_PI) * root;
+    float angle = factor * root;
     return x >= 0.0 ? angle : AO_PI - angle;
 }
 

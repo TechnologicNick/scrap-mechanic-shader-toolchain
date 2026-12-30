@@ -3,7 +3,11 @@
 import pytest
 
 from shader_toolchain.dataflow import ValueGraph
+from shader_toolchain.dxbc import parse
 from shader_toolchain.gpu_fuzz import texture_inputs
+from shader_toolchain.proof.control import execute
+from shader_toolchain.proof.terms import Terms
+from shader_toolchain.proof.tokens import decode
 from shader_toolchain.recipes.indirect_light import INDIRECT_PASSES, indirect_draw
 from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
@@ -231,3 +235,18 @@ def test_horizon_bounds_keep_two_branches_and_share_the_mip_grid(variants):
     # 4 directions x 2 steps x 2 sides, plus the outer material guard.
     assert ops.count("else") == 17
     assert ops.count("ushr") == 2  # HZB address and AO size
+
+
+def test_horizon_products_follow_the_game_operand_order(variants):
+    flags = frozenset({"PIXEL_SHADER", "PS_SSAO_QUALITY_LOW", "PS_SSS_COUNT=0"})
+    code = D3DCompiler().compile(variants[flags], "mainPS", "ps_5_0")
+    terms = Terms()
+    execute(terms, decode(parse(code)), "fxc", {"o1.x": "visibility"})
+    # C8226CAD251A2CEA has four directions with an alignment and two horizon bounds
+    # each. Inlining the factor after the root reverses six products.
+    bias = terms.word(0x1FBD1DF5)
+    roots = {i for i, (op, args) in enumerate(terms.nodes) if op == "iadd" and bias in args}
+    products = [args for op, args in terms.nodes if op == "mul" and roots.intersection(args)]
+    assert [a in roots for a, _ in products] == [
+        True, False, False, True, True, True, True, False, False, True, False, False,
+    ]
