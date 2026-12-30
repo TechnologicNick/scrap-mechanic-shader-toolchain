@@ -93,11 +93,11 @@ ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 
     uint words = cluster.header & 0xff000000u;
     while (words)
     {
-        uint word = TakeBit(words);
-        uint bits = sbVoxelLightIds[cluster.firstWord + word];
+        uint firstId;
+        uint bits = TakeClusterWord(cluster, words, firstId);
         while (bits)
         {
-            uint id = word * 32 + TakeBit(bits) - 768;
+            uint id = TakeClusterId(firstId, bits) - 768;
             float distance = ProbeBoxDistance(world, cb_reflections.vecProbes[id].vPosition,
                                              cb_reflections.vecProbes[id].vExtents);
             distance -= cb_reflections.vecProbes[id].fMargin;

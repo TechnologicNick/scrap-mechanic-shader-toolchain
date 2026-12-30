@@ -10,11 +10,11 @@ void AmbientLights(MaterialCluster cluster, DeferredSurface surface, inout Light
     uint words = cluster.header & 0xffu;
     while (words)
     {
-        uint word = TakeBit(words);
-        uint bits = sbVoxelLightIds[cluster.firstWord + word];
+        uint firstId;
+        uint bits = TakeClusterWord(cluster, words, firstId);
         while (bits)
         {
-            uint id = word * 32 + TakeBit(bits);
+            uint id = TakeClusterId(firstId, bits);
             float3 offset = cb_arrAmbient[id].vPosition - surface.viewPosition;
             float radius = saturate(length(offset) * cb_arrAmbient[id].fRcpRadius);
             float facing = dot(normalize(offset), surface.normal) * 0.5 + 0.5;
@@ -65,11 +65,11 @@ float3 PointLights(MaterialCluster cluster, DeferredSurface surface, inout float
     uint words = cluster.header & 0xff00u;
     while (words)
     {
-        uint word = TakeBit(words);
-        uint bits = sbVoxelLightIds[cluster.firstWord + word];
+        uint firstId;
+        uint bits = TakeClusterWord(cluster, words, firstId);
         while (bits)
         {
-            uint id = word * 32 + TakeBit(bits) - 256;
+            uint id = TakeClusterId(firstId, bits) - 256;
             float3 offset = cb_arrPoint[id].vPosition - surface.viewPosition;
             float distance = length(offset);
             float3 direction = offset / max(0.001, distance);
@@ -192,11 +192,11 @@ void SpotLights(MaterialCluster cluster, DeferredSurface surface, inout LightAcc
     uint words = cluster.header & 0xff0000u;
     while (words)
     {
-        uint word = TakeBit(words);
-        uint bits = sbVoxelLightIds[cluster.firstWord + word];
+        uint firstId;
+        uint bits = TakeClusterWord(cluster, words, firstId);
         while (bits)
         {
-            uint id = word * 32 + TakeBit(bits) - 512;
+            uint id = TakeClusterId(firstId, bits) - 512;
             ShadeSpot(id, surface, neighbor, screenShadows, lights);
         }
     }

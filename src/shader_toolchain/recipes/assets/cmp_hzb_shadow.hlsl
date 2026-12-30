@@ -52,17 +52,11 @@ void ShadowFeedback(uint2 pixel, float2 depths)
     uint words = cluster.header & 0x00ff0000u;
     while (words)
     {
-        uint word = firstbitlow(words);
-        uint address = cluster.firstWord + word;
-        words ^= 1u << word;
-        uint bits = sbVoxelLightIds[address];
+        uint firstId;
+        uint bits = TakeClusterWord(cluster, words, firstId);
         while (bits)
         {
-            // The spot masks occupy words 16..23.
-            uint bit = firstbitlow(bits);
-            uint light = word * 32 + bit;
-            bits ^= 1u << bit;
-            uint id = light - 512;
+            uint id = TakeClusterId(firstId, bits) - 512;
             TestSpot(id, view, world, otherWorld);
         }
     }

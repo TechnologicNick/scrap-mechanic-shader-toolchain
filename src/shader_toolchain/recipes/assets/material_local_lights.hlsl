@@ -36,11 +36,11 @@ float3 PointLights(MaterialCluster cluster, MaterialSurface surface,
     uint words = cluster.header & 0xff00u;
     while (words)
     {
-        uint word = TakeBit(words);
-        uint bits = sbVoxelLightIds[cluster.firstWord + word];
+        uint firstId;
+        uint bits = TakeClusterWord(cluster, words, firstId);
         while (bits)
         {
-            uint id = word * 32 + TakeBit(bits) - 256;
+            uint id = TakeClusterId(firstId, bits) - 256;
             float3 direction;
             float intensity = PointIntensity(id, viewPosition, direction);
             uint packed = cb_arrPoint[id].uColor;
@@ -65,11 +65,11 @@ void SpotLights(MaterialCluster cluster, MaterialSurface surface,
     uint words = cluster.header & 0xff0000u;
     while (words)
     {
-        uint word = TakeBit(words);
-        uint bits = sbVoxelLightIds[cluster.firstWord + word];
+        uint firstId;
+        uint bits = TakeClusterWord(cluster, words, firstId);
         while (bits)
         {
-            uint id = word * 32 + TakeBit(bits) - 512;
+            uint id = TakeClusterId(firstId, bits) - 512;
             float3 offset = cb_arrSpot[id].vPosition - viewPosition;
             float distance = length(offset);
             float radius = distance * cb_arrSpot[id].fRcpRange;

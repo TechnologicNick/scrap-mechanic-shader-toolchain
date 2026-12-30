@@ -5,6 +5,7 @@ import pytest
 from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.features import specialize_features
 from shader_toolchain.hlsl import resolve_local_includes
+from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.main_light import _execution, light_source
 from shader_toolchain.sbc import D3DCompiler
@@ -51,6 +52,58 @@ def test_feature_program_replaces_mechanical_main_light_snippets(tmp_path: Path)
     assert "CascadeVisibility(" in high and "CascadeVisibility(" not in medium
     assert "tSSS.Load" in medium and "taCookiesFlow.SampleGrad" in medium
     assert "tSSS.Load" not in low and "taCookiesFlow.SampleGrad" not in low
+
+
+def test_cluster_word_iterator_preserves_sparse_word_and_light_indices() -> None:
+    declarations = """
+struct ClusterInfo {
+    float fRcpClusterRange, fClusterNearBias;
+    float3 vVoxelDims;
+    uint uClusterWidth, uClusterSliceSize;
+};
+ClusterInfo cb_cluster;
+StructuredBuffer<uint> sbVoxelLightIds : register(t21);
+"""
+    header = """
+uint main(nointerpolation uint2 voxel : TEXCOORD) : SV_Target {
+    uint sum = 0;
+    uint words = voxel.x;
+"""
+    entry = """
+    MaterialCluster cluster;
+    cluster.header = words;
+    cluster.firstWord = voxel.y;
+    while (words) {
+        uint firstId;
+        uint bits = TakeClusterWord(cluster, words, firstId);
+        while (bits)
+            sum = sum * 3u + TakeClusterId(firstId, bits);
+    }
+    return sum;
+}
+"""
+    # Reference the two-level layout directly. A rolling sum makes iteration
+    # order visible even if different words cover the same set of bit numbers.
+    reference = """
+    while (words) {
+        uint word = firstbitlow(words);
+        words ^= 1u << word;
+        uint bits = sbVoxelLightIds[voxel.y + word];
+        while (bits) {
+            uint bit = firstbitlow(bits);
+            bits ^= 1u << bit;
+            sum = sum * 3u + (word * 32u + bit);
+        }
+    }
+    return sum;
+}
+"""
+    cluster = specialize_features(asset("material_cluster.hlsl"), {"test": ["SHADOW_FEEDBACK"]})["test"]
+    compiler = D3DCompiler()
+    before = compiler.compile(declarations + header + reference, "main", "ps_5_0")
+    after = compiler.compile(declarations + cluster + header + entry, "main", "ps_5_0")
+    record = verify_bytecodes(before, after, ordered_only=True).record
+    assert record["status"] in {"proved", "program-exact", "dxbc-exact"}
 
 
 @pytest.mark.parametrize(("quality", "limit"), [("MEDIUM", 12), ("HIGH", 24)])
