@@ -14,7 +14,7 @@ from .proof.batch import Comparison
 from .proof.solver import Evidence, SUCCESS
 from .publish import publish_new
 from .reconstruct import ToolchainError
-from .viewer import write_viewer
+from .viewer import _publish, prepare_viewer
 
 
 def _prepared(store, version, semantic, selected, root):
@@ -91,7 +91,8 @@ def render(destination, corpus, store, path, versions, options, records, selecte
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         root = Path(temp) / "library"
         index = _prepared(store, versions, semantic, selected, root)
-        write_viewer(corpus, root, records, index, development=compare, cached_diff=diff, semantic=semantic)
+        originals, groups, sources, laws = prepare_viewer(corpus, root, records, index)
+        _publish(corpus, root, originals, groups, compare(sources), laws, diff, semantic)
         publish_new(root, destination)
     return rows
 

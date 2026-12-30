@@ -149,13 +149,11 @@ def _device_tests(root: Path, device: str | None, cross_check: bool) -> None:
     _script(root / "_reader" / "devices.js", "loadDeviceProbes", data)
 
 
-def write_viewer(
-    corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
-    cross_check: bool = False, fp32: bool = False,
-    probe_device: str | None = None, development=None, cached_diff=None,
-    semantic: Path | None = None,
-) -> dict:
-    """Prepare lazy source bundles and validate the on-disk export via FXC."""
+def prepare_viewer(
+    corpus: Path, root: Path, records: list[dict], rows: list[dict], *,
+    cross_check: bool = False, fp32: bool = False, probe_device: str | None = None,
+):
+    """Share viewer assets and exact on-disk inputs between development and fresh exports."""
     assets = files("shader_toolchain").joinpath("reader")
     data = root / "_reader"
     data.mkdir()
@@ -183,13 +181,22 @@ def write_viewer(
         exported_source(corpus, root, originals[row["selector"]], row)
         for variants in groups.values() for row in variants
     )
+    return originals, groups, sources, laws
+
+
+def write_viewer(
+    corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
+    cross_check: bool = False, fp32: bool = False,
+    probe_device: str | None = None,
+) -> dict:
+    """Prepare lazy source bundles and validate the on-disk export via FXC."""
+    originals, groups, sources, laws = prepare_viewer(
+        corpus, root, records, rows, cross_check=cross_check, fp32=fp32, probe_device=probe_device,
+    )
     if jobs is None:
         jobs = DEFAULT_WORKERS if len(rows) >= DEFAULT_WORKERS else 1
-    stream = development(sources) if development else comparisons(
-        sources, jobs=min(jobs, len(rows)), cross_check=cross_check,
-    )
-    with closing(stream) as results:
-        return _publish(corpus, root, originals, groups, results, laws, cached_diff, semantic)
+    with closing(comparisons(sources, jobs=min(jobs, len(rows)), cross_check=cross_check)) as results:
+        return _publish(corpus, root, originals, groups, results, laws)
 
 
 def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None,
