@@ -15,6 +15,7 @@ from .slice_hlsl import slice_entry_point
 from .proof.batch import Source, _native, summarize
 from .proof.diagnostic import difference_hint
 from .proof.solver import SUCCESS, Evidence, verify_bytecodes
+from .progress import report_progress
 from .reconstruct import ToolchainError
 from .sbc import PROFILES, variant_flags
 
@@ -105,6 +106,10 @@ def _restoration(store, entry, source, code, options, reflector, locations, stat
     return ordered
 
 
+def _compile_key(fxc, sha, shader):
+    return key(fxc, sha, shader["entry_point"], PROFILES[shader["stage"]], variant_flags(shader))
+
+
 def _evaluate(path, versions, source, options, store=None):
     store = store or _worker_store(path)
     fxc, validator, writer = versions
@@ -112,7 +117,7 @@ def _evaluate(path, versions, source, options, store=None):
     shader = source.shader
     stats = Counter()
     sha = digest(source.hlsl.encode())
-    compile_id = key(fxc, sha, shader["entry_point"], PROFILES[shader["stage"]], variant_flags(shader))
+    compile_id = _compile_key(fxc, sha, shader)
     code = store.get("fxc", compile_id)
     row = {**shader, "profile": PROFILES[shader["stage"]], "ordered_only": options["ordered_only"], "source_sha256": sha, "original_sha256": digest(source.original),
            "compiler_flags": variant_flags(shader)}
@@ -195,7 +200,8 @@ def _bodies(module, rows, direct, store=None, stats=None):
 
 def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector=None,
           quick=None, strict=False, ordered_only=False, timeout_ms=5000, jobs=4, pool=None,
-          preview=None, device=None, cases=64, semantic=None, restore_order=False, game_samplers=None):
+          preview=None, device=None, cases=64, semantic=None, restore_order=False, game_samplers=None,
+          progress=None):
     """Reuse a row only after checking its full dependency snapshot and original bytes."""
     start = time.perf_counter()
     if ordered_only and restore_order:
@@ -307,7 +313,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
             from .iteration_devices import test_devices
 
             devices = test_devices(store, corpus, {"shaders": records}, results, versions,
-                                   device, cases, shared, preview, semantic, game_samplers=game_samplers)
+                                   device, cases, shared, preview, semantic, progress, game_samplers, jobs)
     finally:
         if owned:
             owned.shutdown(cancel_futures=True)
@@ -390,6 +396,7 @@ def run(args):
                         restore_order=args.restore_order,
                         jobs=args.jobs, pool=pool, preview=preview, semantic=semantic,
                         device=args.device, cases=args.cases, game_samplers=args.game_samplers,
+                        progress=report_progress,
                     )
                 if commit:
                     result["summary"]["assets_ref"] = commit

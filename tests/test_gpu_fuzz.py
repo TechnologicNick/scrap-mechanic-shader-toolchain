@@ -28,6 +28,37 @@ def test_bitwise_mode_rejects_numeric_tolerances(tmp_path, field):
         fuzz_semantic_shader(tmp_path, bitwise=True, **{field: 1})
 
 
+def test_comparison_freezes_both_blobs_across_the_control_and_the_draw(tmp_path, monkeypatch):
+    import hashlib
+    from shader_toolchain import gpu_fuzz
+
+    baseline = tmp_path / "input.dxbc"
+    baseline.write_bytes(b"before")
+    shader = {
+        "source_name": "demo", "selector": "compute", "stage": "compute",
+        "dxbc_path": baseline.name, "dxbc_sha256": hashlib.sha256(b"before").hexdigest(),
+        "semantic_recipe": "compute",
+    }
+    calls = []
+
+    def invoke(harness, vertex, original, candidate, **kwargs):
+        assert vertex is None
+        assert original != baseline
+        calls.append((original.read_bytes(), candidate.read_bytes()))
+        baseline.write_bytes(b"refresh")
+        return {"passed": True}
+
+    monkeypatch.setattr(gpu_fuzz, "invoke_harness", invoke)
+    options = dict(cases=12, seed=3, harness=baseline, warp=True, bitwise=True, game_samplers=None)
+    report = gpu_fuzz.compare_shader(tmp_path, None, shader, b"after", **options)
+    assert calls == [(b"before", b"before"), (b"before", b"after")]
+    assert report["baseline_dxbc_sha256"] == shader["dxbc_sha256"]
+    assert report["candidate_dxbc_sha256"] == hashlib.sha256(b"after").hexdigest()
+    with pytest.raises(ToolchainError, match="original DXBC changed"):
+        gpu_fuzz.compare_shader(tmp_path, None, shader, b"after", **options)
+    assert len(calls) == 2
+
+
 def manifest_with_fxaa() -> dict:
     return {
         "shaders": [

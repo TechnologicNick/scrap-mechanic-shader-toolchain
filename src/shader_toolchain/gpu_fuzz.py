@@ -1071,13 +1071,86 @@ def fuzz_semantic_shader(
     if manifest is None:
         manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
     vertex, shader = select_fuzz_shader(manifest, source_name, pixel_selector)
+    baseline_path = corpus / shader["dxbc_path"]
+    compiler = D3DCompiler()
+    source = (
+        _semantic_source(corpus, manifest, shader) if expanded_sources is None
+        else expanded_sources[shader["selector"]]
+    )
+    applied_replacements: list[str] = []
+    if source_replacements:
+        for marker, replacement in source_replacements.items():
+            occurrences = source.count(marker)
+            if occurrences != 1:
+                raise ToolchainError(
+                    f"source probe marker must occur exactly once: {marker!r} "
+                    f"(found {occurrences})"
+                )
+            source = source.replace(marker, replacement)
+            applied_replacements.append(marker)
+    candidate = compiler.compile_variant(source, shader)
+    order_validation = None
+    if restore_order:
+        from .proof.order import validated_output
+
+        candidate, order_validation = validated_output(
+            shader["selector"], baseline_path.read_bytes(), candidate,
+        )
+    report = compare_shader(
+        corpus, vertex, shader, candidate, cases=cases, seed=seed, harness=harness,
+        warp=warp, driver_defaults=driver_defaults, bitwise=bitwise, game_samplers=game_samplers,
+        width=width, height=height, absolute_tolerance=absolute_tolerance,
+        relative_tolerance=relative_tolerance, ulp_tolerance=ulp_tolerance, failure_dir=failure_dir,
+    )
+    report["source_probe_markers"] = applied_replacements
+    comparison = report["comparison"]
+    if order_validation:
+        report.update(order_validation)
+        if (
+            report["validation"]["original_sha256"] != report["baseline_dxbc_sha256"]
+            or report["validation"]["rebuilt_sha256"] != report["candidate_dxbc_sha256"]
+        ):
+            raise ToolchainError("ordered shader hashes changed during the comparison")
+    elif prove:
+        from .proof.solver import verify_bytecodes
+
+        # Use the very same compiled candidate that was given to D3D11,
+        # including any edits made in memory by the coverage probes.
+        proof = verify_bytecodes(baseline_path.read_bytes(), candidate).record
+        if proof["original_sha256"] != report["baseline_dxbc_sha256"]:
+            raise ToolchainError("the baseline changed during the comparison")
+        report["validation"] = proof
+    if failure_dir is not None and not comparison["passed"]:
+        failure_dir.mkdir(parents=True, exist_ok=True)
+        (failure_dir / "candidate.hlsl").write_text(
+            source, encoding="utf-8", newline="\n"
+        )
+        (failure_dir / "run.json").write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+    return report
+
+
+def compare_shader(
+    corpus: Path, vertex: dict[str, Any] | None, shader: dict[str, Any], candidate: bytes, *,
+    cases: int, seed: int, harness: Path | None, warp: bool, bitwise: bool,
+    game_samplers: str | None, driver_defaults: bool = False,
+    width: int = 64, height: int = 64, absolute_tolerance: float = 0.0,
+    relative_tolerance: float = 0.0, ulp_tolerance: int = 0, failure_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Draw a particular DXBC pair. Compilation and proof policy belong to the caller."""
+    source_name = shader["source_name"]
     shader_stage = shader["stage"]
     execution = shader.get("semantic_execution", {})
-    baseline_path = corpus / shader["dxbc_path"]
+    baseline = (corpus / shader["dxbc_path"]).read_bytes()
+    baseline_hash = hashlib.sha256(baseline).hexdigest()
+    if shader.get("dxbc_sha256", baseline_hash) != baseline_hash:
+        raise ToolchainError(f"{shader['selector']}: original DXBC changed before execution")
     if shader_stage == "pixel":
         # Older manifests assumed RGBA targets, including unbound slots.
-        original_pixel = baseline_path.read_bytes()
-        outputs = ShaderReflector().abi(original_pixel)["outputs"]
+        outputs = ShaderReflector().abi(baseline)["outputs"]
         execution = {**execution, **pixel_output_layout(outputs)}
     fixture = str(execution.get("fixture", ""))
     if not bitwise:
@@ -1220,32 +1293,6 @@ def fuzz_semantic_shader(
         raise ToolchainError("depth execution requires one single-channel target")
     if len(thread_group) != 3 or any(value < 1 for value in thread_group):
         raise ToolchainError("thread group must contain three positive sizes")
-    compiler = D3DCompiler()
-    # Batches validate the unmodified shader once per selector. Only compile
-    # the exact source sent to both the driver and the translation validator.
-    source = (
-        _semantic_source(corpus, manifest, shader) if expanded_sources is None
-        else expanded_sources[shader["selector"]]
-    )
-    applied_replacements: list[str] = []
-    if source_replacements:
-        for marker, replacement in source_replacements.items():
-            occurrences = source.count(marker)
-            if occurrences != 1:
-                raise ToolchainError(
-                    f"source probe marker must occur exactly once: {marker!r} "
-                    f"(found {occurrences})"
-                )
-            source = source.replace(marker, replacement)
-            applied_replacements.append(marker)
-    candidate = compiler.compile_variant(source, shader)
-    order_validation = None
-    if restore_order:
-        from .proof.order import validated_output
-
-        candidate, order_validation = validated_output(
-            shader["selector"], baseline_path.read_bytes(), candidate,
-        )
     harness_path = (
         harness
         or repository_root() / "build" / "gpu_diff" / "sm-gpu-diff.exe"
@@ -1258,20 +1305,25 @@ def fuzz_semantic_shader(
 
     with tempfile.TemporaryDirectory(prefix="sm-gpu-fuzz-") as temporary:
         temporary_path = Path(temporary)
-        candidate_path = Path(temporary) / "semantic.dxbc"
+        # Freeze the inputs for both draws. Report the exact bytes handed to
+        # the driver even if the corpus is being refreshed at the same time.
+        baseline_path = temporary_path / "original.dxbc"
+        baseline_path.write_bytes(baseline)
+        candidate_path = temporary_path / "semantic.dxbc"
         candidate_path.write_bytes(candidate)
         if shader_stage in ("compute", "vertex"):
             vertex_path = None
             vertex_selector = None
         elif vertex is None:
+            compiler = D3DCompiler()
             harness_name = str(execution["vertex_harness"])
             vertex_path = temporary_path / f"{harness_name}.dxbc"
             if harness_name == "mesh_material":
                 vertex_bytecode = material_vertex(compiler, shader["defines"], source_name)
             elif harness_name == "fullscreen_gui":
-                vertex_bytecode = fullscreen_gui_vertex(compiler, original_pixel)
+                vertex_bytecode = fullscreen_gui_vertex(compiler, baseline)
             elif harness_name in ("fullscreen_uv", "fullscreen_packed_uv", "fullscreen_unscaled"):
-                vertex_bytecode = fullscreen_uv_vertex(compiler, original_pixel)
+                vertex_bytecode = fullscreen_uv_vertex(compiler, baseline)
             else:
                 vertex_bytecode = compiler.compile(
                     VERTEX_HARNESSES[harness_name], "harnessVS", "vs_5_0"
@@ -1279,11 +1331,14 @@ def fuzz_semantic_shader(
             vertex_path.write_bytes(vertex_bytecode)
             vertex_selector = f"harness:{harness_name}"
         else:
-            vertex_path = corpus / vertex["dxbc_path"]
             vertex_selector = vertex["selector"]
-            vertex_bytecode = vertex_path.read_bytes()
+            vertex_bytecode = (corpus / vertex["dxbc_path"]).read_bytes()
+            if "dxbc_sha256" in vertex and hashlib.sha256(vertex_bytecode).hexdigest() != vertex["dxbc_sha256"]:
+                raise ToolchainError(f"{vertex_selector}: vertex DXBC changed before execution")
+            vertex_path = temporary_path / "vertex.dxbc"
+            vertex_path.write_bytes(vertex_bytecode)
         if shader_stage == "pixel":
-            check_stage_linkage(vertex_bytecode, original_pixel)
+            check_stage_linkage(vertex_bytecode, baseline)
             check_stage_linkage(vertex_bytecode, candidate)
         # Both invocations must use the same device settings and input layout.
         shared = dict(
@@ -1339,7 +1394,6 @@ def fuzz_semantic_shader(
         "vertex_selector": vertex_selector,
         f"{shader_stage}_selector": shader["selector"],
         "semantic_recipe": shader["semantic_recipe"],
-        "source_probe_markers": applied_replacements,
         "semantic_execution": {
             "fixture": fixture,
             "texture_slots": [t.slot for t in textures],
@@ -1368,7 +1422,7 @@ def fuzz_semantic_shader(
             "absolute_tolerance": absolute_tolerance,
             "relative_tolerance": relative_tolerance,
         },
-        "baseline_dxbc_sha256": hashlib.sha256(baseline_path.read_bytes()).hexdigest(),
+        "baseline_dxbc_sha256": baseline_hash,
         "candidate_dxbc_sha256": hashlib.sha256(candidate).hexdigest(),
         "control": control,
         "comparison": comparison,
@@ -1389,30 +1443,4 @@ def fuzz_semantic_shader(
             "absolute_tolerance": absolute_tolerance,
             "relative_tolerance": relative_tolerance,
         }
-    if order_validation:
-        report.update(order_validation)
-        if (
-            report["validation"]["original_sha256"] != report["baseline_dxbc_sha256"]
-            or report["validation"]["rebuilt_sha256"] != report["candidate_dxbc_sha256"]
-        ):
-            raise ToolchainError("ordered shader hashes changed during the comparison")
-    elif prove:
-        from .proof.solver import verify_bytecodes
-
-        # Use the very same compiled candidate that was given to D3D11,
-        # including any edits made in memory by the coverage probes.
-        proof = verify_bytecodes(baseline_path.read_bytes(), candidate).record
-        if proof["original_sha256"] != report["baseline_dxbc_sha256"]:
-            raise ToolchainError("the baseline changed during the comparison")
-        report["validation"] = proof
-    if failure_dir is not None and not comparison["passed"]:
-        failure_dir.mkdir(parents=True, exist_ok=True)
-        (failure_dir / "candidate.hlsl").write_text(
-            source, encoding="utf-8", newline="\n"
-        )
-        (failure_dir / "run.json").write_text(
-            json.dumps(report, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
     return report

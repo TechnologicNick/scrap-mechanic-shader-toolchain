@@ -87,7 +87,7 @@ def release(args):
                         raise ToolchainError(f"{path} differs from the validated viewer")
         print(f"Testing {len(rows) + changed} programs on hardware and WARP", file=sys.stderr, flush=True)
         devices = test_devices(None, corpus, manifest, rows, None, "both", args.cases,
-                               None, viewer, None, report_progress, args.game_samplers)
+                               None, viewer, None, report_progress, args.game_samplers, args.jobs)
         if devices.get("failed") or devices.get("executed") != 2 * (len(rows) + changed):
             raise ToolchainError("incomplete or failed release device comparisons")
         if original != output_digest(corpus / "semantic") or manifest != json.loads(

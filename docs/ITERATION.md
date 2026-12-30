@@ -112,6 +112,20 @@ harness, adapter identity, driver version or runtime invalidate reuse. An
 unavailable driver version disables device caching. The device results are
 empirical and separate from the proof claims.
 
+On a device cache miss, the runner takes the exact FXC bytes from the
+validation step. If they were evicted, it recompiles the input once.
+A release always uses a fresh compilation of the exported HLSL. For a
+restored program the runner reapplies the validated operand plan once.
+It checks the input, output and split count against the proof records.
+Both adapters use those same bytes. Each comparison still draws a fresh
+original-versus-original control before testing the candidate.
+
+Up to four comparisons can run concurrently, limited by `-j`. Use `-j 1`
+for serial draws. The `devices` summary separates programs recovered
+from the compilation cache (`compile_hits`), fresh compilations (`compiled`)
+and restored programs (`emitted`) from individual device runs (`executed`)
+and reused comparisons (`hits`).
+
 Add `--game-samplers trilinear` to either a device check or a release
 to test the [renderer sampler table](GAME-SAMPLERS.md). Changing the
 filter setting invalidates device results. The same compiled programs
