@@ -792,12 +792,11 @@ def select_fuzz_shader(
     return select_shader_pair(manifest, source_name, selector)
 
 
-def compile_semantic_shader(
+def _semantic_source(
     corpus: Path,
     manifest: dict[str, Any],
     shader: dict[str, Any],
-    compiler: D3DCompiler,
-) -> tuple[bytes, str]:
+) -> str:
     relative = shader["semantic_hlsl_path"]
     module_path = corpus / relative
     semantic_root = corpus / "semantic"
@@ -806,11 +805,20 @@ def compile_semantic_shader(
         variants = load_semantic_records(
             module_path, semantic_root, records, selector=shader["selector"]
         )
-        source = variants[shader["selector"]]
+        return variants[shader["selector"]]
     except KeyError as error:
         raise ToolchainError(
             f"semantic module does not contain {shader['selector']}"
         ) from error
+
+
+def compile_semantic_shader(
+    corpus: Path,
+    manifest: dict[str, Any],
+    shader: dict[str, Any],
+    compiler: D3DCompiler,
+) -> tuple[bytes, str]:
+    source = _semantic_source(corpus, manifest, shader)
     return compiler.compile_variant(source, shader), source
 
 
@@ -1183,13 +1191,12 @@ def fuzz_semantic_shader(
     if len(thread_group) != 3 or any(value < 1 for value in thread_group):
         raise ToolchainError("thread group must contain three positive sizes")
     compiler = D3DCompiler()
-    if expanded_sources is None:
-        candidate, source = compile_semantic_shader(corpus, manifest, shader, compiler)
-    else:
-        # A batch expands the complete module once. The compile options are
-        # identical to interactive runs and still belong to each selector.
-        source = expanded_sources[shader["selector"]]
-        candidate = compiler.compile_variant(source, shader)
+    # Batches validate the unmodified shader once per selector. Only compile
+    # the exact source sent to both the driver and the translation validator.
+    source = (
+        _semantic_source(corpus, manifest, shader) if expanded_sources is None
+        else expanded_sources[shader["selector"]]
+    )
     applied_replacements: list[str] = []
     if source_replacements:
         for marker, replacement in source_replacements.items():
@@ -1201,7 +1208,7 @@ def fuzz_semantic_shader(
                 )
             source = source.replace(marker, replacement)
             applied_replacements.append(marker)
-        candidate = compiler.compile_variant(source, shader)
+    candidate = compiler.compile_variant(source, shader)
     harness_path = (
         harness
         or repository_root() / "build" / "gpu_diff" / "sm-gpu-diff.exe"
