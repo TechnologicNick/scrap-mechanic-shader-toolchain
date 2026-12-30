@@ -68,6 +68,36 @@ SamplerState LinearWrapWrap : register(s2);
     assert "UV1.x" in graph.format(count, 12)
 
 
+@pytest.mark.parametrize(("features", "scale"), [
+    (["PS_PERM_PREVIEW"], "0x3f1a023f"),
+    (["PS_DIRECTIONAL_LIGHT", "SM_DEFERRED_LIGHT"], "0x3f1a0240"),
+])
+def test_sun_response_keeps_the_one_ulp_difference_in_ramp_scale(features, scale) -> None:
+    declarations = """
+cbuffer Lighting {
+    float cb_fTimeOfDay;
+    float3 cb_vDirectionalShadowColor;
+    float cb_fDirectionalLightMapMul;
+}
+Texture2D<float4> tLightColorMap;
+SamplerState LinearWrapClamp;
+"""
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in ("material_varyings", "material_features", "directional_light")
+    )
+    # PreviewSolid passes unit distance and occlusion. Keep the incident angle dynamic.
+    source += "\nfloat main(float angle : TEXCOORD) : SV_Target { return SunResponse(angle, 1.0, 1.0); }\n"
+    body = specialize_features(source, {"test": ["PIXEL_SHADER", *features]})["test"]
+    compiler = D3DCompiler()
+    code = compiler.compile(body, "main", "ps_5_0")
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    response = graph.values[trace.outputs["SV_TARGET0.x"]]
+    assert response.operation == "mad"
+    assert scale in {graph.values[i].operation for i in response.operands[:2]}
+    assert graph.values[response.operands[2]].operation == "0x3f1930f4"
+
+
 @pytest.mark.parametrize(("signature", "kind", "widths"), [
     ("void main() { discard; }", "depth", [1]),
     ("float main() : SV_Depth { return 0.5; }", "depth", [1]),

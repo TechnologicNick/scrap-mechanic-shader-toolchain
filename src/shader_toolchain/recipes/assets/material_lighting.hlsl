@@ -1,22 +1,4 @@
-#if PS_PERM_PREVIEW || (SM_SURFACE && !PS_PERM_CHARACTER_ICON && (PS_GLASS || PS_GLASS_OPAQUE))
-float3 DirectionalColor(float nDotL, float distance, float occlusion, float visibility)
-{
-    float angle = nDotL * 0.5 + 0.5;
-    float2 uv = float2(cb_fTimeOfDay, saturate(angle));
-    float3 sunlight = tLightColorMap.SampleLevel(LinearWrapClamp, uv, 0).rgb;
-    float3 gradient = lerp(cb_vDirectionalShadowColor.rgb, sunlight, angle * visibility);
-
-    float far = min(1.0, distance * 0.004);
-    float nearFactor = 1.0 - far;
-    float ao = lerp(occlusion, 1.0, far);
-    float ao2 = ao * ao;
-    float threshold = lerp(0.4 * (ao2 * ao2), lerp(0.4, 0.6, ao2), nearFactor * nearFactor);
-    float range = 1.0 - threshold;
-    float direct = saturate(angle - threshold) / range;
-    float brightness = direct * direct * (range + 0.2) + threshold;
-    return gradient * (cb_fDirectionalLightMapMul * brightness);
-}
-
+#if SM_MATERIAL_SUN
 #if PS_GLASS || PS_GLASS_OPAQUE
 struct GlassLighting
 {

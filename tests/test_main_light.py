@@ -43,6 +43,10 @@ def test_feature_program_replaces_mechanical_main_light_snippets(tmp_path: Path)
     assert "cb_xViewToProjection._m23" in low and "cb_vViewTranslate" not in low
     assert "cb_vViewTranslate" in high and "cb_xViewToProjection._m23" not in high
     assert "ShadeProfileLight" in high and "ShadeProfileLight" not in medium
+    assert "SunResponse(" not in low
+    for directional in (high, medium):
+        assert directional.count("float SunResponse(") == 1
+        assert "DirectionalColor(facing," in directional
     assert "FilterSpot" in medium and "FilterSpot" not in low
     assert "CascadeVisibility(" in high and "CascadeVisibility(" not in medium
     assert "tSSS.Load" in medium and "taCookiesFlow.SampleGrad" in medium

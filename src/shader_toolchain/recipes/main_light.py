@@ -15,6 +15,7 @@ LIGHT_PASSES = (
     "shadow_filter", "material_shadows",
     "main_light_surface",
     "main_light_brdf",
+    "directional_light",
     "main_light_global",
     "main_light_clustered_local",
 )

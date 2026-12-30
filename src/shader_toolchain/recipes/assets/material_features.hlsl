@@ -38,6 +38,10 @@
 #define SM_SURFACE 1
 #endif
 
+#if PS_PERM_PREVIEW || (SM_SURFACE && !PS_PERM_CHARACTER_ICON && (PS_GLASS || PS_GLASS_OPAQUE))
+#define SM_MATERIAL_SUN 1
+#endif
+
 #if !SM_CLUTTER && !TERRAIN_WATER && ((SM_SURFACE && !PS_SET_PARAMS) || PS_PERM_PICKING || LIGHT_CONE || (SM_FORWARD_PASS && !PS_HOLOGRAM && !SM_LASER_PASS))
 float4 MaterialTint(MaterialVaryings input)
 {

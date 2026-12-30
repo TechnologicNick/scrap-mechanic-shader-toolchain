@@ -17,20 +17,6 @@ float3 CameraLight(DeferredSurface surface)
 #endif
 
 #if PS_DIRECTIONAL_LIGHT
-// Distance flattens the AO-dependent knee of the time-of-day lighting ramp.
-float SunResponse(float lightMapNormal, float visibility, float viewDistance)
-{
-    float fade = min(1.0, viewDistance * 0.004);
-    float nearWeight = (1.0 - fade) * (1.0 - fade);
-    visibility = lerp(visibility, 1.0, fade);
-    visibility *= visibility;
-    float farCurve = 0.4 * (visibility * visibility);
-    float nearCurve = visibility * 0.200000018 + 0.4;
-    float knee = lerp(farCurve, nearCurve, nearWeight);
-    float ramp = saturate(lightMapNormal - knee) / (1.0 - knee);
-    return lerp(knee, 1.2, ramp * ramp);
-}
-
 float3 DirectionalLight(DeferredSurface surface)
 {
     float3 direction = -cb_vDirectionalLightDirectionView;
@@ -45,13 +31,8 @@ float3 DirectionalLight(DeferredSurface surface)
     // The cascade and foliage paths each evaluate the cloud ray in the shipped shader.
     float shadow = saturate(cascade * (fade * fade * (fade * -2.0 + 3.0)) - CloudShadow(surface.worldPosition));
 #endif
-    float lightMapNormal = facing * 0.5 + 0.5;
     float diffuse = (facing * shadow) * 0.5 + 0.5;
-    float response = SunResponse(lightMapNormal, surface.materialVisibility, length(surface.viewPosition));
-    float2 uv = float2(cb_fTimeOfDay, saturate(lightMapNormal));
-    float3 daylight = tLightColorMap.SampleLevel(LinearWrapClamp, uv, 0).rgb;
-    float3 color = lerp(cb_vDirectionalShadowColor, daylight, lightMapNormal * shadow);
-    color *= cb_fDirectionalLightMapMul * response;
+    float3 color = DirectionalColor(facing, length(surface.viewPosition), surface.materialVisibility, shadow);
 #if PS_SHADER_QUALITY_HIGH
     LightSample light;
     light.direction = direction;
