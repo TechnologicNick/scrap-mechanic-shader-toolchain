@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from ..dxbc import parse
+from ..reflect import ShaderReflector
 from ..sbc import D3DCompiler
 
 
@@ -62,6 +63,7 @@ class ReflectedNames:
     records: dict[tuple[str, str], str] = field(default_factory=dict)
     samplers: set[tuple[str, int]] = field(default_factory=set)
     buffers: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    automatic: set[str] = field(default_factory=set)
 
     def collect(self, listing: str) -> tuple[str, ...]:
         buffer = ""
@@ -95,11 +97,21 @@ class ReflectedNames:
     @classmethod
     def read(cls, records: list[dict], blobs: list[bytes], compiler: D3DCompiler) -> ReflectedNames:
         result = cls()
+        reflector = ShaderReflector()
+        explicit = set()
         for shader in records:
-            listing = compiler.to_assembly(blobs[shader["bundle_index"]])
+            blob = blobs[shader["bundle_index"]]
+            listing = compiler.to_assembly(blob)
             order = result.collect(listing.decode("utf-8", errors="replace"))
+            # D3D_SIF_USERPACKED records an explicit register annotation.
+            # Even a stable b0 may have been assigned by FXC automatically.
+            for binding in reflector.abi(blob, include_bindings=True)["resources"]:
+                if binding["type"] == 0:
+                    target = explicit if binding["flags"] & 1 else result.automatic
+                    target.add(binding["name"])
             if "selector" in shader:
                 result.buffers[shader["selector"]] = order
+        result.automatic.difference_update(explicit)
         return result
 
     def buffer(self, declaration: str) -> str:
@@ -108,6 +120,8 @@ class ReflectedNames:
         if not match:
             return declaration
         buffer = match[1]
+        if buffer in self.automatic:
+            declaration = re.sub(r"[ \t]*:[ \t]*register\(b\d+\)", "", declaration, count=1)
         definitions = {}
 
         def hoist(member: re.Match[str]) -> str:

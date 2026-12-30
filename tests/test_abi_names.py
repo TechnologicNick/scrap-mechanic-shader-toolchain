@@ -63,6 +63,19 @@ def test_implicit_material_slots_still_recover_types_and_layout(tmp_path):
     assert "register(" not in recovered and "packoffset" not in recovered
 
 
+def test_distinguish_implicit_and_explicit_b0_even_when_the_slot_never_changes():
+    compiler = D3DCompiler()
+    declared = "cbuffer P : register(b0) { float gain; }"
+    automatic = "cbuffer P { float gain; }"
+    body = "float main(): SV_Target { return gain; }"
+    a, b = [compiler.compile(source + body, "main", "ps_5_0") for source in (automatic, declared)]
+    assert a != b
+    records = [{"bundle_index": 0}, {"bundle_index": 1}]
+    assert ReflectedNames.read(records[:1], [a], compiler).buffer(declared) == automatic
+    assert ReflectedNames.read(records[:1], [b], compiler).buffer(declared) == declared
+    assert ReflectedNames.read(records, [a, b], compiler).buffer(declared) == declared
+
+
 def test_restore_automatic_packing_only_after_an_exact_fxc_probe():
     fields = "float4 a : packoffset(c0); float scale : packoffset(c1);"
     source = "cbuffer P : register(b3) { " + fields + " }"
