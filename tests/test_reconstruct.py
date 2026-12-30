@@ -6,11 +6,43 @@ import pytest
 from shader_toolchain.hlsl import HlslFormatError, module_variants
 from shader_toolchain.reconstruct import (
     ToolchainError,
+    _assembly_fallback,
+    _supports_migoto,
     normalize_3dmigoto,
     output_digest,
     render_module,
+    run_dx_decompiler,
     verify_output,
 )
+from shader_toolchain.sbc import D3DCompiler
+
+
+def test_min_precision_has_a_reproducible_raw_listing_and_separate_backend():
+    compiler = D3DCompiler()
+    src = "float main(float2 v:TEXCOORD):SV_Target { min16float x=v.y; return x*x; }"
+    code = compiler.compile(src, "main", "ps_5_0")
+    assert not _supports_migoto(code)
+    assert _supports_migoto(compiler.compile(src.replace("min16float", "float"), "main", "ps_5_0"))
+    text = _assembly_fallback(compiler, code)
+    assert "{min16f}" in text and "\x00" not in text
+    assert text == _assembly_fallback(compiler, code)
+    key = "SM_SHADER_1234567890ABCDEF"
+    raw = render_module("test", [
+        dict(selector=key, defines=["HALF"], stage="pixel", entry_point="main", hlsl=text)
+    ])
+    assert text in module_variants(raw, {key: ["HALF"]})[key]
+
+
+@pytest.mark.parametrize("data", [b"", b" \n", b"\xef\xbb\xbf\x00"])
+def test_empty_fallback_is_not_counted_as_hlsl(tmp_path, monkeypatch, data):
+    class Process:
+        stdout = stderr = ""
+
+    monkeypatch.setattr("subprocess.run", lambda *args, **kwargs: Process())
+    tool, output = tmp_path / "decompiler", tmp_path / "fallback.hlsl"
+    tool.touch()
+    output.write_bytes(data)
+    assert not run_dx_decompiler(tool, tmp_path / "program.dxbc", output)[0]
 
 
 def test_normalize_3dmigoto_is_stable_and_repairs_compute_signature() -> None:

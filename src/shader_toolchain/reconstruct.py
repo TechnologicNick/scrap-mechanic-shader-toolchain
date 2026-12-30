@@ -12,6 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from . import dxbc as binary
 from .hlsl import (
     hlsl_token_sha256,
     load_semantic_records,
@@ -242,7 +243,28 @@ def run_dx_decompiler(tool: Path, dxbc: Path, output: Path) -> tuple[bool, str]:
         capture_output=True,
         check=False,
     )
-    return output.is_file(), process.stdout + process.stderr
+    # DXDecompiler can leave a zero-length or BOM-only file on an unsupported
+    # instruction. Never classify that as recovered source.
+    present = output.is_file() and bool(
+        output.read_text(encoding="utf-8-sig", errors="replace").strip(" \t\r\n\x00")
+    )
+    return present, process.stdout + process.stderr
+
+
+def _supports_migoto(code: bytes) -> bool:
+    # The bundled decompiler misparses the extended operand precision bits.
+    # Isolate affected programs before invoking it on a batch. The output
+    # can otherwise vary from invalid literals to a missing batch suffix.
+    for inst in binary.parse(code).instructions():
+        if inst.opcode == 106:  # dcl_global_flags
+            return not (inst.words[0] & (1 << 16))  # ENABLE_MINIMUM_PRECISION
+    return True
+
+
+def _assembly_fallback(compiler: D3DCompiler, code: bytes) -> str:
+    text = compiler.to_assembly(code, hex_literals=True).decode("utf-8", errors="replace")
+    text = text.rstrip("\x00").replace("\r\n", "\n").rstrip()
+    return f"// No mechanical HLSL lift. Exact DXBC listing follows.\n#if 0\n{text}\n#endif\n"
 
 
 def compute_parameters(source: str) -> list[str]:
@@ -327,14 +349,17 @@ def reconstruct(
                 "utf-8", errors="replace"
             )
 
-        run_3dmigoto(migoto, dxbc_files)
+        run_3dmigoto(migoto, [
+            path for shader, path in zip(metadata["shaders"], dxbc_files, strict=True)
+            if _supports_migoto(blobs[shader["bundle_index"]])
+        ])
         modules: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
         for shader, dxbc in zip(metadata["shaders"], dxbc_files, strict=True):
             lifted = dxbc.with_suffix(".hlsl")
             backend = "3dmigoto"
             lift_status = "lifted"
-            if lifted.is_file():
+            if lifted.is_file() and lifted.stat().st_size:
                 hlsl = normalize_3dmigoto(
                     lifted.read_text(encoding="utf-8", errors="replace"),
                     assemblies[shader["index"]],
@@ -351,9 +376,7 @@ def reconstruct(
                     )
                     lift_status = "fallback-incomplete"
                 else:
-                    hlsl = "// No high-level lift was produced.\n#if 0\n" + assemblies[
-                        shader["index"]
-                    ] + "\n#endif\n"
+                    hlsl = _assembly_fallback(compiler, blobs[shader["bundle_index"]])
                     backend = "assembly"
                     lift_status = "assembly-only"
 
