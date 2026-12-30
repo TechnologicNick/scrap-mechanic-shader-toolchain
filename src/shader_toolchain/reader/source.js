@@ -77,7 +77,7 @@ function sourceButton(ref) {
 }
 
 function attachSource(mode) {
-  const available = !!fxLocations.size && !["reflection", "container"].includes(mode);
+  const available = !!fxLocations.size && !["reflection", "container", "packing"].includes(mode);
   $("followSource").hidden = !available;
   $("searchSource").disabled = !available;
   if (!available && $("searchSide").value === "source") $("searchSide").value = "both";

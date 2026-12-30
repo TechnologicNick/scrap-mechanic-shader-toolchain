@@ -274,7 +274,7 @@ def prepare_viewer(
     scripts = (
         "viewer.css", "code.js", "source.js", "diff.js", "trace.js",
         "binary.js", "words.js", "execute.js", "lift.js", "check.js",
-        "check-library.js", "local.js", "probes.js", "summary.js", "viewer.js",
+        "check-library.js", "local.js", "probes.js", "packing.js", "summary.js", "viewer.js",
     )
     for path in (root / "index.html", *(data / p for p in scripts)):
         path.write_bytes(assets.joinpath(path.name).read_bytes())

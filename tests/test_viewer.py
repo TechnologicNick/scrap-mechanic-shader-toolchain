@@ -67,7 +67,7 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
         "code.js", "source.js", "diff.js", "trace.js", "binary.js", "words.js", "execute.js",
         "lift.js", "check.js", "local.js",
         "check-library.js", "summary.js", "swaps.js", "viewer.js", "catalog.js", "viewer.css",
-        "probes.js", "devices.js",
+        "probes.js", "devices.js", "packing.js",
     ):
         assert (dest / "_reader" / name).is_file()
         assert name in (dest / "index.html").read_text(encoding="utf-8")
@@ -368,6 +368,27 @@ assert.deepEqual(paired.map(([a,b]) => [a?.name,b?.name]), [
 ]);
 assert.notEqual(paired[3][1].id, paired[0][0].id);
 assert.equal(paired[2][0].key, paired[2][1].key);
+"""
+    subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
+def test_packed_views_distinguish_compiler_status_and_cache_identity():
+    reader = Path(__file__).parents[1] / "src/shader_toolchain/reader"
+    script = (reader / "packing.js").read_text(encoding="utf-8") + r"""
+const assert = require("node:assert/strict");
+const row = {validation: "conditional", restored: {status: "program-exact"},
+  packed: {fxc: false, restored: true}};
+assert.equal(activeValidation(row, false, false), "conditional");
+assert.equal(activeValidation(row, false, true), "conditional");
+assert.equal(activeValidation(row, true, false), "program-exact");
+assert.equal(activeValidation(row, true, true), "dxbc-exact");
+assert.equal(activeValidation({validation: "dxbc-exact", packed: {fxc: false}}, false, true), "program-exact");
+assert.equal(activeValidation({validation: "unconfirmed", packed: {fxc: true}}, false, true), "unconfirmed");
+assert.equal(hasOutput({packed: {fxc: true}}, true, true), false);
+assert.equal(hasOutput({packed: {fxc: false}}, false, true), true);
+assert.equal(hasOutput({}, false, true), false);
+assert.equal(outputMode(true, true), "packed-restored");
 """
     subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
 

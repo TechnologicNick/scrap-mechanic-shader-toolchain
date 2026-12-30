@@ -88,10 +88,6 @@ function flagDistance(a, b) {
   return a.filter(x => !b.includes(x)).length + b.filter(x => !a.includes(x)).length;
 }
 
-function activeValidation(row) {
-  return restoredView && row.restored ? row.restored.status : row.validation;
-}
-
 function searchResults() {
   const moduleName = $("module").value;
   const terms = $("query").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -119,7 +115,8 @@ function searchResults() {
   const group = $("group").value;
   const inGroup = inStage.filter(row => !group || row.group === group);
   choices($("validation"), counts(inGroup.map(row => ({result: activeValidation(row)})), "result"),
-    restoredView ? "Restored order · all results" : "All validation results", key => verdicts[key]);
+    packedView ? (restoredView ? "Packed ordered" : "Packed FXC") + " · all results" :
+      restoredView ? "Restored order · all results" : "All validation results", key => verdicts[key]);
   const validation = $("validation").value;
   results = inGroup.filter(row => (!validation || activeValidation(row) === validation) && terms.every(term => {
     const negative = term.startsWith("-");
@@ -186,7 +183,8 @@ function showMore() {
     const verdict = document.createElement("span");
     verdict.className = "validation";
     verdict.dataset.result = activeValidation(row);
-    verdict.textContent = verdicts[activeValidation(row)] + (restoredView && row.restored ? " · Restored" : "");
+    verdict.textContent = verdicts[activeValidation(row)] + (packedView ? " · Packed" :
+      restoredView && row.restored ? " · Restored" : "");
     b.title = row.selector + "\n" + row.defines.join(" ") + "\n" + verdict.textContent;
     b.append(mark, name, id, sub, verdict);
     fragment.append(b);
@@ -460,7 +458,7 @@ function draw() {
 }
 
 function hashState() {
-  const hash = location.hash.replace(/\/diff\/restored(?=\/|$)/i, "/diff");
+  const hash = location.hash.replace(/\/diff(?:\/restored)?(?:\/packed)?(?=\/|$)/i, "/diff");
   const premise = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/premise\/(v\d+)$/i);
   if (premise) return {
     row: shaders.get(premise[1].toUpperCase()), tab: DIFF, mode: "asm", premise: premise[2].toLowerCase(),
@@ -470,7 +468,7 @@ function hashState() {
     row: shaders.get(source[1].toUpperCase()), tab: DIFF, mode: "asm",
     source: {file: Number(source[2]), line: Number(source[3])},
   };
-  const view = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(ssa|hex|words|container|reflection)(?:\/(e\d+))?$/i);
+  const view = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(ssa|hex|words|container|packing|reflection)(?:\/(e\d+))?$/i);
   if (view) return {
     row: shaders.get(view[1].toUpperCase()), tab: DIFF,
     mode: view[2].toLowerCase(), expression: view[3]?.toLowerCase(),
@@ -497,7 +495,8 @@ function selectVariant(row) {
 function navigate(row, file = 0, line = 0, restore = false) {
   if (!row) return;
   if (restore && file === DIFF) {
-    restoredView = !$("backend").hidden && /\/diff\/restored(?=\/|$)/i.test(location.hash);
+    restoredView = hasOutput(row, true, false) && /\/diff\/restored(?=\/|$)/i.test(location.hash);
+    packedView = hasOutput(row, restoredView, true) && /\/diff(?:\/restored)?\/packed(?=\/|$)/i.test(location.hash);
   }
   if ($("evidence").open) $("evidence").close();
   const offset = sharedTab(row);
@@ -543,8 +542,14 @@ function navigate(row, file = 0, line = 0, restore = false) {
 
 function loadShaderCatalog(catalog) {
   variants = catalog;
-  $("backend").hidden = $("orderOffline").hidden =
-    $("summaryMode").querySelector('[value="restored"]').hidden = !catalog.some(row => row.restored);
+  orderAvailable = catalog.some(row => row.restored || row.packed?.restored !== undefined);
+  $("orderOffline").hidden = !orderAvailable;
+  for (const [ordered, packed] of [[true, false], [false, true], [true, true]]) {
+    const option = '[value="' + outputMode(ordered, packed) + '"]';
+    const hidden = !catalog.every(row => hasOutput(row, ordered, packed));
+    $("backend").querySelector(option).hidden = $("summaryMode").querySelector(option).hidden = hidden;
+  }
+  $("backend").hidden = [...$("backend").options].filter(o => !o.hidden).length === 1;
   const ranks = new Map([...examples.keys()].map((id, i) => [id, i]));
   for (const row of variants) {
     row.id = row.selector.slice(10);

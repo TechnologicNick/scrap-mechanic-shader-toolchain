@@ -216,7 +216,7 @@ function diffError(message) {
 }
 
 function diffBase() {
-  return restoredView ? "/diff/restored" : "/diff";
+  return (restoredView ? "/diff/restored" : "/diff") + (packedView ? "/packed" : "");
 }
 
 function diffPath() {
@@ -224,8 +224,10 @@ function diffPath() {
   return diffBase() + (mode === "asm" ? "" : "/" + mode);
 }
 
-function switchBackend(useOrder) {
+function switchBackend(useOrder, packed = false) {
   restoredView = useOrder;
+  packedView = packed && hasOutput(current, useOrder, true);
+  if (!packedView && $("diffMode").value === "packing") $("diffMode").value = "container";
   $("validation").value = "";
   searchResults();
   history.pushState(null, "", "#" + current.id + diffPath());
@@ -281,13 +283,14 @@ async function loadShaderDiff({id, gzip}) {
 }
 
 function showDiff() {
-  $("backend").value = restoredView ? "restored" : "fxc";
+  $("backend").value = outputMode(restoredView, packedView);
   diffData = restoredView ? restoredSnapshot(rawDiff) : rawDiff;
-  const {record, original, rebuilt} = diffData;
+  const {record, rebuilt} = diffData;
   diffGraph = diffData.query ? traceGraph(diffData.query) : null;
-  const status = verdicts[record.status];
+  const state = activeValidation(current);
+  const status = verdicts[state];
   $("verdict").hidden = false;
-  $("verdict").dataset.result = record.status;
+  $("verdict").dataset.result = state;
   $("verdict").textContent = status + "  ·  Evidence ↗";
   $("status").textContent = record.dxbc_exact ? "Every byte matches"
     : record.chunks_exact ? "Chunk contents match · Container layout differs"
@@ -296,22 +299,28 @@ function showDiff() {
     $("diffCode").textContent = record.reason;
     return;
   }
+  const captured = cacheEntry();
+  packedCode = unpackShader(captured, rebuilt);
+  $("packingMode").hidden = !packedView;
+  if (packedView) {
+    const r = captured.record;
+    if (r.packed_matches_original !== current.packed[restoredView ? "restored" : "fxc"]) {
+      return diffError("The cache record and index disagree.");
+    }
+    $("status").textContent = (r.packed_matches_original ? "Every packed byte matches. " : "") +
+      packingDescription(r);
+  }
   $("diffBar").hidden = $("diffHead").hidden = false;
   $("trace").hidden = !diffData.query;
   prepareSource();
   const {word, mode, expression, source, premise} = hashState();
   if (mode) $("diffMode").value = mode;
+  if (!packedView && $("diffMode").value === "packing") $("diffMode").value = "container";
   $("ssaMode").disabled = !diffGraph?.sites.size;
   if ($("ssaMode").disabled && $("diffMode").value === "ssa") {
     $("diffMode").value = "asm";
     if (!word) history.replaceState(null, "", "#" + current.id + diffPath());
   }
-  const tags = new Set([...Object.keys(original.chunks), ...Object.keys(rebuilt.chunks)]);
-  const chunk = $("chunk");
-  const old = chunk.value;
-  chunk.replaceChildren(new Option("Whole file", ""));
-  for (const tag of tags) chunk.add(new Option(tag + (record.changed_chunks.includes(tag) ? "  Δ" : ""), tag));
-  if (tags.has(old)) chunk.value = old;
   renderDiff();
   if (word) jumpToWord(word.side, word.offset, false);
   else if (premise) showPremise(premise);
@@ -322,7 +331,21 @@ function showDiff() {
 function renderDiff(keepFocus = false) {
   const mode = $("diffMode").value;
   const ssa = mode === "ssa";
-  $("chunk").hidden = mode !== "container";
+  const packing = mode === "packing", bytes = packing || mode === "container";
+  const before = packing ? diffData.rebuilt : diffData.original;
+  const after = packedView ? packedCode : diffData.rebuilt;
+  $("searchSide").querySelector('[value="original"]').textContent = packing ? "Before" : "Original";
+  $("searchSide").querySelector('[value="rebuilt"]').textContent = packedView ? "Packed" : "Rebuilt";
+  const chunk = $("chunk");
+  chunk.hidden = !bytes;
+  if (bytes) {
+    const tags = new Set([...Object.keys(before.chunks), ...Object.keys(after.chunks)]);
+    const changed = chunkChanges(before, after);
+    const old = chunk.value;
+    chunk.replaceChildren(new Option("Whole file", ""));
+    for (const tag of tags) chunk.add(new Option(tag + (changed.includes(tag) ? "  Δ" : ""), tag));
+    if (tags.has(old)) chunk.value = old;
+  }
   $("ssaNotice").hidden = !ssa;
   $("context").ariaPressed = String(ssa ? foldExpressions : foldListings);
   if (ssa) {
@@ -335,16 +358,19 @@ function renderDiff(keepFocus = false) {
       });
     }
   } else {
-    diffLines = displayRows(diffData.original, diffData.rebuilt, mode, $("chunk").value);
+    diffLines = displayRows(before, after, bytes ? "container" : mode, chunk.value);
   }
   function count(stream, side) {
+    if (bytes) return (chunk.value ? stream.chunks[chunk.value]?.[1] || 0 :
+      stream.bytes.length).toLocaleString("en-US") + " bytes";
     if (ssa) return diffLines.filter(pair => pair[side]).length.toLocaleString("en-US") + " definitions";
     return (stream.offsets.length - 1).toLocaleString("en-US") + " instructions";
   }
-  $("before").textContent = "Original DXBC · " + count(diffData.original, 0);
-  const result = diffData.record.operand_order ? "Restored order" :
+  $("before").textContent = (packing ? "Before packing" : "Original DXBC") + " · " + count(before, 0);
+  const result = packedView ? (restoredView ? "Packed ordered" : "Packed FXC") :
+    diffData.record.operand_order ? "Restored order" :
     restoredView ? "Unchanged FXC" : "Recompiled HLSL";
-  $("after").textContent = result + " · " + count(diffData.rebuilt, 1);
+  $("after").textContent = result + " · " + count(after, 1);
   attachSource(mode);
   starts = changes(diffLines);
   focusIndex = keepFocus && focusIndex < starts.length ? focusIndex : -1;
@@ -360,7 +386,7 @@ function renderDiff(keepFocus = false) {
     }
   }
   $("location").textContent = starts.length ? "−" + minus + "   +" + plus
-    : ssa ? "Expressions aligned" : mode === "container" ? "Identical bytes"
+    : ssa ? "Expressions aligned" : bytes ? "Identical bytes"
     : mode === "reflection" ? "Identical listing" : "Identical program";
   $("hunk").textContent = starts.length ? starts.length + (starts.length === 1 ? " change" : " changes") : "No changes";
   code.scrollTo(0, 0);
@@ -430,7 +456,7 @@ function setSearch(open) {
 
 function refreshMatches() {
   const query = $("needle").value;
-  if (/^@\d+$/.test(query.trim()) && ["reflection", "container"].includes($("diffMode").value)) {
+  if (/^@\d+$/.test(query.trim()) && ["reflection", "container", "packing"].includes($("diffMode").value)) {
     $("diffMode").value = "asm";
     renderDiff();
     return;
@@ -608,7 +634,8 @@ function showEvidence() {
     parent.append(node);
     return node;
   }
-  add("strong", verdicts[r.status]).dataset.result = r.status;
+  const state = activeValidation(current);
+  add("strong", verdicts[state]).dataset.result = state;
   const canReplay = rebuilt && ["dxbc-exact", "program-exact", "proved", "conditional"].includes(r.status);
   if (canReplay) {
     const check = add("button", r.program_exact ? "Compare bytes locally ↗" : "Check proof locally ↗");
@@ -616,7 +643,9 @@ function showEvidence() {
     check.onclick = () => showLocalCheck();
   }
   add("p", r.source_name + " · " + r.entry_point + " · " + r.profile + " · " + r.compiler_flags);
+  packingEvidence(add);
   orderEvidence(add);
+  if (cacheEntry()) add("h3", "Before packing · " + verdicts[r.status]);
   if (r.dxbc_exact) add("p", (r.operand_order ? "The restored output" : "FXC") +
     " produced the same bytes across the entire DXBC file.");
   else if (r.status === "program-exact") {
@@ -631,6 +660,8 @@ function showEvidence() {
       const second = r.cross_check;
       add("p", second.solver + " independently proved the same query unsatisfiable and checked " +
         second.proof_nodes.toLocaleString("en-US") + " proof nodes.");
+      if (second.verified_bindings) add("p", "Both parses produced identical assertions for " +
+        second.verified_bindings + " SSA bindings.");
     }
     add("p", r.solver_result === "unsat"
       ? "No input or loop state violates the obligations in this model. The solver returned a refutation."
@@ -727,6 +758,7 @@ function showEvidence() {
         rebuilt: {binary: rawDiff.restored.rebuilt.binary}, query: rawDiff.restored.query,
       };
     }
+    if (rawDiff.packing) snapshot.packing = rawDiff.packing;
     if (floatLaws && rawDiff.record.status === "conditional") snapshot.fp32 = floatLaws;
     downloadFile("Replay bundle", "evidence.json", JSON.stringify(snapshot));
   }
@@ -744,6 +776,7 @@ function showEvidence() {
   }
   downloadFile("Original", "original.dxbc", original.bytes);
   if (rebuilt) downloadFile("Rebuilt", "rebuilt.dxbc", rawDiff.rebuilt.bytes);
+  if (cacheEntry()) downloadFile("Packed", restoredView ? "packed-ordered.dxbc" : "packed-fxc.dxbc", packedCode.bytes);
   if (rawDiff.restored) {
     const plan = rawDiff.record.restored.operand_order;
     downloadFile("Restored", "restored.dxbc", rawDiff.restored.rebuilt.bytes);
@@ -759,7 +792,10 @@ function showEvidence() {
 
 function initDiff() {
   initSource();
-  $("backend").onchange = () => switchBackend($("backend").value === "restored");
+  $("backend").onchange = () => {
+    const output = $("backend").value;
+    switchBackend(output.endsWith("restored"), output.startsWith("packed"));
+  };
   $("evidence").onclose = () => {
     for (const link of $("downloads").querySelectorAll("[download]")) URL.revokeObjectURL(link.href);
   };

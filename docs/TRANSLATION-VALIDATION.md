@@ -515,6 +515,38 @@ uv run --extra cvc5 sm-shaders prove output --restore-order --cvc5 --require-all
 outputs. Passing a restored cache as `--rebuilt-cache` will fail if the
 packed program disagrees with ordinary FXC output.
 
+### Inspect the actual packed bytes
+
+Pass the same caches to the viewer export to include the decompressed
+shaders. This command checks the entire job table, each original shader
+and both rebuilt outputs before publishing the library.
+
+```powershell
+uv run --extra cvc5 sm-shaders export output build\cache-view --viewer `
+  --cvc5 --fp32 --restore-order --require-all --original-cache $original `
+  --rebuilt-cache build\compiled.sbc --restored-cache build\ordered.sbc -j 8
+node build/cache-view/_reader/check-library.js --restored build/cache-view
+```
+
+In **Proof summary** or **DXBC diff**, **Packed FXC** and **Packed ordered**
+compare the extracted shader to the game. Choose **DXBC bytes** for the
+full file or a particular chunk. **Packing changes** instead compares the
+program before and after compression. Try
+`#6572AB2328561F6E/diff/restored/packed/packing` and select `ISGN` or
+`SHEX`. The two sides have different signatures and identical instructions.
+**Evidence** shows the chunk order and fingerprints. **Packed** downloads
+the selected DXBC, including the actual container header.
+
+The browser and Node independently check that every supplied chunk survived
+unchanged. They compare the extracted bytes to the original and allow only
+the empty signature additions described below. Compiler output and extracted
+bytes share the same proof since the program and interface are preserved.
+The portable checks cover captured blobs. Use `replay` with the original and
+rebuilt SBCs to independently verify the job table and extract those bytes
+again. A capture from a different bundle slot or a substituted shader fails
+the comparison. A cache hash in a downloaded file alone cannot prove its
+origin.
+
 `report.json` in the evidence directory (or `proofs.json` in a library)
 records each descriptor, flags, source and binary digests, result and
 applicable solver details. Each evidence subdirectory holds `input.hlsl`,

@@ -142,7 +142,10 @@ function initSummary() {
   function open(name, result) {
     unpin();
     clearFilters();
-    restoredView = mode.value === "restored";
+    restoredView = mode.value.endsWith("restored");
+    packedView = mode.value.startsWith("packed");
+    if (packedView) $("diffMode").value = "container";
+    else if ($("diffMode").value === "packing") $("diffMode").value = "asm";
     $("module").value = name;
     stage = selectedStage.value;
     $("query").value = restoredView ? "" : law.value;
@@ -154,9 +157,11 @@ function initSummary() {
   }
 
   function render() {
-    const swaps = mode.value === "swaps", probes = mode.value === "devices", ordered = mode.value === "restored";
-    $("moduleHint").hidden = swaps || probes || ordered;
-    $("orderHint").hidden = !ordered;
+    const swaps = mode.value === "swaps", probes = mode.value === "devices";
+    const ordered = mode.value.endsWith("restored"), packed = mode.value.startsWith("packed");
+    $("moduleHint").hidden = swaps || probes || ordered || packed;
+    $("orderHint").hidden = !ordered || packed;
+    $("packingHint").hidden = !packed;
     $("swapHint").hidden = !swaps;
     $("probeTable").hidden = $("probeHint").hidden = !probes;
     table.hidden = query.hidden = selectedStage.hidden = probes;
@@ -172,6 +177,7 @@ function initSummary() {
       return;
     }
     $("summaryTitle").textContent = swaps ? "Operand swaps by source line"
+      : packed ? (ordered ? "Packed ordered shaders" : "Packed FXC shaders")
       : ordered ? "Validation after restoring operand order" : "Validation by module";
     query.placeholder = swaps ? "Find module or HLSL" : "Find module";
     query.setAttribute("aria-label", query.placeholder);
@@ -183,15 +189,17 @@ function initSummary() {
     const premises = scope.flatMap(row => row.assumptions.map(assumption => ({assumption})));
     choices(law, counts(premises, "assumption"), "All arithmetic rules", item => item.replace("symmetric-", "Swap "));
     if (swaps) return swapTable(table, scope, law.value, filter, count);
-    const rows = ordered ? scope.map(row => row.restored ? {
-      ...row, validation: row.restored.status, obligations: row.restored.obligations,
-      crossChecked: row.restored.crossChecked, loops: row.restored.status === "proved" ? row.loops : 0,
-    } : row) : scope.filter(row => !law.value || row.assumptions.includes(law.value));
+    const rows = scope.filter(row => ordered || !law.value || row.assumptions.includes(law.value)).map(row => {
+      const result = ordered && row.restored || row;
+      return {...row, validation: activeValidation(row, ordered, packed),
+        obligations: result.obligations, crossChecked: result.crossChecked};
+    });
     const totals = counts(rows, "validation");
     const groups = summaryRows(rows, sort, ascending);
     const columns = ["name", "total", ...Object.keys(verdicts).filter(key => totals.has(key))];
     const stats = [count(groups.length) + (groups.length === 1 ? " module" : " modules"),
       count(rows.length) + (rows.length === 1 ? " variant" : " variants")];
+    if (packed) stats.push(count(totals.get("dxbc-exact") || 0) + " byte-identical after packing");
     if (ordered) {
       const changes = rows.map(r => r.restored).filter(Boolean);
       stats.push(count(changes.length) + " changed binaries",

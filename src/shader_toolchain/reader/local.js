@@ -28,6 +28,12 @@ async function showLocalCheck(disabled = new Set(), selected = -1, premise = nul
   }
   integrity.textContent = "✓ SHA-256 fingerprints match the record";
   integrity.className = "closedCheck";
+  if (cacheEntry()) {
+    const entry = cacheEntry().record;
+    traceElement(root, "p", "✓ Checked the packed shader against the compiler output. " +
+      packingDescription(entry) + (entry.packed_matches_original ?
+      " All " + packedCode.bytes.length.toLocaleString("en-US") + " packed bytes match the original." : ""));
+  }
   if (snapshot.record.operand_order) {
     const plan = snapshot.record.operand_order;
     traceElement(root, "p", "✓ Checked the raw FXC proof and verified every token change across " +
@@ -37,7 +43,9 @@ async function showLocalCheck(disabled = new Set(), selected = -1, premise = nul
     const unit = proof.exact ? "DXBC" : "program";
     traceElement(root, "strong", "All " + proof.checkedBytes.toLocaleString("en-US") + " " + unit + " bytes match.");
     if (!proof.exact) {
-      traceElement(root, "p", "Different chunks · " + snapshot.record.changed_chunks.join(", "));
+      traceElement(root, "p", snapshot.record.changed_chunks.length ?
+        "Different chunks before packing · " + snapshot.record.changed_chunks.join(", ") :
+        "The container layout differs. All chunk contents match.");
     }
     traceElement(root, "p", "The browser compared the two saved binaries and checked the interface chunks. Use replay to recompile the HLSL.");
     return;

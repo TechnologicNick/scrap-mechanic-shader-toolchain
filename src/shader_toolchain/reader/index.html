@@ -15,6 +15,7 @@
   <script defer src="_reader/execute.js"></script>
   <script defer src="_reader/lift.js"></script>
   <script defer src="_reader/check.js"></script>
+  <script defer src="_reader/packing.js"></script>
   <script defer src="_reader/local.js"></script>
   <script defer src="_reader/probes.js"></script>
   <script defer src="_reader/devices.js"></script>
@@ -102,6 +103,8 @@
         <select id="backend" aria-label="Recompiled output" hidden>
           <option value="fxc">Raw FXC</option>
           <option value="restored">Restored order</option>
+          <option value="packed" hidden>Packed FXC</option>
+          <option value="packed-restored" hidden>Packed ordered</option>
         </select>
         <select id="diffMode" aria-label="DXBC representation">
           <option value="asm">Instructions</option>
@@ -110,6 +113,7 @@
           <option value="words">Token words</option>
           <option value="reflection">Reflection</option>
           <option value="container">DXBC bytes</option>
+          <option value="packing" id="packingMode" hidden>Packing changes</option>
         </select>
         <select id="chunk" aria-label="DXBC chunk" hidden></select>
         <button id="context" aria-pressed="false" title="Show changes with three lines of context">Changes only</button>
@@ -168,6 +172,8 @@
       <select id="summaryMode" aria-label="Summary view">
         <option value="modules">Module totals</option>
         <option value="restored" hidden>Restored order</option>
+        <option value="packed" hidden>Packed FXC</option>
+        <option value="packed-restored" hidden>Packed ordered</option>
         <option value="swaps">Operand swaps</option>
         <option value="devices" hidden>Device probes</option>
       </select>
@@ -190,6 +196,8 @@
         These results describe plain FXC output. Conditional proofs require the listed arithmetic rules.</span>
       <span id="orderHint" hidden>The optional compiler pass changes operand order on conditional shaders.
         The counts include unchanged FXC results. Each changed binary has its own proof without swap assumptions.</span>
+      <span id="packingHint" hidden>These results compare the shader extracted from the rebuilt cache to the original.
+        Choose a count to see the packed DXBC. Packing changes compares the compiler output to the extracted bytes.</span>
       <span id="swapHint" hidden>Each equation swaps operands at one SSA value. Identical
         HLSL text is grouped by module and operation. Select a line for an example proof
         or a variant count for the full list.</span>
