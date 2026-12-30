@@ -156,6 +156,7 @@ struct Options {
     std::array<uint32_t, 3> thread_group = {1, 1, 1};
     bool warp = false;
     bool driver_defaults = false;
+    bool device_info = false;
 
     UINT device_flags() const {
         // On hardware, repeated draws of identical DXBC sometimes diverged
@@ -634,6 +635,8 @@ Options parse_options(int argc, char** argv) {
             if (std::getline(values, component, ',')) {
                 throw std::runtime_error("thread group must use x,y,z");
             }
+        } else if (name == "--device-info") {
+            options.device_info = true;
         } else if (name == "--warp") {
             options.warp = true;
         } else if (name == "--driver-defaults") {
@@ -645,6 +648,7 @@ Options parse_options(int argc, char** argv) {
     if (options.warp && options.driver_defaults) {
         throw std::runtime_error("--driver-defaults only applies to hardware");
     }
+    if (options.device_info) return options;
     if (!options.capture_dir.empty() &&
         (options.cases != 1 || options.stage != ShaderStage::compute)) {
         throw std::runtime_error("--capture-dir requires a single compute case");
@@ -841,11 +845,12 @@ public:
                 &context_),
             "D3D11CreateDevice");
         discover_adapter();
-        if (options.stage != ShaderStage::vertex) create_pipeline();
+        if (!options.device_info && options.stage != ShaderStage::vertex) create_pipeline();
     }
 
     ID3D11Device* device() const { return device_.Get(); }
     ID3D11DeviceContext* context() const { return context_.Get(); }
+    const std::string& device_id() const { return device_id_; }
     const std::string& adapter_name() const { return adapter_name_; }
     D3D_FEATURE_LEVEL feature_level() const { return feature_level_; }
     const std::vector<bool>& integer_lanes() const { return integer_lanes_; }
@@ -1520,6 +1525,16 @@ private:
         check(dxgi_device->GetAdapter(&adapter), "GetAdapter");
         DXGI_ADAPTER_DESC description{};
         check(adapter->GetDesc(&description), "GetDesc");
+        if (options_.device_info) {
+            LARGE_INTEGER driver{};
+            const HRESULT result = adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver);
+            std::ostringstream identity;
+            identity << std::hex << description.VendorId << "-" << description.DeviceId
+                     << "-" << description.SubSysId << "-" << description.Revision
+                     << "-" << description.AdapterLuid.HighPart << "-" << description.AdapterLuid.LowPart
+                     << "-" << (SUCCEEDED(result) ? driver.QuadPart : 0);
+            device_id_ = identity.str();
+        }
         const int required = WideCharToMultiByte(
             CP_UTF8, 0, description.Description, -1, nullptr, 0, nullptr, nullptr);
         if (required > 1) {
@@ -1880,6 +1895,7 @@ private:
     ComPtr<ID3D11DeviceContext> context_;
     D3D_FEATURE_LEVEL feature_level_{};
     std::string adapter_name_;
+    std::string device_id_;
     ComPtr<ID3D11VertexShader> vertex_shader_;
     ComPtr<ID3D11PixelShader> baseline_shader_;
     ComPtr<ID3D11PixelShader> candidate_shader_;
@@ -2098,6 +2114,13 @@ int main(int argc, char** argv) {
     try {
         const Options options = parse_options(argc, argv);
         Runner runner(options);
+        if (options.device_info) {
+            std::cout << "{\"id\":\"" << runner.device_id()
+                      << "\",\"adapter\":\"" << json_escape(runner.adapter_name())
+                      << "\",\"flags\":" << options.device_flags()
+                      << ",\"level\":" << runner.feature_level() << "}\n";
+            return 0;
+        }
         if (options.stage == ShaderStage::vertex) return run_vertex_cases(options, runner);
         SplitMix64 random{options.seed};
         std::vector<std::vector<float>> inputs(

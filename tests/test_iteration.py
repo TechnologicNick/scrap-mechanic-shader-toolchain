@@ -1,0 +1,208 @@
+from shader_toolchain.iteration import check, representatives
+from shader_toolchain.artifacts import Artifacts
+from shader_toolchain.proof.batch import prove_corpus
+from shader_toolchain.reconstruct import ToolchainError
+from test_proof_batch import demo
+
+import pytest
+
+
+def test_reuse_across_edits_and_reverts(demo, tmp_path):
+    cache = tmp_path / "development.db"
+    entry = demo / "semantic/demo.hlsl"
+    header = entry.with_name("nested.hlsl")
+    header.write_text(entry.read_text().split("// SM_BINDINGS_END\n")[1])
+    entry.write_text(entry.read_text().split("// SM_BINDINGS_END")[0]
+                     + '// SM_BINDINGS_END\n#include "nested.hlsl"\n')
+    original = header.read_text()
+    cold = check(demo, cache, jobs=2)
+    assert cold["summary"]["work"] == {"compiled": 2, "validated": 2}
+    assert cold["summary"]["statuses"] == prove_corpus(demo, jobs=1)["summary"]["statuses"]
+    warm = check(demo, cache, jobs=1)
+    assert warm["summary"]["work"] == {"result_hits": 2}
+    assert warm["shaders"] == cold["shaders"]
+    header.write_text("// refreshed\n" + original)
+    comments = check(demo, cache, jobs=1)
+    assert comments["summary"]["work"] == {"compiled": 2, "proof_hits": 2}
+    header.write_text(original.replace("p.y * p.x", "p.y + p.x"))
+    changed = check(demo, cache, jobs=1)
+    assert changed["summary"]["unresolved"] == 1
+    assert changed["summary"]["work"]["validated"] == 1
+    assert check(demo, cache, jobs=1, quick=1)["summary"]["unresolved"] == 1
+    header.write_text(original)
+    assert check(demo, cache, jobs=1)["shaders"] == cold["shaders"]
+    header.write_text("invalid source")
+    for _ in range(2):
+        bad = check(demo, cache, jobs=1)
+        assert bad["summary"]["statuses"] == {"compile-error": 2}
+
+
+def test_policies_and_original_bytes(demo, tmp_path):
+    cache = tmp_path / "development.db"
+    check(demo, cache, jobs=1)
+    strict = check(demo, cache, jobs=1, ordered_only=True)
+    assert strict["summary"]["work"] == {"compile_hits": 2, "validated": 2}
+    assert strict["summary"]["unresolved"] == 1
+    (demo / "dxbc/10.dxbc").write_bytes(b"edited")
+    with pytest.raises(ToolchainError, match="hash differs"):
+        check(demo, cache)
+
+
+def test_damaged_artifact_misses(tmp_path):
+    store = Artifacts(tmp_path / "cache.db")
+    try:
+        store.put("fxc", "one", b"bytes")
+        store.db.execute("UPDATE artifacts SET data=?", (b"changed",))
+        assert store.get("fxc", "one") is None
+    finally:
+        store.close()
+
+
+def test_subset_stable_and_prioritizes_failures():
+    group = [{"selector": str(i), "defines": [str(i)], "stage": "vertex" if i == 2 else "pixel"}
+             for i in range(5)]
+    sample = representatives(group, 2, set())
+    assert sample == representatives(group[::-1], 2, set())
+    assert {r["stage"] for r in sample} == {"vertex", "pixel"}
+    assert representatives(group, 1, {"3", "4"}) == group[3:]
+
+
+def test_cached_preview_replays_and_keeps_locations(demo, tmp_path):
+    from shader_toolchain.proof.replay import replay
+    from shader_toolchain.preview import LivePreview
+
+    cache = tmp_path / "development.db"
+    live = LivePreview(tmp_path / "snapshots", demo)
+    first, second = live.next(), None
+    cold = check(demo, cache, jobs=1, preview=first)
+    live.publish(first)
+    second = live.next()
+    warm = check(demo, cache, jobs=2, preview=second)
+    live.publish(second)
+    assert (live.root / "latest.js").read_text() == "latest(2);\n"
+    assert cold["shaders"] == warm["shaders"]
+    assert warm["summary"]["work"] == {"compile_hits": 2, "proof_hits": 2, "diff_hits": 2}
+    assert replay(second, corpus=demo, jobs=1)["summary"]["unresolved"] == 0
+    with pytest.raises(ToolchainError, match="new directory"):
+        check(demo, cache, jobs=1, preview=first)
+
+
+def test_preview_rejects_source_mismatch(demo, tmp_path):
+    with pytest.raises(ToolchainError, match="specialized"):
+        check(demo, tmp_path / "cache.db", shared=demo / "semantic", preview=tmp_path / "viewer")
+
+
+def test_device_cache_requires_the_same_driver_and_case_count(demo, tmp_path, monkeypatch):
+    from shader_toolchain import iteration_devices as devices
+
+    monkeypatch.setattr(devices, "repository_root", lambda: tmp_path)
+    binary = tmp_path / "build/gpu_diff/sm-gpu-diff.exe"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"fixture")
+    cache = tmp_path / "cache.db"
+    selector = "000000000000000A"
+    expected = check(demo, cache, jobs=1, selector=selector)["shaders"][0]
+    adapter = {"id": "driver-1", "adapter": "fixture"}
+    monkeypatch.setattr(devices, "_identity", lambda *args: adapter)
+    monkeypatch.setattr(devices, "select_fuzz_shader", lambda m, *args: (None, m["shaders"][0]))
+    passed = True
+
+    def fake(*args, **kwargs):
+        assert kwargs["bitwise"]
+        return {"baseline_dxbc_sha256": expected["original_sha256"],
+                "candidate_dxbc_sha256": expected["rebuilt_sha256"],
+                "comparison": {"passed": passed}}
+
+    monkeypatch.setattr(devices, "fuzz_semantic_shader", fake)
+
+    def evaluate(cases):
+        return check(demo, cache, jobs=1, selector=selector, device="warp",
+                     cases=cases)["summary"]["devices"]
+
+    assert evaluate(4)["executed"] == 1
+    assert evaluate(4)["hits"] == 1
+    assert evaluate(8)["executed"] == 1
+    adapter["id"] = "driver-2"
+    assert evaluate(8)["executed"] == 1
+    passed = False
+    assert evaluate(10)["failed"] == 1
+    assert evaluate(10)["executed"] == 1
+
+
+def test_overlay_requires_complete_blocks_and_updates_every_consumer():
+    from shader_toolchain.asset_overlay import substitute
+
+    sources = {"first": "a\nx\nb\n", "second": "x\nxx\n", "third": "xx\n"}
+    changed = substitute(sources, {"a.hlsl": ("x\n", "y\n")})
+    assert changed == {"first": "a\ny\nb\n", "second": "y\nxx\n", "third": "xx\n"}
+    assert sources["second"] == "x\nxx\n"
+    with pytest.raises(ToolchainError, match="complete match"):
+        substitute(sources, {"a.hlsl": ("missing", "x")})
+    with pytest.raises(ToolchainError, match="overlapping"):
+        substitute(sources, {"a": ("x", "y"), "b": ("a\nx", "z")})
+
+
+def test_asset_preview_does_not_touch_the_corpus(demo, tmp_path, monkeypatch):
+    from shader_toolchain import asset_overlay
+
+    entry = demo / "semantic/demo.hlsl"
+    original = entry.read_bytes()
+    source = entry.read_text()
+    old = source[source.index("#ifdef"):source.index("#endif") + 6]
+    assets = tmp_path / asset_overlay.ASSETS
+    assets.mkdir(parents=True)
+    (assets / "demo.hlsl").write_text(old.replace("p.y * p.x", "p.y + p.x"))
+    monkeypatch.setattr(asset_overlay, "repository_root", lambda: tmp_path)
+    monkeypatch.setattr(asset_overlay, "baseline", lambda commit: {"demo.hlsl": old})
+    with asset_overlay.overlay(demo, "fixture") as folder:
+        result = check(demo, tmp_path / "cache.db", semantic=folder, jobs=1)
+        assert result["summary"]["unresolved"] == 1
+        assert folder != demo / "semantic"
+    assert entry.read_bytes() == original
+
+
+def test_inactive_edits_preserve_specialization(demo, tmp_path):
+    source = demo / "semantic/demo.hlsl"
+    source.write_text("// SM_FEATURE_MODULE 1\n" + source.read_text())
+    cache = tmp_path / "cache.db"
+    cold = check(demo, cache, jobs=1)
+    assert cold["summary"]["work"]["sliced"] == 2
+    source.write_text(source.read_text().replace("p.y * p.x", "p.y + p.x"))
+    changed = check(demo, cache, jobs=1)
+    assert changed["summary"]["work"]["slice_hits"] == 1
+    assert changed["summary"]["work"]["compiled"] == 1
+    assert changed["summary"]["unresolved"] == 1
+    assert changed["summary"]["statuses"] == prove_corpus(demo, jobs=1)["summary"]["statuses"]
+
+
+def test_release_is_fresh_and_requires_both_devices(demo, tmp_path, monkeypatch):
+    import shutil
+    from shader_toolchain import release
+    from shader_toolchain.cli import build_parser
+
+    if not shutil.which("node"):
+        pytest.skip("the release checker runs in Node")
+    pytest.importorskip("cvc5")
+    target = tmp_path / "release"
+    args = build_parser().parse_args(["check", "demo", "--release", str(target),
+                                     "--corpus", str(demo), "-j", "1"])
+    args.quick = 1
+    with pytest.raises(ToolchainError, match="complete corpus modules"):
+        release.release(args)
+    args.quick = None
+    monkeypatch.setattr(release, "test_devices", lambda *args: {"executed": 2})
+    with pytest.raises(ToolchainError, match="device comparisons"):
+        release.release(args)
+    assert not target.exists()
+
+    def devices(store, corpus, manifest, rows, versions, device, *rest):
+        assert store is None and device == "both"
+        for row in rows:
+            row["devices"] = {}
+        return {"executed": 2 * len(rows)}
+
+    monkeypatch.setattr(release, "test_devices", devices)
+    assert release.release(args) == 0
+    assert (target / "release.json").is_file()
+    assert (target / "sources.zip").is_file()
+    assert (target / "library/index.html").is_file()

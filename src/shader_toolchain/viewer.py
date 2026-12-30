@@ -155,32 +155,8 @@ def write_viewer(
     probe_device: str | None = None, restore_order: bool = False,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
-    assets = files("shader_toolchain").joinpath("reader")
-    data = root / "_reader"
-    data.mkdir()
-    (data / "diff").mkdir()
-    laws = None
-    if fp32:
-        from .proof.fp32 import prove_laws
-
-        laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
-    _script(data / "fp32.js", "loadFloatLaws", laws)
-    _device_tests(root, probe_device, cross_check)
-    scripts = (
-        "viewer.css", "code.js", "source.js", "diff.js", "trace.js",
-        "binary.js", "words.js", "execute.js", "lift.js", "check.js",
-        "check-library.js", "local.js", "probes.js", "summary.js", "viewer.js",
-    )
-    for path in (root / "index.html", *(data / p for p in scripts)):
-        path.write_bytes(assets.joinpath(path.name).read_bytes())
-
-    originals = {s["selector"]: s for s in records}
-    groups = defaultdict(list)
-    for row in rows:
-        groups[row["source_name"]].append(row)
-    sources = (
-        exported_source(corpus, root, originals[row["selector"]], row)
-        for variants in groups.values() for row in variants
+    originals, groups, sources, laws = prepare_viewer(
+        corpus, root, records, rows, cross_check=cross_check, fp32=fp32, probe_device=probe_device,
     )
     if jobs is None:
         jobs = DEFAULT_WORKERS if len(rows) >= DEFAULT_WORKERS else 1
@@ -190,7 +166,8 @@ def write_viewer(
         return _publish(corpus, root, originals, groups, results, laws)
 
 
-def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None) -> dict:
+def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None,
+             cached_diff=None, semantic=None) -> dict:
     data = root / "_reader"
     compiler = D3DCompiler()
     reflector = ShaderReflector()
@@ -201,7 +178,7 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
         module = _Module()
         shared = []
         if originals[variants[0]["selector"]].get("semantic_module_kind") == "shared":
-            shared = _shared_sources(module, SharedModule.read(corpus / "semantic", name), variants)
+            shared = _shared_sources(module, SharedModule.read(semantic or corpus / "semantic", name), variants)
         for column, row in enumerate(variants):
             selector = row["selector"]
             item = next(results)
@@ -214,8 +191,11 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
                 swaps[selector[10:]] = sites
             abi = reflector.abi(bytecode, include_bindings=True)
             listing = normalized_assembly(bytecode, compiler)
-            _script(data / "diff" / f"{selector[10:]}.js", "loadShaderDiff",
-                    diff_payload(item, compiler, listing))
+            def make_payload():
+                return diff_payload(item, compiler, listing)
+
+            payload = cached_diff(item, make_payload) if cached_diff else make_payload()
+            _script(data / "diff" / f"{selector[10:]}.js", "loadShaderDiff", payload)
             assembly = listing.splitlines()
             first = next((i for i, line in enumerate(assembly)
                           if line.strip() and not line.startswith("//")), len(assembly))
@@ -250,7 +230,7 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
     _script(data / "swaps.js", "loadShaderSwaps", {"lines": list(lines), "sites": swaps})
     _script(data / "catalog.js", "loadShaderCatalog", catalog)
     summary = summarize(proofs)
-    summary["source"] = "standalone"
+    summary["source"] = "development-preview" if cached_diff else "standalone"
     report = {"format_version": 1, "summary": summary, "shaders": proofs}
     if laws:
         from .proof.fp32 import coverage
@@ -261,3 +241,38 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
         json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n",
     )
     return summary
+
+
+def prepare_viewer(
+    corpus: Path, root: Path, records: list[dict], rows: list[dict], *,
+    cross_check: bool = False, fp32: bool = False, probe_device: str | None = None,
+):
+    """Share viewer assets and exact on-disk inputs between development and fresh exports."""
+    assets = files("shader_toolchain").joinpath("reader")
+    data = root / "_reader"
+    data.mkdir()
+    (data / "diff").mkdir()
+    laws = None
+    if fp32:
+        from .proof.fp32 import prove_laws
+
+        laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
+    _script(data / "fp32.js", "loadFloatLaws", laws)
+    _device_tests(root, probe_device, cross_check)
+    scripts = (
+        "viewer.css", "code.js", "source.js", "diff.js", "trace.js",
+        "binary.js", "words.js", "execute.js", "lift.js", "check.js",
+        "check-library.js", "local.js", "probes.js", "summary.js", "viewer.js",
+    )
+    for path in (root / "index.html", *(data / p for p in scripts)):
+        path.write_bytes(assets.joinpath(path.name).read_bytes())
+
+    originals = {s["selector"]: s for s in records}
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["source_name"]].append(row)
+    sources = (
+        exported_source(corpus, root, originals[row["selector"]], row)
+        for variants in groups.values() for row in variants
+    )
+    return originals, groups, sources, laws
