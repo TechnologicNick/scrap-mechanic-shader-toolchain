@@ -22,5 +22,8 @@ def apply_ssgi_cascade_recipe(
 ) -> dict[str, Any] | None:
     return apply_fullscreen_recipe(
         staging, records, blobs, compiler, name="ssgi_cascade",
-        draw=CASCADE, includes=("ssgi_codec", "ssgi_cascade_primitives"),
+        draw=CASCADE,
+        includes=(
+            "material_ground_normal", "ssgi_codec", "ssgi_neighborhood", "ssgi_cascade_primitives",
+        ),
     )

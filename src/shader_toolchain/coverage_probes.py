@@ -18,13 +18,10 @@ Probe = tuple[str, str, str, str]  # label, selector, original text, replacement
 CASCADE = {
     "packed_encode": "return 0.123456791;",
     "packed_decode": "return float3(16384.0, 8192.0, 4096.0);",
-    "cascade_contribution": (
-        "result.indirect = float3(16384.0, 8192.0, 4096.0); "
-        "result.weight = 2048.0; return result;"
-    ),
+    "cascade_contribution": "return float3(16384.0, 8192.0, 4096.0);",
     "cascade_accumulate": (
-        "accumulatedIndirect = float3(16384.0, 8192.0, 4096.0); "
-        "accumulatedWeight = 2048.0; return;"
+        "result.indirect = float3(16384.0, 8192.0, 4096.0); "
+        "result.weight = 2048.0; return;"
     ),
     "cascade_perimeter": (
         "result.indirect = float3(16384.0, 8192.0, 4096.0); "

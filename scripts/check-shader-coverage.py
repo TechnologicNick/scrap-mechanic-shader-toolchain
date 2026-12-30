@@ -343,18 +343,18 @@ SSGI_DENOISE_PROBES = [
     ("screen shadow taps", "SM_SHADER_DC641C207993A11D",
      "shadowSum += tSSS.SampleLevel(", "shadowSum -= tSSS.SampleLevel("),
     ("depth coordinates", "SM_SHADER_FA893828706AFB4D",
-     "cb_settings.vRenderScale * unscaledUv", "unscaledUv * 0.0"),
+     "unscaledUv * cb_settings.vRenderScale", "unscaledUv * 0.0"),
     ("material response", "SM_SHADER_FA893828706AFB4D",
-     "3.6 * shapedMaterial", "2.0 * shapedMaterial"),
+     "(gloss * specular) * 3.6", "(gloss * specular) * 2.0"),
 ]
 
 INDIRECT_TEMPORAL_PROBES = [
     ("view ray axes", "SM_SHADER_ECF18809F750B551",
      "float2(1.0, -1.0) + float2(0.0, 1.0)", "float2(-1.0, 1.0) + float2(1.0, 0.0)"),
     ("motion rejection", "SM_SHADER_ECF18809F750B551",
-     "tolerance < length(world - previousWorld)", "false"),
+     "tolerance < displacement", "false"),
     ("volatile history", "SM_SHADER_ECF18809F750B551",
-     "previous < 0.0 ? 1.0", "previous < 0.0 ? 0.0"),
+     "invalid ? 1.0", "invalid ? 0.0"),
     ("previous depth range", "SM_SHADER_96DFB334F4AB10F2",
      "cb_hdr.fPrevMaxDepth - 0.1", "cb_hdr.fMaxDepth - 0.1"),
     ("reprojected radiance", "SM_SHADER_96DFB334F4AB10F2",
@@ -883,8 +883,9 @@ SAVE_PAUSED_PROBES = [
 ]
 
 SSGI_PREPASS_PROBES = [
-    ("cardinal samples", "SM_SHADER_A635D59286C71D59", "east + south", "east + north"),
-    ("normalized depth", "SM_SHADER_A635D59286C71D59", "sqrt(normalizedDepth)", "normalizedDepth"),
+    ("cardinal samples", "SM_SHADER_A635D59286C71D59", "float2(0, 2)", "float2(0, -2)"),
+    ("normalized depth", "SM_SHADER_A635D59286C71D59",
+     "sqrt(saturate((depth - 0.1) / (maxDepth - 0.1)))", "saturate((depth - 0.1) / (maxDepth - 0.1))"),
     ("skip distant surfaces", "SM_SHADER_A635D59286C71D59", "depth > cb_hdr.fMaxDepth", "false"),
 ]
 

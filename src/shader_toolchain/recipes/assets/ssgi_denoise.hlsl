@@ -1,3 +1,4 @@
+// A filtered tap is safe only when all four texels in its footprint agree in depth.
 bool AcceptNeighborhood(float2 scaledUv, float2 offset, float2 stepSize,
                         float centerDepth, float thresholdSquared)
 {
@@ -22,7 +23,7 @@ DenoiseOutput mainPS(
     float2 unscaledUv : UNSCALED_UV0)
 {
     DenoiseOutput output;
-    float2 scaledUv = cb_settings.vRenderScale * unscaledUv;
+    float2 scaledUv = unscaledUv * cb_settings.vRenderScale;
     float centerDepth = DecodeAoDepth(
         tAoDepth.SampleLevel(PointClampClamp, scaledUv, 0.0));
     if (centerDepth >= cb_vNearFarViewCorner.y - 1.0)
@@ -35,53 +36,45 @@ DenoiseOutput mainPS(
     }
 
     float material = tMaterial.SampleLevel(PointClampClamp, scaledUv, 0.0);
-    float shapedMaterial = 1.0 - pow(abs(1.0 - material), 0.75);
-    float edgeMix = saturate(3.6 * shapedMaterial * material);
-    edgeMix = min(1.0, max(0.0, edgeMix - 0.15) * 1.42857146);
-    edgeMix = 1.0 - edgeMix;
+    float edgeMix = 1.0 - IndirectShininess(material, 1.0 - material);
     edgeMix *= edgeMix;
     float neighborWeight = edgeMix * edgeMix;
-    float centerWeight = max(0.0001, 1.0 - neighborWeight);
 
     float4 center = tIndirect.SampleLevel(PointClampClamp, uv, 0.0);
-    float3 indirectSum = center.rgb * centerWeight;
-    float weightSum = centerWeight;
-    float aoSum = center.a;
     float sampleCount = 1.0;
 #if PS_SSS_COUNT
     ScreenShadows shadowSum = tSSS.SampleLevel(
         PointClampClamp, min(cb_settings.vUvLimit, uv), 0.0);
 #endif
 
+    // Average occlusion and shadows over all accepted taps. Only the color
+    // uses material-dependent weights.
+    float aoSum = center.a;
+    float centerWeight = max(0.0001, 1.0 - neighborWeight);
+    float3 indirectSum = center.rgb * centerWeight;
+    float weightSum = centerWeight;
+
     float2 stepSize = cb_vContainerPixelSize * (neighborWeight + 0.25);
-    float threshold = min(
-        0.5, max(0.01, cb_settings.fThresholdBase
-            * centerDepth * centerDepth));
+    float threshold = DepthTolerance(centerDepth, cb_settings.fThresholdBase);
     float thresholdSquared = threshold * threshold;
-    static const float2 offsets[8] = {
-        float2(-1.0, -1.0), float2( 0.0, -1.0),
-        float2( 1.0, -1.0), float2(-1.0,  0.0),
-        float2( 1.0,  0.0), float2(-1.0,  1.0),
-        float2( 0.0,  1.0), float2( 1.0,  1.0),
-    };
 
     [unroll] for (uint index = 0; index < 8; ++index)
     {
-        float2 offset = offsets[index];
+        float2 offset = NEIGHBOR_OFFSETS[index];
         if (AcceptNeighborhood(
                 scaledUv, offset, stepSize, centerDepth, thresholdSquared))
         {
             float2 sampleUv = min(cb_settings.vUvLimit, uv + offset * stepSize);
             float4 neighbor = tIndirect.SampleLevel(
                 LinearClampClamp, sampleUv, 0.0);
-            indirectSum += neighbor.rgb * neighborWeight;
-            weightSum += neighborWeight;
-            aoSum += neighbor.a;
-            sampleCount += 1.0;
 #if PS_SSS_COUNT
             shadowSum += tSSS.SampleLevel(
                 LinearClampClamp, sampleUv, 0.0);
 #endif
+            sampleCount += 1.0;
+            aoSum += neighbor.a;
+            indirectSum += neighbor.rgb * neighborWeight;
+            weightSum += neighborWeight;
         }
     }
 

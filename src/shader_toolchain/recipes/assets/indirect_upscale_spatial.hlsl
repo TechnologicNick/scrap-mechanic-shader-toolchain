@@ -35,8 +35,8 @@ Footprint DepthFootprint(uint2 pixel, float depth)
     float flatness = matte * matte;
     flatness *= flatness;
 
-    float tolerance = cb_f720To4K * -0.02 + 0.03;
-    float threshold = clamp((depth * depth) * tolerance, 0.01, 0.5);
+    float tolerance = HistoryToleranceScale(cb_f720To4K);
+    float threshold = DepthTolerance(depth, tolerance);
     filter.variance = threshold * threshold;
     filter.invVariance = rcp(filter.variance);
     filter.exponent = cb_f720To4K * 8.0 + 4.0;

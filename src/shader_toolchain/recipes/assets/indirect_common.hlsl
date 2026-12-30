@@ -19,6 +19,18 @@ float IndirectShininess(float specular, float roughness)
     return min(1.0, max(0.0, reflectivity - 0.15) * (1.0 / 0.7));
 }
 
+// The denoiser reads this coefficient from its settings. The temporal
+// and upscale passes interpolate it from the render resolution.
+float HistoryToleranceScale(float resolution)
+{
+    return lerp(0.03, 0.01, resolution);
+}
+
+float DepthTolerance(float depth, float scale)
+{
+    return clamp((depth * depth) * scale, 0.01, 0.5);
+}
+
 // Distant surfaces can tolerate more camera translation before their
 // history becomes unreliable. Both history filters use this falloff.
 float CameraStability(float depth, float cameraMotion)

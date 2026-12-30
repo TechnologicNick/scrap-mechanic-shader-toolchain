@@ -115,12 +115,10 @@ GiSample GiCenter(float2 uv)
     float4 encoded = tSSGITemporal.Gather(PointClampClamp, uv);
     float4 encodedDepth = tSSGITemporal.GatherGreen(PointClampClamp, uv);
     center.color = DecodeCascadeCenterIndirect(encoded);
-    float4 squared = encodedDepth * encodedDepth;
-    float scale = cb_hdr.fMaxDepth - 0.1;
-    float depth = dot(squared * scale + 0.1, 0.25);
+    float depth = dot(DecodeCascadeDepthQuad(encodedDepth, cb_hdr.fMaxDepth), 0.25);
 #else
     float2 encoded = tSSGITemporal.Load(int3(uint2(uv * size), 0));
-    center.color = DecodeCascadeIndirect(uint(encoded.x * CASCADE_PACK_SCALE + 0.5));
+    center.color = UnpackRadiance(encoded.x);
     float squared = encoded.y * encoded.y;
     float scale = cb_hdr.fMaxDepth - 0.1;
     float depth = squared * scale + 0.1;
@@ -138,7 +136,7 @@ GiSample SampleGi(float2 uv, uint mip, uint2 dimensions, float3 origin)
     {
         float2 size = float2(dimensions);
         float2 encoded = tSSGITemporal.Load(int3(uint2(uv * size), mip));
-        tap.color = DecodeCascadeIndirect(uint(encoded.x * CASCADE_PACK_SCALE + 0.5));
+        tap.color = UnpackRadiance(encoded.x);
         float scale = cb_hdr.fMaxDepth - 0.1;
 #if PS_ULTRA
         // The mip is also a diagonal texel offset for the depth gather.

@@ -2,20 +2,75 @@ import pytest
 
 from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.hlsl import FEATURE_MARKER, render_shared_module, semantic_module_variants
+from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.recipes.common import asset, replace_cbuffer_with_include
 from shader_toolchain.recipes.ssgi_cascade import CASCADE
 from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
 
 
+def _check_programs(reference: str, shared: str) -> None:
+    compiler = D3DCompiler()
+    before = compiler.compile(reference, "main", "ps_5_0", release=True)
+    after = compiler.compile(shared, "main", "ps_5_0", release=True)
+    result = verify_bytecodes(before, after, ordered_only=True).record
+    assert result["status"] in {"proved", "program-exact", "dxbc-exact"}, result
+
+
+def test_sky_is_far_depth_and_black_with_both_chroma_fields_at_neutral() -> None:
+    _check_programs(
+        """float4 main() : SV_Target {
+            return float4(495.0 / 65535.0, 1.0, 495.0 / 65535.0, 0.0);
+        }""",
+        asset("ssgi_codec.hlsl") + """
+        float4 main() : SV_Target {
+            return float4(CASCADE_SKY, EncodeCascadeIndirect(0.0), UnpackRadiance(CASCADE_SKY.x).r);
+        }""",
+    )
+
+
+def test_orange_and_green_fields_decode_in_their_original_bit_positions() -> None:
+    header = "float3 main(float encoded : TEXCOORD0) : SV_Target {"
+    _check_programs(
+        header + """
+            uint word = uint(encoded * 65535.0 + 0.5);
+            float y = float((word >> 10) & 63) / 63.0;
+            y *= y;
+            float2 cgCo = float2(word & 31, (word >> 5) & 31) / 15.0 - 1.0;
+            cgCo *= abs(cgCo);
+            float cg = cgCo.x;
+            float co = cgCo.y;
+            float3 rgb = float3((2.0 * co + 1.0) - 2.0 * cg, 2.0 * cg + 1.0,
+                                1.0 + (-(2.0 * cg) - 2.0 * co));
+            return max(0.0, rgb * (64.0 * (y * y)));
+        }""",
+        asset("ssgi_codec.hlsl") + header + "return UnpackRadiance(encoded); }",
+    )
+
+
+def test_temporal_and_spatial_filters_share_the_same_resolution_curve() -> None:
+    header = "float main(float2 data : TEXCOORD0) : SV_Target {"
+    _check_programs(
+        header + """
+            float scale = mad(data.y, -0.02, 0.03);
+            return clamp(data.x * data.x * scale, 0.01, 0.5);
+        }""",
+        asset("indirect_common.hlsl") + header + """
+            return DepthTolerance(data.x, HistoryToleranceScale(data.y));
+        }""",
+    )
+
+
 def test_cascade_asset_exposes_typed_quad_and_contribution_helpers() -> None:
     source = asset("ssgi_cascade_primitives.hlsl")
-    assert "struct CascadeQuad" in source
-    assert "struct CascadeContribution" in source
+    codec = asset("ssgi_codec.hlsl")
+    assert "struct CascadeQuad" in codec
+    assert "CascadeQuad DecodeCascadeQuad" in codec
+    assert "float3 DecodeCascadeCenterIndirect" in codec
+    assert "tSsgi" not in codec and "cb_hdr" not in codec
     assert "struct CascadeFilterContext" in source
-    assert "CascadeQuad DecodeCascadeQuad" in source
-    assert "CascadeContribution ResolveCascadeContribution" in source
-    assert "CascadeContribution GatherCascadeNeighborhood" in source
+    assert "float3 ResolveCascadeContribution" in source
+    assert "void GatherCascadeNeighborhood" in source
     assert "void AccumulateCascadeContribution" in source
     assert "CascadeAccumulator FilterCascadePerimeter" in source
     assert source.count("// SM_COVERAGE_CANARY: cascade_perimeter") == 1
@@ -62,7 +117,8 @@ SamplerState LinearClampClamp : register(s6);
 
 def cascade_source(*flags: str) -> str:
     module = render_shared_module("ssgi_cascade", "\n".join((
-        FEATURE_MARKER, BINDINGS, asset("ssgi_codec.hlsl"), asset("ssgi_cascade_primitives.hlsl"),
+        FEATURE_MARKER, BINDINGS, asset("material_ground_normal.hlsl"), asset("ssgi_codec.hlsl"),
+        asset("ssgi_neighborhood.hlsl"), asset("ssgi_cascade_primitives.hlsl"),
         asset("ssgi_cascade_pixel.hlsl"),
     )))
     return semantic_module_variants(module, {"test": ["PIXEL_SHADER", *flags]})["test"]
@@ -82,7 +138,7 @@ def test_cascade_stages_compile_and_retain_the_correct_filter_inputs(
     assert "State" not in source.replace("SamplerState", "")
     assert "// SM_COVERAGE_CANARY: " + name in source
     assert ("ComputeCascadeRangeScale" in source) == (not flags)
-    assert ("DecodeCascadeNormal" in source) == (1 in textures)
+    assert ("DecodeOctNormal" in source) == (1 in textures)
     assert ("cb_uLevel" in source) == (textures == {0})
 
     compiler = D3DCompiler()

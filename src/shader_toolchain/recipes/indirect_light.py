@@ -21,7 +21,6 @@ INDIRECT_PASSES = (
     "material_probes",
     "indirect_hdr",
     "ssgi_codec",
-    "ssgi_cascade_primitives",
     "indirect_gi_history",
     "indirect_gi_trace",
     "indirect_gi_resolve",
