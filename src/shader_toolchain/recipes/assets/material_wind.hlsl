@@ -67,7 +67,7 @@ float3 BendAsset(float3 world, float3 origin, float3 normal, float tilt, float2 
     float2 sway;
     sway.x = SimplexKernel(origin.xy * 0.12 + scroll);
     sway.y = SimplexKernel(origin.xy * 0.06 + scroll);
-    float2 offset = weights.y * (tilt * sway) * 130.0;
+    float2 offset = (tilt * sway) * weights.y * 130.0;
     world.xy += offset * (range * 22.0 + 10.0);
     return world;
 }

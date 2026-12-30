@@ -91,7 +91,7 @@ MaterialVaryings mainVS(ClutterVertex vertex)
 #endif
 
     MaterialVaryings result;
-    float3 world = origin + offset;
+    float3 world = offset + origin;
     result.position = mul(worldToViewProjection, float4(world, 1));
 #if TRANSFER_VIEW_POSITION
     result.viewPosition = mul(worldToView, float4(world, 1)).xyz;

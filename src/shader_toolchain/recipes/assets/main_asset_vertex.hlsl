@@ -67,8 +67,8 @@ MaterialVaryings mainVS(AssetVertex vertex)
     float3 normal = restNormal;
 #if VS_POSE_0_ANIM
     float weight0 = float(vertex.instance.y & 65535u) / 65535.0;
-    position = lerp(position, vertex.posePosition0, weight0);
-    normal = lerp(restNormal, vertex.poseNormal0 * 2.0 - 1.0, weight0);
+    position += (vertex.posePosition0 - vertex.position) * weight0;
+    normal += (vertex.poseNormal0 * 2.0 - 1.0 - restNormal) * weight0;
 #endif
 #if VS_POSE_1_ANIM
     float weight1 = float(vertex.instance.y >> 16) / 65535.0;

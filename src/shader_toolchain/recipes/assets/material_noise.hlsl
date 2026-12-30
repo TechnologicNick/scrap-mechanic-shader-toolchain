@@ -20,17 +20,20 @@ float SimplexKernel(float2 p)
     float3 row = PermuteNoiseCorners(cell.y + float3(0, middle.y, 1));
     float3 hash = PermuteNoiseCorners(row + cell.x + float3(0, middle.x, 1));
 
+    // Each corner contributes only inside its support radius.
+    float3 radius2 = float3(dot(a, a), dot(bc.xy, bc.xy), dot(bc.zw, bc.zw));
+    float3 kernel = max(0.5 - radius2, 0.0);
+    kernel *= kernel;
+    kernel *= kernel;
+
     // Project the hash onto a diamond, then approximate inverse gradient length.
     float3 x = 2.0 * frac(hash * (1.0 / 41.0)) - 1.0;
     float3 gy = abs(x) - 0.5;
     float3 gx = x - floor(x + 0.5);
     float3 normalization = 1.79284286 - 0.853734732 * (gx * gx + gy * gy);
+    float3 weights = kernel * normalization;
     float3 gradient;
     gradient.x = gx.x * a.x + gy.x * a.y;
     gradient.yz = gx.yz * bc.xz + gy.yz * bc.yw;
-    float3 radius2 = float3(dot(a, a), dot(bc.xy, bc.xy), dot(bc.zw, bc.zw));
-    float3 kernel = max(0.5 - radius2, 0.0);
-    kernel *= kernel;
-    kernel *= kernel;
-    return dot(normalization * kernel, gradient);
+    return dot(weights, gradient);
 }

@@ -18,6 +18,7 @@ LaserMotion SampleLaserMotion(float3 position)
     float speed = cb_laser_displacement.fDisplacementSpeed;
     float strength = cb_laser_displacement.fDisplacementStrength;
     float size = cb_laser_displacement.fSliceSize;
+    float noise = 130.0 * SimplexKernel(position.xy * cb_laser_displacement.fWaveNoiseIntensity);
 #if TRANSFER_COLOR
     // Both samples reuse the time terms. The single-sample pass reuses the slice.
     float wavePhase = position.y * size + cb_fTime * -speed;
@@ -26,9 +27,9 @@ LaserMotion SampleLaserMotion(float3 position)
     float wavePhase = cb_fTime * -speed + position.y * size;
     float slicePhase = cb_fTime * speed + position.y * size;
 #endif
-    float noise = 130.0 * SimplexKernel(position.xy * cb_laser_displacement.fWaveNoiseIntensity);
     LaserMotion motion;
-    motion.wave = noise * sin(position.y + cb_fTime * speed) * strength * step(0.5, sin(wavePhase));
+    float wave = sin(position.y + cb_fTime * speed) * noise * strength;
+    motion.wave = step(0.5, sin(wavePhase)) * wave;
 #if VS_LASER_GLITCH
     float glitch = 130.0 * SimplexKernel(position.xz + cb_fTime * cb_laser_displacement.fGlitchSpeed);
     motion.glitchGate = step(0.8, sin(glitch));
@@ -43,8 +44,8 @@ float LaserFlicker()
 {
     float frequency = -cb_laser_displacement.fFlickerFrequencyValue;
     float offset = cb_laser_displacement.fFlickerFrequencyOffset;
-    return step(0.9, sin((frequency - offset) * cb_fTime))
-         * step(0.5, sin(frequency * cb_fTime));
+    return step(0.5, sin(frequency * cb_fTime))
+         * step(0.9, sin((frequency - offset) * cb_fTime));
 }
 
 float3 DisplaceLaser(float3 position, float3 normal, float uvY, out float offset)
@@ -64,7 +65,7 @@ float3 DisplaceLaser(float3 position, float3 normal, float uvY, out float offset
 float3 LaserEmission(float3 displaced)
 {
     LaserMotion motion = SampleLaserMotion(displaced);
-    float amount = LaserFlicker() * LaserAmount(motion);
+    float amount = LaserAmount(motion) * LaserFlicker();
     float4 color = cb_laser_displacement.vDisplacementColor;
     return amount * color.rgb * color.a / max(cb_laser_displacement.fDisplacementStrength, 0.01);
 }
