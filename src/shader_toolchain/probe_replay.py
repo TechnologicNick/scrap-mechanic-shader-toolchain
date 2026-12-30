@@ -108,8 +108,8 @@ def _glass(
     _equal([record], _read(root / "proof" / "report.json")["shaders"], "glass proof")
     _equal(record["selector"], selector, "glass selector")
     _equal(saved["seed"], hex(glass_probe._SEED), "glass seed")
-    if record["source_name"] != "main_part" or record["stage"] != "pixel":
-        raise ToolchainError("expected a main_part pixel shader")
+    if record["source_name"] not in glass_probe._MATERIALS or record["stage"] != "pixel":
+        raise ToolchainError("expected a glass material pixel shader")
     source = Source(
         {k: record[k] for k in SHADER_FIELDS}, (folder / "original.dxbc").read_bytes(),
         (folder / "input.hlsl").read_bytes().decode(),
@@ -132,7 +132,9 @@ def _glass(
     plan = check.restored.evidence.record["operand_order"]["swaps"]
     isolated, offset = glass_probe._isolate(check.rebuilt, plan)
     _equal(offset, saved["offset"], "glass max offset")
-    vertex = material_vertex(D3DCompiler(), record["defines"], "main_part")
+    slot = glass_probe._glass_slot(source.original)
+    _equal(slot, saved.get("glass_buffer_slot", 0), "CB_GLASS slot")
+    vertex = material_vertex(D3DCompiler(), record["defines"], record["source_name"])
     _equal(vertex, (root / "vertex.dxbc").read_bytes(), "glass vertex fixture")
     _equal(hashlib.sha256(vertex).hexdigest(), saved["vertex_sha256"], "glass vertex hash")
     programs = {
@@ -147,7 +149,7 @@ def _glass(
     site = _bind_glass(root, saved, report)
     counts = {}
     for name, device in _devices(saved).items():
-        actual = glass_probe._summarize(root, name)
+        actual = glass_probe._summarize(root, name, slot)
         _equal(actual, device, f"{name} glass draws")
         counts[name] = actual["differences"]
     reasoning = explain(check.evidence, site, cross_check=cross_check, timeout_ms=timeout_ms, output=output)

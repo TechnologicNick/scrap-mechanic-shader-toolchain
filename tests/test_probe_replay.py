@@ -80,6 +80,7 @@ def test_all_glass_captures_contribute_to_the_summary(tmp_path):
                     "samplers": [{"slot": 11, "filter": sampling}], "bitwise": True, "driver": "warp",
                     "adapter": "fixture", "device_flags": 0, "feature_level": "11_0", "stage": "pixel",
                     "seed": glass_probe._SEED, "tested_cases": 1, "width": 8, "height": 8,
+                    "constant_buffers": [{"slot": 0, "profile": "material"}], "differing_values": diff,
                     "output_targets": 2, "compared_values": 512, "exact_values": 512 - diff,
                     "passed": not diff, "replay": {
                         "baseline_changed_values": 0, "candidate_changed_values": 0, "pair_differing_values": diff,

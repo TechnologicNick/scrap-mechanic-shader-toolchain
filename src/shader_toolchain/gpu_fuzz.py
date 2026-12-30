@@ -917,6 +917,7 @@ def invoke_harness(
     fixture: str,
     capture_dir: Path | None = None,
     glass_alpha_word: int | None = None,
+    glass_buffer_slot: int = 0,
 ) -> dict[str, Any]:
     command = [
         str(harness),
@@ -992,6 +993,8 @@ def invoke_harness(
         command.extend(("--capture-dir", str(capture_dir)))
     if glass_alpha_word is not None:
         command.extend(("--glass-alpha-word", hex(glass_alpha_word)))
+    if glass_buffer_slot:
+        command.extend(("--glass-buffer-slot", str(glass_buffer_slot)))
     if warp:
         command.append("--warp")
     if driver_defaults:

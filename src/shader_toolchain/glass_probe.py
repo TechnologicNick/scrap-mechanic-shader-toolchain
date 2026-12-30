@@ -21,7 +21,7 @@ from .proof.batch import prove_corpus
 from .proof.tokens import decode
 from .publish import publish_new
 from .reconstruct import ToolchainError, repository_root
-from .reflect import check_stage_linkage
+from .reflect import ShaderReflector, check_stage_linkage
 from .sbc import D3DCompiler
 
 
@@ -30,6 +30,7 @@ _SEED = 0x534D5F5348415245
 # Include ordinary and signed zeros, two subnormals and a positive control.
 _WORDS = (0x80000000, 0, 1, 0x80000001, 0x3F000000)
 _SIDES = ("original", "fxc", "isolated", "restored")
+_MATERIALS = {"main_part", "main_asset", "main_character", "main_block"}
 
 
 def _sha(data: bytes) -> str:
@@ -60,9 +61,26 @@ def _isolate(fxc: bytes, plan: list[list[int]]) -> tuple[bytes, int]:
     return changed, offset
 
 
-def _check_capture(directory: Path, report: dict, device: str, filtering: str, word: int) -> tuple:
+def _glass_slot(program: bytes) -> int:
+    """Character materials bind CB_COLOR before CB_GLASS."""
+    abi = ShaderReflector().abi(program, include_bindings=True)
+    slots = [r["bind_point"] for r in abi["resources"]
+             if r["type"] == 0 and r["name"] == "CB_GLASS" and r["bind_count"] == 1]
+    buffers = [cb for cb in abi["constant_buffers"] if cb["bind_point"] in slots]
+    if len(slots) != 1 or len(buffers) != 1:
+        raise ToolchainError("expected one reflected CB_GLASS")
+    variables = buffers[0]["variables"]
+    members = variables[0]["type"]["members"] if variables and variables[0]["offset"] == 0 else []
+    if [(m["offset"], m["class"], m["type"]) for m in members[:2]] != [(0, 0, 3), (4, 0, 3)]:
+        raise ToolchainError("expected two initial float opacity fields in CB_GLASS")
+    return slots[0]
+
+
+def _check_capture(
+    directory: Path, report: dict, device: str, filtering: str, word: int, slot: int = 0,
+) -> tuple:
     """Check all 512 words against the harness verdict, including NaN and zero bits."""
-    names = ("cb0", "t15", "baseline", "candidate")
+    names = (f"cb{slot}", "t15", "baseline", "candidate")
     raw = [(directory / (name + ".bin")).read_bytes() for name in names]
     constants, frame, a, b = raw
     if (len(constants) != 65536 or constants[:8] != struct.pack("<ff", -1.0, -1.0)
@@ -73,10 +91,12 @@ def _check_capture(directory: Path, report: dict, device: str, filtering: str, w
     left, right = struct.unpack("<512I", a), struct.unpack("<512I", b)
     diff = sum(x != y for x, y in zip(left, right, strict=True))
     filters = [s["filter"] for s in report["samplers"] if s["slot"] == 11]
+    buffers = [c["profile"] for c in report["constant_buffers"] if c["slot"] == slot]
     if (not report["bitwise"] or report["driver"] != device or report["stage"] != "pixel"
             or report["seed"] != _SEED or report["tested_cases"] != 1
             or (report["width"], report["height"], report["output_targets"]) != (8, 8, 2)
             or report["compared_values"] != len(left) or report["exact_values"] != len(left) - diff
+            or report.get("differing_values", 0) != diff or buffers != ["material"]
             or report["passed"] != (diff == 0) or filters != [filtering]):
         raise ToolchainError("glass comparison does not match the device readback")
     if diff:
@@ -88,7 +108,7 @@ def _check_capture(directory: Path, report: dict, device: str, filtering: str, w
     return hashes, left, right
 
 
-def _measure(root: Path, harness: Path, execution: dict, paths: dict, name: str) -> dict:
+def _measure(root: Path, harness: Path, execution: dict, paths: dict, name: str, slot: int) -> dict:
     for sampling in ("linear", "point"):
         samplers = [dict(s, filter=sampling) if s["slot"] == 11 else s for s in execution["samplers"]]
         for word in _WORDS:
@@ -107,12 +127,13 @@ def _measure(root: Path, harness: Path, execution: dict, paths: dict, name: str)
                     warp=name == "warp", driver_defaults=False, bitwise=True, absolute_tolerance=0,
                     relative_tolerance=0, ulp_tolerance=0, fixture="mesh-material", failure_dir=None,
                     capture_dir=target, glass_alpha_word=word,
+                    **({"glass_buffer_slot": slot} if slot else {}),
                 )
                 (target / "report.json").write_bytes((json.dumps(report, indent=2) + "\n").encode())
-    return _summarize(root, name)
+    return _summarize(root, name, slot)
 
 
-def _summarize(root: Path, name: str) -> dict:
+def _summarize(root: Path, name: str, slot: int = 0) -> dict:
     """Derive every displayed pixel and counter from the captured files."""
     device = {"cases": [], "differences": {side: 0 for side in _SIDES if side != "original"}}
     for sampling in ("linear", "point"):
@@ -121,13 +142,13 @@ def _summarize(root: Path, name: str) -> dict:
             for side in _SIDES:
                 target = root / name / f"{sampling}-{word:08x}" / side
                 report = json.loads((target / "report.json").read_bytes())
-                hashes, left, right = _check_capture(target, report, name, sampling, word)
+                hashes, left, right = _check_capture(target, report, name, sampling, word, slot)
                 for key in ("adapter", "device_flags", "feature_level"):
                     if device.setdefault(key, report[key]) != report[key]:
                         raise ToolchainError("glass probe device changed between draws")
                 if side == "original" and left != right:
                     raise ToolchainError("glass control draw was unstable")
-                for key in ("cb0", "t15", "baseline"):
+                for key in (f"cb{slot}", "t15", "baseline"):
                     if case.setdefault(key, hashes[key]) != hashes[key]:
                         raise ToolchainError(f"{key} changed between glass draws")
                 diff = len(left) - report["exact_values"]
@@ -161,14 +182,13 @@ def probe_glass(
     rows = json.loads((corpus / "manifest.json").read_bytes())["shaders"]
     row = next((s for s in rows if s["selector"] == "SM_SHADER_" + key), None)
     fixture = row.get("semantic_execution", {}) if row else {}
-    if (not row or row["source_name"] != "main_part" or row["stage"] != "pixel"
+    if (not row or row["source_name"] not in _MATERIALS or row["stage"] != "pixel"
             or not {"PS_GLASS", "PS_PERM_TRANSPARANT_SURFACE"}.issubset(row["defines"])
             or fixture.get("fixture") != "mesh-material" or fixture.get("output_target_components") != [4, 4]
             or fixture.get("width") != 8 or fixture.get("height") != 8
-            or {"slot": 0, "profile": "material"} not in fixture.get("constant_buffers", [])
             or 15 not in fixture.get("texture_slots", [])
             or not any(s["slot"] == 11 and s["filter"] == "linear" for s in fixture.get("samplers", []))):
-        raise ToolchainError("glass probe requires a transparent main_part glass pixel shader")
+        raise ToolchainError("glass probe requires a transparent glass material pixel shader")
     with tempfile.TemporaryDirectory(dir=evidence.parent if evidence else None) as temp:
         root = Path(temp) / "glass"
         result = prove_corpus(
@@ -186,16 +206,20 @@ def probe_glass(
         }
         trial, offset = _isolate(paths["fxc"].read_bytes(), proof["restored"]["operand_order"]["swaps"])
         paths["isolated"].write_bytes(trial)
-        vertex = material_vertex(D3DCompiler(), row["defines"], "main_part")
+        slot = _glass_slot(paths["original"].read_bytes())
+        if {"slot": slot, "profile": "material"} not in fixture.get("constant_buffers", []):
+            raise ToolchainError(f"missing material constants for CB_GLASS at b{slot}")
+        vertex = material_vertex(D3DCompiler(), row["defines"], row["source_name"])
         (root / "vertex.dxbc").write_bytes(vertex)
         for file in paths.values():
             check_stage_linkage(vertex, file.read_bytes())
         devices = ("hardware", "warp") if device == "both" else (device,)
         report = {
             "format_version": 1, "selector": row["selector"], "offset": offset,
+            "glass_buffer_slot": slot,
             "seed": hex(_SEED), "harness_sha256": _sha(harness.read_bytes()),
             "vertex_sha256": _sha(vertex), "programs": {k: _sha(f.read_bytes()) for k, f in paths.items()},
-            "devices": {d: _measure(root, harness, fixture, paths, d) for d in devices},
+            "devices": {d: _measure(root, harness, fixture, paths, d, slot) for d in devices},
         }
         if evidence:
             (root / "glass.json").write_bytes((json.dumps(report, indent=2) + "\n").encode())

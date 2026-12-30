@@ -130,6 +130,7 @@ struct Options {
     std::filesystem::path failure_dir;
     std::filesystem::path capture_dir;
     std::optional<uint32_t> glass_alpha_word;
+    uint32_t glass_buffer_slot = 0;
     uint32_t width = 64;
     uint32_t height = 64;
     uint32_t dispatch_width = 0;
@@ -427,6 +428,11 @@ Options parse_options(int argc, char** argv) {
             const auto bits = parse_u64(value());
             if (bits > UINT32_MAX) throw std::runtime_error("expected a 32-bit alpha word");
             options.glass_alpha_word = static_cast<uint32_t>(bits);
+        } else if (name == "--glass-buffer-slot") {
+            const auto slot = parse_u64(value());
+            if (slot >= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT)
+                throw std::runtime_error("invalid glass constant buffer slot");
+            options.glass_buffer_slot = static_cast<uint32_t>(slot);
         } else if (name == "--width") {
             options.width = static_cast<uint32_t>(parse_u64(value()));
         } else if (name == "--height") {
@@ -661,9 +667,13 @@ Options parse_options(int argc, char** argv) {
             || std::none_of(options.textures.begin(), options.textures.end(),
                 [](const auto& t) { return t.slot == 15 && t.kind == TextureKind::two_d; })
             || std::none_of(options.constant_buffers.begin(), options.constant_buffers.end(),
-                [](const auto& c) { return c.slot == 0 && c.profile == ConstantProfile::material; })) {
-            throw std::runtime_error("glass capture requires a single mesh-material pixel case with t15 and b0");
+                [&](const auto& c) {
+                    return c.slot == options.glass_buffer_slot && c.profile == ConstantProfile::material;
+                })) {
+            throw std::runtime_error("glass capture requires a mesh-material pixel case with t15 and CB_GLASS");
         }
+    } else if (options.glass_buffer_slot) {
+        throw std::runtime_error("--glass-buffer-slot requires --glass-alpha-word");
     } else if (!options.capture_dir.empty() &&
         (options.cases != 1 || options.stage != ShaderStage::compute)) {
         throw std::runtime_error("--capture-dir requires a single compute case");
@@ -927,10 +937,11 @@ public:
         for (size_t index = 0; index < options_.constant_buffers.size(); ++index) {
             auto constants = constant_values(
                 options_.constant_buffers[index], case_index);
-            if (options_.glass_alpha_word && options_.constant_buffers[index].slot == 0) {
+            if (options_.glass_alpha_word && options_.constant_buffers[index].slot == options_.glass_buffer_slot) {
                 // Force zero on part of the saturated opacity range for both faces.
                 constants[0] = constants[1] = -1.0f;
-                write_raw(options_.capture_dir / "cb0.bin",
+                const auto filename = "cb" + std::to_string(options_.glass_buffer_slot) + ".bin";
+                write_raw(options_.capture_dir / filename,
                           std::vector<float>(constants.begin(), constants.end()));
             }
             context_->UpdateSubresource(

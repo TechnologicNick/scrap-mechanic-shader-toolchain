@@ -9,7 +9,7 @@ import pytest
 
 from shader_toolchain.dxbc import parse
 from shader_toolchain.export import export_library
-from shader_toolchain.glass_probe import _SEED, _check_capture, _isolate
+from shader_toolchain.glass_probe import _SEED, _check_capture, _glass_slot, _isolate
 from shader_toolchain.operand_order import apply
 from shader_toolchain.proof.glass import explain
 from shader_toolchain.proof.solver import verify_bytecodes
@@ -84,9 +84,31 @@ def test_only_the_requested_scalar_max_changes():
             _isolate(fxc, plan)
 
 
-def test_glass_probe_checks_inputs_outputs_and_repeated_difference(tmp_path):
+@pytest.mark.parametrize("slot", [0, 1, 6])
+def test_glass_slot_is_reflected_and_checks_the_initial_fields(slot):
+    source = """
+        cbuffer CB_GLASS : register(bN) {
+            struct {float front; float back; float2 other; } info;
+        };
+        float4 main(float3 coord : TEXCOORD) : SV_Target {
+            return float4(coord.xy,info.front,info.back);
+        }
+    """.replace("bN", f"b{slot}")
+
+    def locate(text):
+        return _glass_slot(D3DCompiler().compile(text, "main", "ps_5_0", release=True))
+
+    assert locate(source) == slot
+    with pytest.raises(ToolchainError, match="reflected CB_GLASS"):
+        locate(source.replace("CB_GLASS", "CB_COLOR"))
+    with pytest.raises(ToolchainError, match="opacity fields"):
+        locate(source.replace("float front", "uint front"))
+
+
+@pytest.mark.parametrize("slot", [0, 1])
+def test_glass_probe_checks_inputs_outputs_and_repeated_difference(tmp_path, slot):
     alpha = 0x80000000
-    (tmp_path / "cb0.bin").write_bytes(struct.pack("<ff", -1, -1) + bytes(65528))
+    (tmp_path / f"cb{slot}.bin").write_bytes(struct.pack("<ff", -1, -1) + bytes(65528))
     frame = struct.pack("<12xI", alpha) * 64
     (tmp_path / "t15.bin").write_bytes(frame)
     (tmp_path / "baseline.bin").write_bytes(bytes(2048))
@@ -97,17 +119,19 @@ def test_glass_probe_checks_inputs_outputs_and_repeated_difference(tmp_path):
         "samplers": [{"slot": 11, "filter": "point"}], "bitwise": True, "driver": "warp",
         "stage": "pixel", "seed": _SEED, "tested_cases": 1, "compared_values": 512,
         "width": 8, "height": 8, "output_targets": 2,
-        "exact_values": 511, "passed": False,
+        "exact_values": 511, "differing_values": 1, "passed": False,
+        "constant_buffers": [{"slot": slot, "profile": "material"}],
         "replay": {"baseline_changed_values": 0, "candidate_changed_values": 0, "pair_differing_values": 1},
     }
 
     def check(**overrides):
-        return _check_capture(tmp_path, {**report, **overrides}, "warp", "point", alpha)
+        return _check_capture(tmp_path, {**report, **overrides}, "warp", "point", alpha, slot)
 
     hashes, left, right = check()
     assert left[3] == 0 and right[3] == alpha and hashes["candidate"] != hashes["baseline"]
     for change in ({"exact_values": 512}, {"passed": True}, {"bitwise": False}, {"samplers": []},
-                   {"seed": _SEED + 1}, {"replay": {**report["replay"], "baseline_changed_values": 1}}):
+                   {"seed": _SEED + 1}, {"constant_buffers": []}, {"differing_values": 2},
+                   {"replay": {**report["replay"], "baseline_changed_values": 1}}):
         with pytest.raises(ToolchainError):
             check(**change)
     (tmp_path / "t15.bin").write_bytes(frame[:-4] + bytes(4))
