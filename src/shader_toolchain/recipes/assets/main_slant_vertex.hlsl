@@ -33,11 +33,23 @@ static const float3 directions[10] = {
     float3(0, 0, 0)
 };
 
-float3 ExpandSlant(float3 position, uint3 edges, uint3 size)
+float3 ExpandSlant(SlantVertex vertex, out uint3 size, out uint layer)
 {
     // Edge axis and truncated reciprocals use the original table precision.
     uint axis[6] = {2, 1, 0, 0, 1, 2};
     float inverse[8] = {1, 0.5, 0.3333, 0.25, 0.2, 0.1666, 0.1428, 0.125};
+
+    float3 position = vertex.position;
+    uint3 edges = vertex.edges;
+#if VS_FULL_TRANSFORM
+    uint word = vertex.layerAndSize;
+    layer = word & 255;
+    size = uint3(word >> 24, (word >> 16) & 255, (word >> 8) & 255);
+#else
+    layer = vertex.layer;
+    size = uint3(vertex.paintAndWidth & 255, (vertex.sizeYZ >> 4) & 15, vertex.sizeYZ & 15);
+#endif
+
     // At row a, column b (one-based), sin(theta) = b / length(float2(a, b)).
     static const float sine[64] = {
         0.7071, 0.8944, 0.9487, 0.9701, 0.9806, 0.9864, 0.9899, 0.9923,
@@ -49,6 +61,7 @@ float3 ExpandSlant(float3 position, uint3 edges, uint3 size)
         0.1414, 0.2747, 0.3939, 0.4961, 0.5812, 0.6508, 0.7071, 0.7526,
         0.1240, 0.2425, 0.3511, 0.4472, 0.5300, 0.6000, 0.6585, 0.7071
     };
+
     float3 u = directions[edges.x];
     float3 v = directions[edges.y];
     float border = cb_fBorderSize;
@@ -62,16 +75,21 @@ float3 ExpandSlant(float3 position, uint3 edges, uint3 size)
         uint a = size[axis[edges.x]];
         uint b = size[axis[edges.y]];
         float sinTheta = sine[(a - 1) * 8 + (b - 1)];
-        float cosTheta = (float(a) * inverse[b - 1]) * sinTheta;
+        float invA = inverse[a - 1];
+        float invB = inverse[b - 1];
+        float cosTheta = (float(a) * invB) * sinTheta;
         float extension = border * cosTheta + border;
-        float alongU = (extension * cosTheta * a) * inverse[b - 1] + extension * sinTheta;
-        float alongV = border * inverse[b - 1];
-        return position + (u * (alongU * inverse[a - 1]) + v * alongV);
+        // Resolve the extended border along the two mesh edges.
+        float run = extension * cosTheta;
+        float rise = extension * sinTheta;
+        float alongU = (run * a * invB + rise) * invA;
+        float alongV = border * invB;
+        return position + (u * alongU + v * alongV);
     }
 }
 
 #if VS_SLANT_BLOCK
-float3 SlantUv(float3 cell, uint face, uint3 size, uint layer)
+float2 SlantUv(float3 cell, uint face, uint3 size)
 {
     // Slope length divided by Y and Z respectively. The table is indexed
     // by Z (row) and Y (column) and rounds both ratios to four decimals.
@@ -93,95 +111,107 @@ float3 SlantUv(float3 cell, uint face, uint3 size, uint layer)
         float2(8.0623, 1.0078), float2(4.1231, 1.0308), float2(2.8480, 1.0680), float2(2.2361, 1.1180),
         float2(1.8868, 1.1792), float2(1.6667, 1.2500), float2(1.5186, 1.3288), float2(1.4142, 1.4142)
     };
+
+    // Use the longer leg of the wedge to texture the diagonal face.
     if (face == 8)
     {
-        float2 scale = stretch[size.y + size.z * 8 - 9];
-        if (size.y >= size.z)
-            return float3(cell.x, cell.y * scale.x, layer);
+        float2 scale = stretch[(size.z - 1) * 8 + (size.y - 1)];
+        [branch] if (size.y >= size.z)
+            return float2(cell.x, cell.y * scale.x);
         else
-            return float3(-cell.x, cell.z * scale.y, layer);
+            return float2(-cell.x, cell.z * scale.y);
     }
     else
     {
-        float2 uv = face == 2 ? -cell.zy : 0;
-        uv = face == 3 ? float2(cell.z, -cell.y) : uv;
-        uv = face == 1 ? cell.xz : uv;
-        return float3(face == 0 ? cell.xy * float2(-1, 1) : uv, layer);
+        float2 uv = 0;
+        if (face == 2 || face == 3)
+            uv = float2(face == 3 ? cell.z : -cell.z, -cell.y);
+        if (face == 1) uv = cell.xz;
+        if (face == 0) uv = cell.xy * float2(-1, 1);
+        return uv;
     }
 }
 #endif
 
 #if TRANSFER_NORMAL || VS_DEPTH_PUSH_BACKSIDE
-float3 SlantNormal(uint face, float3 size)
+struct SlantFrame
 {
-    float3 base = float3(0, size.y, 0);
-    float3 along = float3(size.xy, 0) - base;
-    float3 slope = float3(size.x, 0, size.z) - base;
-    return face == 8 ? normalize(-cross(along, slope)) : directions[face];
+    float3 normal;
+#if TRANSFER_TANGENTS
+    float3 tangent;
+#endif
+};
+
+SlantFrame GetSlantFrame(uint2 face, uint3 size)
+{
+    SlantFrame frame;
+#if TRANSFER_TANGENTS
+    float3 tangent = directions[face.y];
+    frame.tangent = tangent;
+#endif
+    // Derive the diagonal normal from the three corners of the stretched face.
+    [flatten] if (face.x == 8)
+    {
+        float3 base = float3(0, size.y, 0);
+        float3 top = float3(size.xy, 0);
+        float3 toe = float3(size.x, 0, size.z);
+        frame.normal = normalize(-cross(top - base, toe - base));
+#if TRANSFER_TANGENTS && VS_SLANT_BLOCK
+        frame.tangent = size.y >= size.z ? -tangent : tangent;
+#endif
+    }
+    else
+    {
+        frame.normal = directions[face.x];
+    }
+    return frame;
 }
 #endif
 
 MaterialVaryings mainVS(SlantVertex vertex)
 {
+    uint3 size;
+    uint layer;
+    float3 local = ExpandSlant(vertex, size, layer);
 #if VS_FULL_TRANSFORM
-    uint word = vertex.layerAndSize;
-    uint3 size = uint3(word >> 24, (word >> 16) & 255, (word >> 8) & 255);
-    uint layer = word & 255;
     uint paint = vertex.paint;
-#else
-    uint3 size = uint3(vertex.paintAndWidth & 255, (vertex.sizeYZ >> 4) & 15, vertex.sizeYZ & 15);
-    uint layer = vertex.layer;
-    uint paint = vertex.paintAndWidth;
-#endif
-    float3 local = ExpandSlant(vertex.position, vertex.edges, size);
-    float3 cell = local * float3(size);
-#if VS_FULL_TRANSFORM
     float4x4 placement = float4x4(vertex.rowX, vertex.rowY, vertex.rowZ, float4(0, 0, 0, 1));
-    float4 world = mul(placement, float4(local, 1));
 #else
-    uint parent = vertex.parentAndShake & 1023;
+    uint paint = vertex.paintAndWidth;
+    float3 grid = float3(vertex.gridX, vertex.gridY, vertex.gridZ);
     float3 right = directions[vertex.rotation & 15];
     float3 up = directions[(vertex.rotation >> 4) & 15];
     float3 forward = normalize(cross(up, right));
-    float3 grid = float3(vertex.gridX, vertex.gridY, vertex.gridZ);
     float3 scale = float3(size) * 0.25 + 0.00004;
     float4x4 object = transpose(float4x4(float4(right * scale.x, 0), float4(forward * scale.y, 0),
                                        float4(up * scale.z, 0), float4(grid * 0.125, 1)));
+    uint parent = vertex.parentAndShake & 1023;
     float4x4 placement = mul(transformArray[parent], object);
+#endif
+
+#if TRANSFER_UV0 && VS_SLANT_BLOCK
+    // Project the unshaken block onto the texture grid in block units.
+    float3 cell = local * float3(size);
+#if !VS_FULL_TRANSFORM
+    cell += mul(float3x3(right, forward, up), grid * 0.5);
+#endif
+#endif
+
     float4 world = mul(placement, float4(local, 1));
+#if !VS_FULL_TRANSFORM
     float shake = float((vertex.parentAndShake >> 10) & 63) / 63.0;
     world.xyz += cb_vShake * shake;
-    cell += mul(float3x3(right, forward, up), grid * 0.5);
 #endif
 
     MaterialVaryings result;
-    float3 view = mul(worldToView, world).xyz;
 #if TRANSFER_NORMAL || VS_DEPTH_PUSH_BACKSIDE
     float3x3 basis = (float3x3)mul(worldToView, placement);
-    float3 normal = normalize(mul(basis, SlantNormal(vertex.face.x, float3(size))));
-#if VS_DEPTH_PUSH_BACKSIDE
-    view = PushBackFace(view, normal, 0.0004);
 #endif
-#if TRANSFER_NORMAL
-    result.normal = normal;
-#endif
-#if TRANSFER_TANGENTS
-    float3 tangent = directions[vertex.face.y];
-#if VS_SLANT_BLOCK
-    if (vertex.face.x == 8)
-        tangent = size.y >= size.z ? -tangent : tangent;
-#endif
-    result.tangent = normalize(mul(basis, tangent));
-    result.bitangent = normalize(cross(normal, result.tangent));
-#endif
-#endif
-    result.position = mul(cb_xViewToProjection, float4(view, 1));
-#if TRANSFER_VIEW_POSITION
-    result.viewPosition = view;
-#endif
+    float3 view = mul(worldToView, world).xyz;
 #if TRANSFER_UV0
 #if VS_SLANT_BLOCK
-    result.uv = SlantUv(cell, vertex.face.x, size, layer);
+    result.uv.z = layer;
+    result.uv.xy = SlantUv(cell, vertex.face.x, size);
 #else
     result.uv = vertex.uv;
 #endif
@@ -192,6 +222,24 @@ MaterialVaryings mainVS(SlantVertex vertex)
 #else
     result.color = float4(UnpackPaint(paint).rgb, 1);
 #endif
+#endif
+#if TRANSFER_NORMAL || VS_DEPTH_PUSH_BACKSIDE
+    SlantFrame frame = GetSlantFrame(vertex.face, size);
+    float3 normal = normalize(mul(basis, frame.normal));
+#if VS_DEPTH_PUSH_BACKSIDE
+    view = PushBackFace(view, normal, 0.0004);
+#endif
+#if TRANSFER_NORMAL
+    result.normal = normal;
+#endif
+#if TRANSFER_TANGENTS
+    result.tangent = normalize(mul(basis, frame.tangent));
+    result.bitangent = normalize(cross(normal, result.tangent));
+#endif
+#endif
+    result.position = mul(cb_xViewToProjection, float4(view, 1));
+#if TRANSFER_VIEW_POSITION
+    result.viewPosition = view;
 #endif
 #if TRANSFER_SCREEN_UV
     result.screen = ProjectScreenUv(result.position);

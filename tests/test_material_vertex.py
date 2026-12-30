@@ -4,6 +4,7 @@ import re
 from shader_toolchain.dataflow import ValueGraph
 from shader_toolchain.features import specialize_features
 from shader_toolchain.material_fixture import material_execution
+from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
@@ -235,3 +236,32 @@ def test_slant_tables_reconstruct_the_rounded_geometry_for_all_dimensions() -> N
         length = math.hypot(y, z)
         assert sin_theta == round(y / length, 4)
         assert stretch[i * 2:i * 2 + 2] == [round(length / y, 4), round(length / z, 4)]
+
+
+def test_slant_projection_for_every_size_and_face() -> None:
+    source = asset("main_slant_vertex.hlsl")
+    helper = source[source.index("float2 SlantUv("):].split("#endif", 1)[0]
+    header = "float2 main(float3 p : POSITION, uint face : INDICES) : UV\n{\n"
+    compiler = D3DCompiler()
+
+    def compile_uv(body: str) -> bytes:
+        # Isolate the helper from FXC's vector packing. The release validator
+        # checks the optimized full shader separately against the game.
+        return compiler.compile(body, "main", "vs_5_0", release=True, skip_optimization=True)
+
+    # Leave all three position words and the face index unconstrained.
+    for y in range(1, 9):
+        for z in range(1, 9):
+            ratio = math.hypot(y, z) / max(y, z)
+            u, v = ("p.x", "p.y") if y >= z else ("-p.x", "p.z")
+            reference = header + f"""
+    if (face == 8) return float2({u}, {v} * {ratio:.4f});
+    if (face == 0) return p.xy * float2(-1, 1);
+    if (face == 1) return p.xz;
+    if (face == 2) return -p.zy;
+    if (face == 3) return float2(p.z, -p.y);
+    return 0;
+}}"""
+            lifted = helper + header + f"return SlantUv(p, face, uint3(1, {y}, {z})); }}"
+            proof = verify_bytecodes(compile_uv(reference), compile_uv(lifted), ordered_only=True)
+            assert proof.record["status"] in {"proved", "program-exact", "dxbc-exact"}, (y, z)
