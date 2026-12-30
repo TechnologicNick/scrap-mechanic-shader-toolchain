@@ -42,7 +42,8 @@ float3 DirectionalLight(DeferredSurface surface)
 #else
     float cascade = CascadeVisibility(surface.worldPosition, -surface.linearDepth);
     float fade = saturate((facing + 0.4) * (1.0 / 0.6));
-    float shadow = saturate(cascade * (fade * fade * (fade * -2.0 + 3.0)) - surface.cloudShadow);
+    // The cascade and foliage paths each evaluate the cloud ray in the shipped shader.
+    float shadow = saturate(cascade * (fade * fade * (fade * -2.0 + 3.0)) - CloudShadow(surface.worldPosition));
 #endif
     float lightMapNormal = facing * 0.5 + 0.5;
     float diffuse = (facing * shadow) * 0.5 + 0.5;

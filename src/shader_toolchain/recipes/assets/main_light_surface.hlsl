@@ -15,7 +15,6 @@ struct DeferredSurface
     float3 normal;
     float3 tangent;
     float materialVisibility;
-    float cloudShadow;
     float sunVisibility;
     float specularBias;
     float specularPower;
@@ -84,11 +83,10 @@ void ResolveVisibility(inout DeferredSurface surface)
 
     // Cloud cover changes the cavity correction for every light on foliage.
 #if PS_DIRECTIONAL_LIGHT && !PS_SHADOW_QUALITY_OFF
-    surface.cloudShadow = CloudShadow(surface.worldPosition);
 #if PS_TEMPORAL_AO_CASCADE
-    surface.sunVisibility = saturate(ao.y - surface.cloudShadow);
+    surface.sunVisibility = saturate(ao.y - CloudShadow(surface.worldPosition));
 #else
-    surface.sunVisibility = min(1.0, 1.0 - surface.cloudShadow);
+    surface.sunVisibility = min(1.0, 1.0 - CloudShadow(surface.worldPosition));
 #endif
     if (foliage)
         visibility = saturate(max(0.0, 0.8 - surface.sunVisibility) * 0.2 + visibility);

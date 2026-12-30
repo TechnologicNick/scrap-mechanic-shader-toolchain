@@ -175,7 +175,7 @@ LIGHT_PROBES = [
     ("cookie animation", FILTERED_LIGHT, "cone *= lerp(first, second,", "cone *= 0.0 * lerp(first, second,"),
     ("screen shadow mask", TEMPORAL_LIGHT, "screenShadows = tSSS.Load(surface.pixel);", "screenShadows = 0.0;"),
     ("temporal shadow", TEMPORAL_LIGHT,
-     "saturate(ao.y - surface.cloudShadow)", "saturate(0.0 - surface.cloudShadow)"),
+     "saturate(ao.y - CloudShadow(surface.worldPosition))", "saturate(0.0 - CloudShadow(surface.worldPosition))"),
     ("horizon light", FILTERED_LIGHT, "lighting = AddHorizonLight(surface, lighting);", ""),
     ("orthographic translation", "SM_SHADER_4F6D00B4C380182B", " + cb_vViewTranslate;", ";"),
 ]
