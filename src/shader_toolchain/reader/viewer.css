@@ -383,6 +383,24 @@ dialog::backdrop { background: #000a }
   }
   #summaryStats, .summaryFoot, .summaryFilters { padding-inline: 12px }
   .summaryFilters input { flex-basis: 100% }
+  #summaryTable.compact:not(.swapTable), #summaryTable.compact:not(.swapTable) :is(thead,tbody) { display: block }
+  #summaryTable.compact:not(.swapTable) thead { position: sticky; top: 0; z-index: 1 }
+  #summaryTable.compact:not(.swapTable) tr {
+    display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    border-bottom: 1px solid var(--edge);
+  }
+  #summaryTable.compact:not(.swapTable) tr > * {
+    min-width: 0; max-width: none; padding: 3px 4px; height: auto;
+    position: static; text-align: center; border: 0; align-content: center;
+  }
+  #summaryTable.compact:not(.swapTable) tr > :first-child {
+    grid-column: 1 / -2; padding-left: 12px; text-align: left;
+  }
+  #summaryTable.compact:not(.swapTable) tr > :nth-child(2) { text-align: right; padding-right: 12px }
+  #summaryTable.compact:not(.swapTable) [data-short] { font-size: 0; white-space: normal }
+  #summaryTable.compact:not(.swapTable) [data-short]::after {
+    content: attr(data-short); font-size: 11px; overflow-wrap: anywhere;
+  }
   #summaryTable.swapTable, #summaryTable.swapTable :is(thead,tbody) { display: block }
   #summaryTable.swapTable thead { position: sticky; top: 0; z-index: 1 }
   #summaryTable.swapTable tr { display: grid; grid-template-columns: minmax(0,1fr) 3em 5.2em 6.2em }

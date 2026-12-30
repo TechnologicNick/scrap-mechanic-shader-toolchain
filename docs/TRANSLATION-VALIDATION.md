@@ -57,8 +57,11 @@ uv run --extra cvc5 sm-shaders export output build\library --viewer --fp32 --cvc
 Start-Process .\build\library\index.html
 ```
 
-1. Use **Proof summary** to group results by module. Filter by stage or
-   arithmetic rule, then click a count to see that set of shaders. Switch
+1. Use **Proof summary** or open `index.html#summary` to group results by module.
+   Filter by stage or arithmetic rule, then click a count to see that set
+   of shaders. **Open filtered view** gives you a bookmarkable link. A full
+   module name matches exactly, so `#summary?q=main_part&stage=pixel` excludes
+   `main_particles`. Use `#summary/restored` for the ordered results. Switch
    from **Module totals** to **Operand swaps** to see where the conditional
    proofs use each rule. Click the HLSL text to inspect an example equation
    or the variant count to list every example. You can bookmark the

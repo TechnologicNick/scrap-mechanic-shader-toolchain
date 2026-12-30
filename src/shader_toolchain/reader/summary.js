@@ -127,18 +127,44 @@ function summaryRows(rows, field, ascending) {
   });
 }
 
+function summaryHash(mode, query, stage, rule) {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (stage) params.set("stage", stage);
+  if (rule) params.set("rule", rule);
+  return "#summary" + (mode === "modules" ? "" : "/" + mode) + (params.size ? "?" + params : "");
+}
+
+function summaryState(hash) {
+  const match = hash.match(/^#summary(?:\/([a-z-]+))?(?:\?(.*))?$/i);
+  if (!match) return null;
+  const params = new URLSearchParams(match[2]);
+  return {mode: match[1]?.toLowerCase() || "modules", query: params.get("q") || "",
+    stage: params.get("stage") || "", rule: params.get("rule") || ""};
+}
+
+function summaryScope(rows, filter, stage, swaps) {
+  // Typing the full name main_part should exclude main_particles.
+  const exact = rows.some(row => row.source_name.toLowerCase() === filter);
+  return rows.filter(row => (!stage || row.stage === stage) &&
+    (exact ? row.source_name.toLowerCase() === filter : swaps || row.source_name.toLowerCase().includes(filter)));
+}
+
 function initSummary() {
   const dialog = $("proofSummary"), table = $("summaryTable");
   const law = $("summaryLaw"), selectedStage = $("summaryStage"), query = $("summaryQuery");
   const mode = $("summaryMode");
   mode.querySelector('[value="devices"]').hidden = !deviceProbes;
   mode.querySelector('[value="glass"]').hidden = !glassProbe;
+  mode.querySelector('[value="swaps"]').disabled = !Object.keys(swapIndex.sites).length;
   const names = {
     name: "Module", total: "Variants", "dxbc-exact": "Identical DXBC",
     "program-exact": "Same program", proved: "Proved in model", conditional: "Conditional",
   };
+  const short = {"dxbc-exact": "Identical", "program-exact": "Same code", proved: "Proved"};
   const count = n => n.toLocaleString("en-US");
   let sort = "total", ascending = false;
+  let shaderTitle;
 
   function open(name, result) {
     unpin();
@@ -157,7 +183,7 @@ function initSummary() {
     if (results.length) navigate(results[0], DIFF);
   }
 
-  function render() {
+  function render(initialRule) {
     const swaps = mode.value === "swaps", glass = mode.value === "glass";
     const probes = mode.value === "devices" || glass;
     const ordered = mode.value.endsWith("restored"), packed = mode.value.startsWith("packed");
@@ -170,6 +196,7 @@ function initSummary() {
     $("glassHint").hidden = !glass;
     table.hidden = query.hidden = selectedStage.hidden = probes;
     law.hidden = probes || ordered;
+    $("summaryLink").hidden = probes;
     $("proofReport").hidden = $("offlineInfo").hidden = probes;
     if (glass) {
       glassProbe = glassProbes.get(current?.selector) || glassProbe;
@@ -194,10 +221,13 @@ function initSummary() {
     table.setAttribute("aria-label", $("summaryTitle").textContent);
     table.classList.toggle("swapTable", swaps);
     const filter = query.value.trim().toLowerCase();
-    const scope = variants.filter(row => (swaps || row.source_name.toLowerCase().includes(filter))
-      && (!selectedStage.value || row.stage === selectedStage.value));
+    const scope = summaryScope(variants, filter, selectedStage.value, swaps);
     const premises = scope.flatMap(row => row.assumptions.map(assumption => ({assumption})));
-    choices(law, counts(premises, "assumption"), "All arithmetic rules", item => item.replace("symmetric-", "Swap "));
+    choices(law, counts(premises, "assumption"), "All rules", item => item.replace("symmetric-", "Swap "));
+    if (initialRule !== undefined) {
+      law.value = initialRule;
+      if (!law.value) law.value = "";
+    }
     if (swaps) return swapTable(table, scope, law.value, filter, count);
     const rows = scope.filter(row => ordered || !law.value || row.assumptions.includes(law.value)).map(row => {
       const result = ordered && row.restored || row;
@@ -207,6 +237,8 @@ function initSummary() {
     const totals = counts(rows, "validation");
     const groups = summaryRows(rows, sort, ascending);
     const columns = ["name", "total", ...Object.keys(verdicts).filter(key => totals.has(key))];
+    table.style.setProperty("--columns", Math.max(2, columns.length - 2));
+    table.classList.toggle("compact", columns.length <= 6);
     const stats = [count(groups.length) + (groups.length === 1 ? " module" : " modules"),
       count(rows.length) + (rows.length === 1 ? " variant" : " variants")];
     if (packed) stats.push(count(totals.get("dxbc-exact") || 0) + " byte-identical after packing");
@@ -240,6 +272,10 @@ function initSummary() {
         table.querySelector("th[aria-sort] button")?.focus({preventScroll: true});
       });
       b.title = "Sort by " + title;
+      if (key !== "name" && key !== "total") {
+        b.setAttribute("aria-label", title);
+        b.dataset.short = (short[key] || title) + (active ? ascending ? " ↑" : " ↓" : "");
+      }
       th.append(b);
       header.append(th);
     }
@@ -271,13 +307,39 @@ function initSummary() {
     for (const group of groups) addRow(group, false);
     table.parentElement.scrollTop = 0;
   }
-  $("openSummary").onclick = () => {
-    mode.querySelector('[value="swaps"]').disabled = !Object.keys(swapIndex.sites).length;
-    render();
+  function update(rule) {
+    render(rule);
+    const hash = summaryHash(mode.value, query.hidden ? "" : query.value.trim(),
+      selectedStage.hidden ? "" : selectedStage.value, law.hidden ? "" : law.value);
+    $("summaryLink").href = hash;
+    if (summaryState(location.hash)) {
+      document.title = $("summaryTitle").textContent + " · Shader library";
+      if (location.hash !== hash) history.replaceState(null, "", hash);
+    }
+  }
+  function show(state) {
+    if (state) {
+      const available = [...mode.options].some(o => o.value === state.mode && !o.hidden && !o.disabled);
+      mode.value = available ? state.mode : "modules";
+      query.value = state.query;
+      selectedStage.value = state.stage;
+      if (!selectedStage.value) selectedStage.value = "";
+    }
+    shaderTitle = document.title;
+    update(state?.rule);
     dialog.showModal();
-    if (query.hidden) mode.focus();
+    if (state || query.hidden) mode.focus();
     else query.select();
-  };
+  }
+  $("openSummary").onclick = () => show();
   $("closeSummary").onclick = () => dialog.close();
-  query.oninput = mode.onchange = selectedStage.onchange = law.onchange = render;
+  dialog.onclose = () => {
+    // Close events are queued. A history navigation may already have reopened the dialog.
+    if (!dialog.open && summaryState(location.hash)) {
+      document.title = shaderTitle;
+      history.replaceState(null, "", "#" + current.id);
+    }
+  };
+  query.oninput = mode.onchange = selectedStage.onchange = law.onchange = () => update();
+  return show;
 }

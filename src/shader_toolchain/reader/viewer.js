@@ -574,12 +574,19 @@ function loadShaderCatalog(catalog) {
     + variants.length.toLocaleString("en-US") + (variants.length === 1 ? " variant" : " variants");
   choices($("module"), modules, "All modules", name => name);
   if (window.matchMedia("(max-width: 660px)").matches) $("wrap").click();
+  restoreLocation();
+}
+
+function restoreLocation() {
+  $("proofSummary").close();
   const state = hashState();
   navigate(state.row || variants[0], state.tab || 0, state.line || 0, true);
+  const summary = summaryState(location.hash);
+  if (summary) showSummary(summary);
 }
 
 initDiff();
-initSummary();
+const showSummary = initSummary();
 $("module").onchange = () => {
   unpin();
   clearFilters();
@@ -674,8 +681,4 @@ document.onkeydown = event => {
     $("query").select();
   }
 };
-window.onpopstate = () => {
-  $("proofSummary").close();
-  const state = hashState();
-  navigate(state.row || variants[0], state.tab || 0, state.line || 0, true);
-};
+window.onpopstate = restoreLocation;

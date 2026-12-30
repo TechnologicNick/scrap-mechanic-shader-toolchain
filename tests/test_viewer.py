@@ -512,6 +512,16 @@ assert.deepEqual(result[0], {name:"main_part", total:2, proved:1, conditional:1}
 assert.equal(summaryRows(rows, "compile-error", false)[0].name, "post");
 assert.equal(summaryRows(rows, "conditional", true)[0].name, "post");
 assert.deepEqual(summaryRows([], "name", false), []);
+assert.equal(summaryScope(rows, "main_part", "", false).length, 2);
+assert.equal(summaryScope(rows, "main_part", "", true).length, 2);
+assert.equal(summaryScope(rows, "main_pa", "", false).length, 3);
+assert.equal(summaryScope(rows, "x * y", "", true).length, rows.length);
+assert.deepEqual(summaryScope([{source_name:"main_part",stage:"vertex"}], "main", "pixel", false), []);
+assert.equal(summaryHash("modules", "", "", ""), "#summary");
+assert.equal(summaryHash("restored", "main_part", "pixel", ""), "#summary/restored?q=main_part&stage=pixel");
+assert.equal(summaryState("#001E5808A29B1553/diff/restored"), null);
+const link = summaryHash("swaps", "x + y & z", "vertex", "symmetric-add");
+assert.deepEqual(summaryState(link), {mode:"swaps", query:"x + y & z", stage:"vertex", rule:"symmetric-add"});
 const selected = [
   {id:"a",source_name:"main_part"}, {id:"b",source_name:"main_part"}, {id:"c",source_name:"main_light"},
 ];
