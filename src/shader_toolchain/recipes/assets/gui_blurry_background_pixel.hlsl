@@ -1,33 +1,33 @@
 // SM_BINDINGS_BEGIN
 cbuffer CB_VIEWPORT : register(b0)
 {
-    float4 viewportMixFactor;
+    float4 vViewportMixfactor;
 }
 
-SamplerState guiSampler : register(s3);
-Texture2D<float4> foregroundTexture : register(t0);
-Texture2D<float4> blurredBackgroundTexture : register(t1);
+SamplerState sampleSampler : register(s3);
+Texture2D<float4> sampleTexture : register(t0);
+Texture2D<float4> mixTexture : register(t1);
 // SM_BINDINGS_END
 
 float4 mainPS(
-    float4 position : SV_Position0,
+    float4 position : SV_POSITION0,
     float4 tint : TEXCOORD0,
     float2 textureCoordinates : TEXCOORD1
-) : SV_Target0
+) : SV_TARGET0
 {
-    float4 foreground = foregroundTexture.SampleLevel(
-        guiSampler, textureCoordinates, 0.0
+    float4 foreground = sampleTexture.SampleLevel(
+        sampleSampler, textureCoordinates, 0.0
     );
     float3 tintedForeground = tint.rgb * foreground.rgb;
-    if (foreground.a < viewportMixFactor.z)
+    if (foreground.a < vViewportMixfactor.z)
     {
         return float4(tintedForeground, tint.a * foreground.a);
     }
 
-    float2 screenUv = position.xy / viewportMixFactor.xy;
-    float3 background = blurredBackgroundTexture.SampleLevel(
-        guiSampler, screenUv, 0.0
+    float2 screenUv = position.xy / vViewportMixfactor.xy;
+    float3 background = mixTexture.SampleLevel(
+        sampleSampler, screenUv, 0.0
     ).rgb;
-    background = viewportMixFactor.w * background;
+    background = vViewportMixfactor.w * background;
     return float4(lerp(background, tintedForeground, foreground.a), tint.a);
 }

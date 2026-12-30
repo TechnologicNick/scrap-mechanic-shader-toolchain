@@ -1,6 +1,6 @@
 struct BillboardVaryings
 {
-    float4 position : SV_Position0;
+    float4 position : SV_POSITION0;
     float3 texcoord : TEXCOORD0;
     float alphaScale : TEXCOORD1;
     nointerpolation uint packedColor : COLOR0;

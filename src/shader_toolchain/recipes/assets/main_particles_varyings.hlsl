@@ -1,7 +1,7 @@
 // Technique, cutoff and tangent fit in one flat register in every permutation.
 struct ParticleVaryings
 {
-    float4 position : SV_Position;
+    float4 position : SV_POSITION;
     noperspective centroid float2 screen : TEXCOORD1;
     float2 uv : TEXCOORD2;
     float depth : LINEAR_DEPTH;

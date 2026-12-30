@@ -5,7 +5,7 @@ void mainVS(
     float3 position : POSITION0,
     float4 color : COLOR0,
     float2 textureCoordinates : TEXCOORD0,
-    out float4 clipPosition : SV_Position0,
+    out float4 clipPosition : SV_POSITION0,
     out float4 outputColor : TEXCOORD0,
     out float2 outputTextureCoordinates : TEXCOORD1
 )

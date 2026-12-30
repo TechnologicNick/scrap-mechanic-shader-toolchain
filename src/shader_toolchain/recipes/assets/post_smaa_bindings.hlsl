@@ -1,13 +1,15 @@
 // SM_BINDINGS_BEGIN
+#if VERTEX_SHADER
+#include "include/projection_abi.hlsl"
+#endif
+
 cbuffer cb : register(b0)
 {
     float4 SMAA_RT_METRICS;
     float4 cb_vSubsampleIndices;
 }
 
-#if VERTEX_SHADER
-#include "include/projection_abi.hlsl"
-#elif PIXEL_SHADER
+#if PIXEL_SHADER
 // SMAA's inline functions require both declarations, even when FXC
 // removes the point sampler after selecting the pixel entry point.
 SamplerState PointClampClamp : register(s1);

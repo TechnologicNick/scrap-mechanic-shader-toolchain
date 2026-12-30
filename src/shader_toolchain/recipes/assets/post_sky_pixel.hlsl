@@ -1,5 +1,5 @@
 float4 mainPS(float4 position : SV_Position, float2 uv : UV0,
-              float2 unscaledUv : UNSCALED_UV0) : SV_Target0
+              float2 unscaledUv : UNSCALED_UV0) : SV_TARGET0
 {
     float3 viewRay = SkyViewRay(unscaledUv);
     float3 worldRay = SkyWorldRay(viewRay);

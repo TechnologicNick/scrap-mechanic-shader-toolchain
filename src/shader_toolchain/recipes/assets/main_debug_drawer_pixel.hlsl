@@ -7,7 +7,7 @@ float StripePattern(float2 uv)
 }
 #endif
 
-float4 mainPS(DebugVaryings input) : SV_Target0
+float4 mainPS(DebugVaryings input) : SV_TARGET0
 {
 #if PS_SOLID_COLOR
     return input.color;

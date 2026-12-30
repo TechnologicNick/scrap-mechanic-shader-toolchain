@@ -797,7 +797,7 @@ GEN_REFLECTION_PROBE_PROBES = [
 
 GUI_PROBES = [
     ("background alpha", "SM_SHADER_D85F76B88EAA37D6",
-     "backgroundColor * uncovered", "backgroundColor"),
+     "vBackgroundColor * uncovered", "vBackgroundColor"),
     ("luminance alpha", "SM_SHADER_9F4111E18A975547", "luminanceAlpha.y", "luminanceAlpha.x"),
     ("tint", "SM_SHADER_7344E94EDF2F7237", "return color *", "return color.bgra *"),
     ("vertex color", "SM_SHADER_35B2B407650686F1", "outputColor = color", "outputColor = color.bgra"),
@@ -805,15 +805,15 @@ GUI_PROBES = [
 
 GUI_BLURRY_BACKGROUND_PROBES = [
     ("foreground threshold", "SM_SHADER_1DEFE2DA8EDCE5A5",
-     "foreground.a < viewportMixFactor.z", "foreground.a < 0.0"),
+     "foreground.a < vViewportMixfactor.z", "foreground.a < 0.0"),
     ("screen coordinates", "SM_SHADER_1DEFE2DA8EDCE5A5",
-     "position.xy / viewportMixFactor.xy", "position.yx / viewportMixFactor.xy"),
+     "position.xy / vViewportMixfactor.xy", "position.yx / vViewportMixfactor.xy"),
 ]
 
 GUI_SILHOUETTE_PROBES = [
     ("swapped varyings", "SM_SHADER_F2F3DA293DF0F052",
      "outputTextureCoordinates = textureCoordinates", "outputTextureCoordinates = textureCoordinates.yx"),
-    ("tint blend", "SM_SHADER_F06C5C8C86BFB029", "sampled.a), silhouetteColor.a", "sampled.a), 0.0"),
+    ("tint blend", "SM_SHADER_F06C5C8C86BFB029", "sampled.a), vSilhouetteInput.a", "sampled.a), 0.0"),
 ]
 
 GUI_TEXTURE_3D_PROBES = [
@@ -823,9 +823,9 @@ GUI_TEXTURE_3D_PROBES = [
 
 GUI_TEXTURE_BOX_ARRAY_PROBES = [
     ("array slice", "SM_SHADER_BA3EDD0E9CA27E90",
-     "float3(textureCoordinates, arrayIndex)", "float3(textureCoordinates, 0.0)"),
+     "float3(textureCoordinates, fArrayIndex)", "float3(textureCoordinates, 0.0)"),
     ("sixth array layer", "SM_SHADER_BA3EDD0E9CA27E90",
-     "float3(textureCoordinates, arrayIndex)", "float3(textureCoordinates, min(4.0, arrayIndex))"),
+     "float3(textureCoordinates, fArrayIndex)", "float3(textureCoordinates, min(4.0, fArrayIndex))"),
 ]
 
 POST_BLUR_PROBES = [
