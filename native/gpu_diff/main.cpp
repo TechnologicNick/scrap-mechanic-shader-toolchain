@@ -127,6 +127,7 @@ struct Options {
     std::filesystem::path baseline;
     std::filesystem::path candidate;
     std::filesystem::path failure_dir;
+    std::filesystem::path capture_dir;
     uint32_t width = 64;
     uint32_t height = 64;
     uint32_t dispatch_width = 0;
@@ -417,6 +418,8 @@ Options parse_options(int argc, char** argv) {
             options.fixture = value();
         } else if (name == "--failure-dir") {
             options.failure_dir = std::filesystem::u8path(value());
+        } else if (name == "--capture-dir") {
+            options.capture_dir = std::filesystem::u8path(value());
         } else if (name == "--width") {
             options.width = static_cast<uint32_t>(parse_u64(value()));
         } else if (name == "--height") {
@@ -641,6 +644,10 @@ Options parse_options(int argc, char** argv) {
     }
     if (options.warp && options.driver_defaults) {
         throw std::runtime_error("--driver-defaults only applies to hardware");
+    }
+    if (!options.capture_dir.empty() &&
+        (options.cases != 1 || options.stage != ShaderStage::compute)) {
+        throw std::runtime_error("--capture-dir requires a single compute case");
     }
     if (options.bitwise && (options.absolute_tolerance || options.relative_tolerance ||
                             options.ulp_tolerance)) {
@@ -2024,6 +2031,8 @@ void write_raw(const std::filesystem::path& path, const std::vector<T>& values) 
     stream.write(
         reinterpret_cast<const char*>(values.data()),
         static_cast<std::streamsize>(values.size() * sizeof(T)));
+    stream.close();
+    if (!stream) throw std::runtime_error("could not write readback: " + path.string());
 }
 
 void preserve_failure(
@@ -2313,6 +2322,13 @@ int main(int argc, char** argv) {
             }
             runner.update_constants(index);
             const auto [baseline, candidate] = runner.render_pair(index);
+            if (!options.capture_dir.empty()) {
+                if (!std::filesystem::create_directory(options.capture_dir)) {
+                    throw std::runtime_error("capture directory already exists");
+                }
+                write_raw(options.capture_dir / "baseline.bin", baseline);
+                write_raw(options.capture_dir / "candidate.bin", candidate);
+            }
             const Comparison comparison = compare_outputs(
                 baseline, candidate, options, runner.integer_lanes());
             ++tested_cases;

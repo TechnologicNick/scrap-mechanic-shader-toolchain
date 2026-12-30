@@ -992,6 +992,11 @@ def _invoke_harness(
         command.append("--driver-defaults")
     if bitwise:
         command.append("--bitwise")
+    return run_harness(command)
+
+
+def run_harness(command: list[str]) -> dict[str, Any]:
+    """Run the D3D11 comparison and verify its verdict and strict word count."""
     process = subprocess.run(command, capture_output=True, text=True, check=False)
     if process.returncode not in (0, 2):
         diagnostic = process.stderr.strip() or process.stdout.strip()
@@ -1002,9 +1007,10 @@ def _invoke_harness(
         raise ToolchainError("GPU differential runner returned invalid JSON") from error
     if bool(report.get("passed")) != (process.returncode == 0):
         raise ToolchainError("GPU differential runner result disagrees with exit code")
-    if bitwise and (report.get("bitwise") is not True or report["passed"] != (
-        report["exact_values"] == report["compared_values"]
-    )):
+    if "--bitwise" in command and (
+        report.get("bitwise") is not True or not report.get("compared_values")
+        or report["passed"] != (report.get("exact_values") == report["compared_values"])
+    ):
         raise ToolchainError("GPU differential runner did not enforce bitwise comparison")
     return report
 

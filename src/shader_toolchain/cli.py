@@ -201,6 +201,13 @@ def build_parser() -> argparse.ArgumentParser:
     laws_parser.add_argument("--proof-tree", action="store_true", help="also write the Z3 proof trees")
     laws_parser.add_argument("--cvc5", action="store_true", help="independently solve the lemmas in cvc5")
     laws_parser.add_argument("--timeout-ms", type=int, default=10000, help="per solver check")
+    probe = commands.add_parser(
+        "probe-fp32", help="measure SM5 operand swaps on synthetic D3D11 compute shaders",
+    )
+    probe.add_argument("--device", choices=("hardware", "warp", "both"), default="both")
+    probe.add_argument("--harness", type=Path)
+    probe.add_argument("--evidence", type=Path, help="save shaders, proofs and raw words in a new directory")
+    probe.add_argument("--cvc5", action="store_true", help="also check the conditional proofs with cvc5")
     fuzz_parser = commands.add_parser(
         "gpu-fuzz", help="differentially fuzz exact and semantic shaders on D3D11"
     )
@@ -324,6 +331,14 @@ def main() -> int:
                 diff_dir=args.diff_dir,
             )
             print(json.dumps(summary, indent=2, sort_keys=True))
+            return 0
+        if args.command == "probe-fp32":
+            from .fp_probe import probe_fp32
+
+            result = probe_fp32(
+                evidence=args.evidence, device=args.device, harness=args.harness, cross_check=args.cvc5,
+            )
+            print(json.dumps(result["devices"], indent=2))
             return 0
         if args.command == "prove-fp32":
             from .proof.fp32 import prove_laws

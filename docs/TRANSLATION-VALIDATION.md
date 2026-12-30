@@ -332,6 +332,47 @@ min/max. NaN payloads, contraction choices or different treatment of a
 particular instruction by a driver can matter. A conditional result cannot
 guarantee bit equality on every conforming device.
 
+### Test the assumptions on real devices
+
+```powershell
+.\scripts\build-gpu-harness.ps1
+uv run --extra cvc5 sm-shaders probe-fp32 --device both --cvc5 --evidence build\float-probes
+```
+
+This small [device experiment](../src/shader_toolchain/fp_probe.py) isolates
+a single operand swap in two compute programs. It decodes the compiled
+operands, since FXC can reverse them, checks that the pair differs only in
+that swap, and proves the corresponding conditional theorem. Each program
+echoes its input words and writes the result bits to a `uint4` buffer.
+The harness checks all echoes, reads the result words back and repeats
+differences with the same resources. The generated folder contains HLSL,
+DXBC, SMT-LIB, JSON and the raw captures. `probe-fp32` returns success when
+the measurements complete, including when a device violates a hypothesis.
+
+The 18 inputs include both zeros, signed subnormal extremes, the smallest
+normal magnitudes, ±1, the largest finite magnitudes, both infinities and
+four NaN encodings. Each binary operation covers 324 ordered pairs. MAD
+covers 5,832 triples and swaps only the factors. One run with the Windows
+D3D11 harness gave the following counts of *different output words*.
+
+| Operation | Cases | RTX 5090 | WARP | Differences observed on WARP |
+| --- | ---: | ---: | ---: | --- |
+| add | 324 | 0 | 12 | NaN bits |
+| mul | 324 | 0 | 12 | NaN bits |
+| mad | 5,832 | 0 | 216 | NaN bits |
+| min | 324 | 0 | 62 | 18 zero signs, 32 subnormal vs zero, 12 NaN encodings |
+| max | 324 | 0 | 62 | 18 zero signs, 32 subnormal vs zero, 12 NaN encodings |
+
+For example, the WARP `min` with DXBC operands `0x80000000` and `0x00000000`
+returned +0 and the reverse order returned −0. This rules out universal bit
+symmetry on that device. The result is consistent with the
+[Direct3D 11.3 rules on min/max and denormals](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm).
+The experiment leaves open whether a particular shader can reach such
+inputs and propagate a difference to an output. A clean run on hardware
+only covers the tested instructions and inputs. It does not strengthen a
+proof. For differential tests of actual shaders, `gpu-fuzz --bitwise --prove`
+checks both the saved program pair and its readback words.
+
 ### 6. Check and reproduce the refutations
 
 [Z3](../src/shader_toolchain/proof/solver.py) checks the quantifier-free
