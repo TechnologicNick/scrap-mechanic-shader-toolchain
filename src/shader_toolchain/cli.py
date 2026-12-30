@@ -218,6 +218,10 @@ def build_parser() -> argparse.ArgumentParser:
     fuzz_parser.add_argument("--relative-tolerance", type=float, default=0.0)
     fuzz_parser.add_argument("--ulp-tolerance", type=int, default=0)
     fuzz_parser.add_argument(
+        "--bitwise", action="store_true",
+        help="require identical readback bits including zero signs and NaN payloads",
+    )
+    fuzz_parser.add_argument(
         "--failure-dir", type=Path, default=Path("gpu-fuzz-failure")
     )
     fuzz_parser.add_argument("--harness", type=Path)
@@ -401,6 +405,7 @@ def main() -> int:
                 absolute_tolerance=args.absolute_tolerance,
                 relative_tolerance=args.relative_tolerance,
                 ulp_tolerance=args.ulp_tolerance,
+                bitwise=args.bitwise,
                 failure_dir=args.failure_dir,
                 harness=args.harness,
                 warp=args.warp,

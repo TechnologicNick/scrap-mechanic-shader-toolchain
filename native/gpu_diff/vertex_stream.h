@@ -509,14 +509,13 @@ int run_vertex_cases(const Options& options, const Runner& runner) {
     const auto candidate = stream.program(read_binary(options.candidate));
     SplitMix64 random{options.seed};
     const size_t width = stream.fields.size();
-    uint64_t exact = 0;
+    ComparisonStats total;
+    Comparison failure;
     UINT tested = 0;
     std::string failed, replay;
     size_t failed_case = 0;
     std::vector<bool> integer_lanes;
     for (const auto& field : stream.fields) integer_lanes.push_back(field.integer);
-    double max_error = 0;
-    uint32_t max_ulp = 0;
     while (tested < options.cases) {
         const UINT count = std::min(options.cases - tested, VertexStream::batch_size);
         stream.constants(random, tested / VertexStream::batch_size);
@@ -524,10 +523,10 @@ int run_vertex_cases(const Options& options, const Runner& runner) {
         auto a = stream.draw(baseline, count);
         auto b = stream.draw(candidate, count);
         auto comparison = compare_outputs(a, b, options, integer_lanes);
-        max_error = std::max(max_error, comparison.max_absolute_error);
-        max_ulp = std::max(max_ulp, comparison.max_ulp_error);
-        exact += comparison.exact_values;
+        total.include(comparison);
         if (!comparison.passed) {
+            failure = comparison;
+            failure.worst_index += tested * width;
             failed = stream.fields[comparison.worst_index % width].label;
             failed_case = tested + comparison.worst_index / width;
             const auto again_a = stream.draw(baseline, count);
@@ -564,11 +563,10 @@ int run_vertex_cases(const Options& options, const Runner& runner) {
               << ",\"driver\":\"" << (options.warp ? "warp" : "hardware") << "\""
               << ",\"device_flags\":" << options.device_flags()
               << ",\"seed\":" << options.seed << ",\"requested_cases\":" << options.cases
-              << ",\"tested_cases\":" << tested << ",\"compared_values\":" << tested * width
+              << ",\"tested_cases\":" << tested
               << ",\"components_per_vertex\":" << width
-              << ",\"exact_values\":" << exact << ",\"max_ulp_error\":" << max_ulp
-              << ",\"max_absolute_error\":" << error_number(max_error)
-              << ",\"failed_semantic\":\"" << json_escape(failed) << "\"";
+              << ",\"failed_semantic\":\"" << json_escape(failed) << "\",\n";
+    write_comparison(std::cout, options, total, failure);
     if (!failed.empty()) {
         std::cout << ",\"failed_case\":" << failed_case << ",\"replay\":" << replay;
     }

@@ -913,6 +913,7 @@ def _invoke_harness(
     failure_dir: Path | None,
     warp: bool,
     driver_defaults: bool,
+    bitwise: bool,
     fixture: str,
 ) -> dict[str, Any]:
     command = [
@@ -989,6 +990,8 @@ def _invoke_harness(
         command.append("--warp")
     if driver_defaults:
         command.append("--driver-defaults")
+    if bitwise:
+        command.append("--bitwise")
     process = subprocess.run(command, capture_output=True, text=True, check=False)
     if process.returncode not in (0, 2):
         diagnostic = process.stderr.strip() or process.stdout.strip()
@@ -999,6 +1002,10 @@ def _invoke_harness(
         raise ToolchainError("GPU differential runner returned invalid JSON") from error
     if bool(report.get("passed")) != (process.returncode == 0):
         raise ToolchainError("GPU differential runner result disagrees with exit code")
+    if bitwise and (report.get("bitwise") is not True or report["passed"] != (
+        report["exact_values"] == report["compared_values"]
+    )):
+        raise ToolchainError("GPU differential runner did not enforce bitwise comparison")
     return report
 
 
@@ -1018,6 +1025,7 @@ def fuzz_semantic_shader(
     harness: Path | None = None,
     warp: bool = False,
     driver_defaults: bool = False,
+    bitwise: bool = False,
     verify_corpus: bool = True,
     prove: bool = False,
     source_replacements: dict[str, str] | None = None,
@@ -1033,6 +1041,8 @@ def fuzz_semantic_shader(
         raise ToolchainError("comparison tolerances must be non-negative")
     if ulp_tolerance < 0:
         raise ToolchainError("ULP tolerance must be non-negative")
+    if bitwise and (absolute_tolerance or relative_tolerance or ulp_tolerance):
+        raise ToolchainError("--bitwise requires zero numeric tolerances")
     if verify_corpus:
         verify_output(corpus, verify_hlsl_fingerprints=False)
     if manifest is None:
@@ -1047,13 +1057,10 @@ def fuzz_semantic_shader(
         outputs = ShaderReflector().abi(original_pixel)["outputs"]
         execution = {**execution, **pixel_output_layout(outputs)}
     fixture = str(execution.get("fixture", ""))
-    absolute_tolerance = float(
-        execution.get("absolute_tolerance", absolute_tolerance)
-    )
-    relative_tolerance = float(
-        execution.get("relative_tolerance", relative_tolerance)
-    )
-    ulp_tolerance = int(execution.get("ulp_tolerance", ulp_tolerance))
+    if not bitwise:
+        absolute_tolerance = float(execution.get("absolute_tolerance", absolute_tolerance))
+        relative_tolerance = float(execution.get("relative_tolerance", relative_tolerance))
+        ulp_tolerance = int(execution.get("ulp_tolerance", ulp_tolerance))
     width = int(execution.get("width", width))
     height = int(execution.get("height", height))
     dispatch_width = int(execution.get("dispatch_width", width))
@@ -1273,6 +1280,7 @@ def fuzz_semantic_shader(
             thread_group=thread_group,
             warp=warp,
             driver_defaults=driver_defaults,
+            bitwise=bitwise,
             fixture=fixture,
         )
         control = _invoke_harness(
@@ -1324,6 +1332,7 @@ def fuzz_semantic_shader(
             "thread_group": thread_group,
             "dispatch_width": dispatch_width,
             "dispatch_height": dispatch_height,
+            "bitwise": bitwise,
             "ulp_tolerance": ulp_tolerance,
             "absolute_tolerance": absolute_tolerance,
             "relative_tolerance": relative_tolerance,
@@ -1344,6 +1353,7 @@ def fuzz_semantic_shader(
             "fixture": fixture,
             "texture_slots": [t.slot for t in textures],
             "output": "stream",
+            "bitwise": bitwise,
             "ulp_tolerance": ulp_tolerance,
             "absolute_tolerance": absolute_tolerance,
             "relative_tolerance": relative_tolerance,

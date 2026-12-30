@@ -1,3 +1,33 @@
+struct ComparisonStats {
+    uint64_t compared_values = 0;
+    uint64_t exact_values = 0;
+    uint64_t signed_zero_differences = 0;
+    uint64_t nan_bit_differences = 0;
+    double max_absolute_error = 0.0;
+    double max_relative_error = 0.0;
+    uint32_t max_ulp_error = 0;
+
+    void include(const ComparisonStats& batch) {
+        compared_values += batch.compared_values;
+        exact_values += batch.exact_values;
+        signed_zero_differences += batch.signed_zero_differences;
+        nan_bit_differences += batch.nan_bit_differences;
+        max_absolute_error = std::max(max_absolute_error, batch.max_absolute_error);
+        max_relative_error = std::max(max_relative_error, batch.max_relative_error);
+        max_ulp_error = std::max(max_ulp_error, batch.max_ulp_error);
+    }
+};
+
+struct Comparison : ComparisonStats {
+    bool passed = true;
+    uint64_t differing_values = 0;
+    uint64_t differing_pixels = 0;
+    size_t worst_index = 0;
+    bool worst_integer = false;
+    float worst_baseline = 0.0f;
+    float worst_candidate = 0.0f;
+};
+
 // Readback order is target-major. Each target can have a different number
 // of channels, followed by any structured UAVs in binding order.
 struct OutputLocation {
@@ -120,9 +150,14 @@ Comparison compare_outputs(
         // Stream output and structured buffers can store integer bit patterns
         // that look like NaNs or the two representations of floating zero.
         const bool integer = !integer_lanes.empty() && integer_lanes[index % integer_lanes.size()];
-        if (!integer && std::isnan(first) && std::isnan(second)) {
-            ++result.exact_values;
-            continue;
+        if (!integer) {
+            const auto a = raw_word(first) & 0x7fffffffu;
+            const auto b = raw_word(second) & 0x7fffffffu;
+            if (a == 0 && b == 0) ++result.signed_zero_differences;
+            if (a > 0x7f800000u && b > 0x7f800000u) {
+                ++result.nan_bit_differences;
+                if (!options.bitwise) continue;
+            }
         }
         const double left = integer ? double(raw_word(first)) : double(first);
         const double right = integer ? double(raw_word(second)) : double(second);
@@ -140,7 +175,7 @@ Comparison compare_outputs(
         result.max_absolute_error = std::max(result.max_absolute_error, absolute);
         result.max_relative_error = std::max(result.max_relative_error, relative);
         result.max_ulp_error = std::max(result.max_ulp_error, ulp);
-        if (!integer && finite && (ulp <= options.ulp_tolerance ||
+        if (!options.bitwise && !integer && finite && (ulp <= options.ulp_tolerance ||
             absolute <= options.absolute_tolerance + options.relative_tolerance * scale)) {
             continue;
         }
@@ -193,4 +228,30 @@ std::string readback_number(float value, bool integer = false) {
     std::ostringstream text;
     text << std::setprecision(17) << value;
     return text.str();
+}
+
+// Compare all stages with the same definition of exact, even when numeric
+// tolerances allow a difference. Only the first failing batch is replayed.
+void write_comparison(std::ostream& out, const Options& options,
+                      const ComparisonStats& total, const Comparison& failure) {
+    out << "  \"bitwise\": " << (options.bitwise ? "true" : "false") << ",\n"
+        << "  \"compared_values\": " << total.compared_values << ",\n"
+        << "  \"exact_values\": " << total.exact_values << ",\n"
+        << "  \"signed_zero_differences\": " << total.signed_zero_differences << ",\n"
+        << "  \"nan_bit_differences\": " << total.nan_bit_differences << ",\n"
+        << "  \"max_absolute_error\": " << error_number(total.max_absolute_error) << ",\n"
+        << "  \"max_relative_error\": " << error_number(total.max_relative_error) << ",\n"
+        << "  \"max_ulp_error\": " << total.max_ulp_error;
+    if (failure.passed) return;
+    out << ",\n  \"differing_values\": " << failure.differing_values << ",\n"
+        << (options.stage == ShaderStage::vertex
+            ? "  \"differing_vertices\": " : "  \"differing_pixels\": ")
+        << failure.differing_pixels << ",\n"
+        << "  \"worst_value_index\": " << failure.worst_index << ",\n"
+        << "  \"worst_baseline\": "
+        << readback_number(failure.worst_baseline, failure.worst_integer) << ",\n"
+        << "  \"worst_candidate\": "
+        << readback_number(failure.worst_candidate, failure.worst_integer) << ",\n"
+        << "  \"worst_baseline_bits\": " << raw_word(failure.worst_baseline) << ",\n"
+        << "  \"worst_candidate_bits\": " << raw_word(failure.worst_candidate);
 }

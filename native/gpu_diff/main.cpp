@@ -136,6 +136,7 @@ struct Options {
     double absolute_tolerance = 0.0;
     double relative_tolerance = 0.0;
     uint32_t ulp_tolerance = 0;
+    bool bitwise = false;
     std::vector<TextureBinding> textures = {{0, TextureKind::two_d, 1}};
     std::vector<uint32_t> smooth_texture_slots;
     std::vector<uint32_t> monochrome_texture_slots;
@@ -177,21 +178,6 @@ struct SplitMix64 {
     float unit() {
         return static_cast<float>(next() >> 40) * (1.0f / 16777216.0f);
     }
-};
-
-struct Comparison {
-    bool passed = true;
-    uint64_t compared_values = 0;
-    uint64_t exact_values = 0;
-    uint64_t differing_values = 0;
-    uint64_t differing_pixels = 0;
-    double max_absolute_error = 0.0;
-    double max_relative_error = 0.0;
-    uint32_t max_ulp_error = 0;
-    size_t worst_index = 0;
-    bool worst_integer = false;
-    float worst_baseline = 0.0f;
-    float worst_candidate = 0.0f;
 };
 
 void check(HRESULT result, const char* operation) {
@@ -449,6 +435,8 @@ Options parse_options(int argc, char** argv) {
             options.relative_tolerance = parse_double(value());
         } else if (name == "--ulp-tolerance") {
             options.ulp_tolerance = static_cast<uint32_t>(parse_u64(value()));
+        } else if (name == "--bitwise") {
+            options.bitwise = true;
         } else if (name == "--texture-slot") {
             options.textures = {{
                 static_cast<uint32_t>(parse_u64(value())), TextureKind::two_d, 1}};
@@ -653,6 +641,10 @@ Options parse_options(int argc, char** argv) {
     }
     if (options.warp && options.driver_defaults) {
         throw std::runtime_error("--driver-defaults only applies to hardware");
+    }
+    if (options.bitwise && (options.absolute_tolerance || options.relative_tolerance ||
+                            options.ulp_tolerance)) {
+        throw std::runtime_error("--bitwise requires zero numeric tolerances");
     }
     if ((options.stage == ShaderStage::pixel && options.vertex.empty())
         || options.baseline.empty() || options.candidate.empty()) {
@@ -2084,12 +2076,9 @@ void preserve_failure(
            << "  \"ulp_tolerance\": " << options.ulp_tolerance << ",\n"
            << "  \"output\": \""
            << (options.depth_output ? "depth" : "color") << "\",\n"
-           << "  \"max_absolute_error\": " << error_number(comparison.max_absolute_error) << ",\n"
-           << "  \"max_relative_error\": " << error_number(comparison.max_relative_error) << ",\n"
-           << "  \"max_ulp_error\": " << comparison.max_ulp_error << ",\n"
-           << "  \"replay\": " << replay << ",\n"
-           << "  \"worst_value_index\": " << comparison.worst_index << "\n"
-           << "}\n";
+           << "  \"replay\": " << replay << ",\n";
+    write_comparison(report, options, comparison, comparison);
+    report << "\n}\n";
 }
 
 #include "vertex_stream.h"
@@ -2114,11 +2103,7 @@ int main(int argc, char** argv) {
             structured_inputs.emplace_back(
                 static_cast<size_t>(binding.elements) * binding.stride / 4);
         }
-        uint64_t exact_values = 0;
-        uint64_t compared_values = 0;
-        double max_absolute_error = 0.0;
-        double max_relative_error = 0.0;
-        uint32_t max_ulp_error = 0;
+        ComparisonStats total;
         uint32_t tested_cases = 0;
         bool passed = true;
         std::string failed_pattern;
@@ -2331,13 +2316,7 @@ int main(int argc, char** argv) {
             const Comparison comparison = compare_outputs(
                 baseline, candidate, options, runner.integer_lanes());
             ++tested_cases;
-            exact_values += comparison.exact_values;
-            compared_values += comparison.compared_values;
-            max_absolute_error = std::max(
-                max_absolute_error, comparison.max_absolute_error);
-            max_relative_error = std::max(
-                max_relative_error, comparison.max_relative_error);
-            max_ulp_error = std::max(max_ulp_error, comparison.max_ulp_error);
+            total.include(comparison);
             if (!comparison.passed) {
                 passed = false;
                 failed_pattern = pattern;
@@ -2445,27 +2424,14 @@ int main(int argc, char** argv) {
                   << "  \"structured_output_elements\": "
                   << options.structured_output_elements << ",\n"
                   << "  \"structured_output_stride\": "
-                  << options.structured_output_stride << ",\n"
-                  << "  \"compared_values\": " << compared_values << ",\n"
-                  << "  \"exact_values\": " << exact_values << ",\n"
-                  << "  \"max_absolute_error\": " << error_number(max_absolute_error) << ",\n"
-                  << "  \"max_relative_error\": " << error_number(max_relative_error) << ",\n"
-                  << "  \"max_ulp_error\": " << max_ulp_error;
+                  << options.structured_output_stride << ",\n";
+        write_comparison(std::cout, options, total, failure);
         if (!passed) {
             const auto location = locate_output(options, failure.worst_index);
             std::cout << ",\n"
                       << "  \"failed_case\": " << failed_case << ",\n"
                       << "  \"failed_pattern\": \""
                       << json_escape(failed_pattern) << "\",\n"
-                      << "  \"differing_values\": " << failure.differing_values << ",\n"
-                      << "  \"differing_pixels\": " << failure.differing_pixels << ",\n"
-                      << "  \"worst_value_index\": " << failure.worst_index << ",\n"
-                      << "  \"worst_baseline\": "
-                      << readback_number(failure.worst_baseline, failure.worst_integer) << ",\n"
-                      << "  \"worst_candidate\": "
-                      << readback_number(failure.worst_candidate, failure.worst_integer) << ",\n"
-                      << "  \"worst_baseline_bits\": " << raw_word(failure.worst_baseline) << ",\n"
-                      << "  \"worst_candidate_bits\": " << raw_word(failure.worst_candidate) << ",\n"
                       << "  \"worst_output\": \"" << location.label << "\",\n"
                       << "  \"worst_element\": " << location.element << ",\n"
                       << "  \"replay\": " << replay;

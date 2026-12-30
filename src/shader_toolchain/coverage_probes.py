@@ -69,7 +69,7 @@ def marker_probes(module: str, records: list[dict]) -> Iterator[Probe]:
 
 def check_probes(
     corpus: Path, manifest: dict, cases: int, warp: bool, module: str,
-    edits: Iterable[Probe] = (), *, prove: bool = False,
+    edits: Iterable[Probe] = (), *, prove: bool = False, bitwise: bool = False,
 ) -> list[dict]:
     """Require a passing unmodified shader before accepting any detected edit."""
     records = [s for s in manifest["shaders"] if s["source_name"] == module]
@@ -85,6 +85,7 @@ def check_probes(
         options = dict(
             source_name=module, pixel_selector=selector, cases=cases, warp=warp,
             verify_corpus=False, manifest=manifest, expanded_sources=sources, prove=prove,
+            bitwise=bitwise,
         )
         if selector not in checked:
             original_report = fuzz_semantic_shader(corpus, **options)
@@ -101,6 +102,10 @@ def check_probes(
         comparison = report["comparison"]
         reached = not comparison["passed"]
         replay = comparison.get("replay")
+        if reached and not comparison.get("differing_values"):
+            raise ToolchainError(
+                f"{selector} {label} failed without a difference count. Rebuild the GPU harness."
+            )
         if reached and replay and (
             replay["baseline_changed_values"] or replay["candidate_changed_values"]
             or not replay["pair_differing_values"]
@@ -111,6 +116,7 @@ def check_probes(
             "first_case": comparison.get("failed_case"),
             "max_absolute_error": comparison["max_absolute_error"],
             "differing_values": comparison.get("differing_values", 0),
+            "bitwise": bitwise,
         }
         if prove:
             proof = report["validation"]
@@ -133,6 +139,7 @@ def check_canaries(module: str) -> int:
     parser.add_argument("corpus", type=Path)
     parser.add_argument("--cases", type=int, default=256)
     parser.add_argument("--warp", action="store_true")
+    parser.add_argument("--bitwise", action="store_true")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     verify_output(args.corpus, verify_hlsl_fingerprints=False)
@@ -140,7 +147,7 @@ def check_canaries(module: str) -> int:
     results = [
         {"selector": r["selector"], "branch": r["path"], "reached": r["reached"],
          "differing_values": r["differing_values"]}
-        for r in check_probes(args.corpus, manifest, args.cases, args.warp, module)
+        for r in check_probes(args.corpus, manifest, args.cases, args.warp, module, bitwise=args.bitwise)
     ]
     passed = all(row["reached"] for row in results)
     summary = {"passed": passed, "cases": args.cases, "results": results}

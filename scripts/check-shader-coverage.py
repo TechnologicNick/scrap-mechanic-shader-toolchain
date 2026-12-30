@@ -989,10 +989,11 @@ def vertex_probes(module: str, records: list[dict]):
 
 def check(
     corpus: Path, manifest: dict, cases: int, warp: bool, module: str, *, prove: bool = False,
+    bitwise: bool = False,
 ) -> list[dict]:
     records = [s for s in manifest["shaders"] if s["source_name"] == module]
     edits = [*PROBES[module], *vertex_probes(module, records)]
-    return check_probes(corpus, manifest, cases, warp, module, edits, prove=prove)
+    return check_probes(corpus, manifest, cases, warp, module, edits, prove=prove, bitwise=bitwise)
 
 
 def main() -> int:
@@ -1001,6 +1002,7 @@ def main() -> int:
     parser.add_argument("--cases", type=int, default=64)
     parser.add_argument("--module", choices=PROBES, action="append")
     parser.add_argument("--warp", action="store_true")
+    parser.add_argument("--bitwise", action="store_true", help="require identical readback bits")
     parser.add_argument(
         "--prove", action="store_true",
         help="prove each baseline and fail if the validator accepts a device-observable mutation",
@@ -1011,7 +1013,10 @@ def main() -> int:
     manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
     results = [
         row for module in (args.module or PROBES)
-        for row in check(args.corpus, manifest, args.cases, args.warp, module, prove=args.prove)
+        for row in check(
+            args.corpus, manifest, args.cases, args.warp, module,
+            prove=args.prove, bitwise=args.bitwise,
+        )
     ]
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)

@@ -13,9 +13,9 @@ HARNESS = Path("build/gpu_diff/sm-gpu-diff.exe")
 pytestmark = pytest.mark.skipif(not HARNESS.is_file(), reason="build the D3D11 harness first")
 
 
-def run_failure(
+def run_pair(
     tmp_path: Path, stage: str, original: str, mutation: str, *args: str,
-    width: int = 3, height: int = 3, cases: int = 7,
+    width: int = 3, height: int = 3, cases: int = 7, expect_pass: bool = False,
 ) -> dict:
     assert mutation != original, "The mutation did not match the shader source"
     compiler = D3DCompiler()
@@ -30,12 +30,13 @@ def run_failure(
         ],
         capture_output=True, text=True, check=False,
     )
-    assert process.returncode == 2, process.stderr or process.stdout
+    assert process.returncode == (0 if expect_pass else 2), process.stderr or process.stdout
     report = json.loads(process.stdout)
-    assert not report["passed"]
+    assert report["passed"] == expect_pass
     assert report["driver"] == "warp" and report["device_flags"] == 0
-    assert report["replay"]["baseline_changed_values"] == 0
-    assert report["replay"]["candidate_changed_values"] == 0
+    if not expect_pass:
+        assert report["replay"]["baseline_changed_values"] == 0
+        assert report["replay"]["candidate_changed_values"] == 0
     return report
 
 
@@ -59,7 +60,7 @@ void main(out float4 color : SV_Target0, out float2 normal : SV_Target1, out flo
     z = 1;
 }
 """
-    result = run_failure(
+    result = run_pair(
         tmp_path, "pixel", shader, shader.replace("z = 1", "z = 2"),
         "--vertex", str(vertex), "--output-targets", "3", "--output-target-components", "4,2,1",
         "--failure-dir", str(tmp_path / "failure"),
@@ -74,7 +75,7 @@ void main(out float4 color : SV_Target0, out float2 normal : SV_Target1, out flo
 
 def test_replay_keeps_the_physical_index_of_a_sparse_target(tmp_path: Path) -> None:
     shader = "float2 main() : SV_Target1 { return float2(0, 1); }"
-    result = run_failure(
+    result = run_pair(
         tmp_path, "pixel", shader, shader.replace("(0, 1)", "(0, 2)"),
         "--vertex", str(triangle(tmp_path)), "--output-targets", "2",
         "--output-target-components", "0,2",
@@ -87,7 +88,7 @@ def test_replay_keeps_the_physical_index_of_a_sparse_target(tmp_path: Path) -> N
 
 def test_paired_depth_draws_measure_discard_coverage(tmp_path: Path) -> None:
     shader = "void main(float4 p : SV_Position) { if (p.x < 1) discard; }"
-    result = run_failure(
+    result = run_pair(
         tmp_path, "pixel", shader, shader.replace("< 1", "< 2"),
         "--vertex", str(triangle(tmp_path)), "--output", "depth",
     )
@@ -104,7 +105,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     data[id.y * 3 + id.x] += 1;
 }
 """
-    result = run_failure(
+    result = run_pair(
         tmp_path, "compute", shader, shader.replace("+= 1", "+= 2"),
         "--output-components", "1", "--texture-outputs", "0",
         "--structured-outputs", "0:9:4", "--thread-group", "1,1,1",
@@ -132,7 +133,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     records[i].pair[1].mask = MASK;
 }
 """
-    result = run_failure(
+    result = run_pair(
         tmp_path, "compute", shader.replace("MASK", f"{before}u"),
         shader.replace("MASK", f"{after}u").replace("0.5", "0.625"),
         "--output-components", "1", "--structured-outputs", "2:9:24",
@@ -156,11 +157,64 @@ void main(float3 p : POSITION, out float4 clip : SV_Position, out uint data : DA
     data = 0x7fc00001u;
 }
 """
-    result = run_failure(tmp_path, "vertex", shader, shader.replace("01u", "02u"))
+    result = run_pair(tmp_path, "vertex", shader, shader.replace("01u", "02u"))
     assert result["failed_semantic"].upper() == "DATA0.X"
     assert result["failed_case"] == 0
     assert result["replay"]["pair_differing_values"] == 7
     assert result["exact_values"] == 28
+    assert result["differing_values"] == result["differing_vertices"] == 7
+    assert result["worst_baseline_bits"] == result["worst_baseline"] == 0x7FC00001
+    assert result["worst_candidate_bits"] == result["worst_candidate"] == 0x7FC00002
+    assert result["nan_bit_differences"] == result["signed_zero_differences"] == 0
+
+
+@pytest.mark.parametrize("stage", ["vertex", "pixel", "compute"])
+@pytest.mark.parametrize(("a", "b", "counter"), [
+    (0x00000000, 0x80000000, "signed_zero_differences"),
+    (0x7FC00001, 0x7FC00002, "nan_bit_differences"),
+])
+def test_numeric_equality_and_bitwise_equality(
+    tmp_path: Path, stage: str, a: int, b: int, counter: str,
+) -> None:
+    if stage == "vertex":
+        shader = """
+void main(float3 p : POSITION, out float4 clip : SV_Position, out float data : DATA) {
+    clip = float4(p, 1);
+    data = asfloat(WORD);
+}
+"""
+        flags = []
+    elif stage == "pixel":
+        shader = "float main(float4 p : SV_Position) : SV_Target { return asfloat(WORD); }"
+        flags = ["--vertex", str(triangle(tmp_path)), "--output-components", "1"]
+    else:
+        shader = """
+RWStructuredBuffer<float> data : register(u0);
+[numthreads(1, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    data[id.y * 3 + id.x] = asfloat(WORD);
+}
+"""
+        flags = ["--texture-outputs", "0", "--structured-outputs", "0:9:4",
+                 "--output-components", "1", "--thread-group", "1,1,1"]
+    # FXC folds a literal asfloat(0x80000000u) to +0. Produce the sign
+    # dynamically so that the two shaders write opposite zeros on every lane.
+    def variant(word: int) -> str:
+        index = "id.x" if stage == "compute" else "p.x"
+        value = f"{word >> 31}u << ({index} > 1000 ? 30u : 31u)" if a == 0 else f"{word}u"
+        return shader.replace("WORD", value)
+
+    args = (tmp_path, stage, variant(a), variant(b))
+    normal = run_pair(*args, *flags, expect_pass=True)
+    assert not normal["bitwise"]
+    assert normal[counter] == normal["compared_values"] - normal["exact_values"]
+    assert normal[counter] == (7 if stage == "vertex" else 7 * 9)
+
+    failed = run_pair(*args, *flags, "--bitwise")
+    assert failed["bitwise"]
+    assert failed[counter] == failed["differing_values"] == (7 if stage == "vertex" else 9)
+    assert failed["replay"]["pair_differing_values"] == failed[counter]
+    assert {failed["worst_baseline_bits"], failed["worst_candidate_bits"]} == {a, b}
 
 
 def test_fullscreen_vertex_ids_repeat_per_triangle_and_capture_the_tail(tmp_path: Path) -> None:
@@ -172,11 +226,13 @@ void main(uint id : SV_VertexID, out float4 clip : SV_Position, out float2 uv : 
 """
     # Only the last corner differs. Seven vertices cover two whole triangles
     # and the first corner of a third, all without an input buffer.
-    result = run_failure(
+    result = run_pair(
         tmp_path, "vertex", shader, shader.replace("float2(0.0, -1.0)", "float2(0.0, 2.0)"),
     )
     assert result["failed_semantic"].upper() == "UV0.Y"
     assert result["failed_case"] == 2
+    assert result["worst_value_index"] == 2 * result["components_per_vertex"] + 5
+    assert result["differing_vertices"] == result["differing_values"] == 2
     assert result["replay"]["pair_differing_values"] == 2
     assert result["exact_values"] == 40
 
@@ -192,7 +248,7 @@ void main(uint id : SV_VertexID, out float4 clip : SV_Position, out float2 uv : 
     vertex = tmp_path / "vertex.dxbc"
     vertex.write_bytes(D3DCompiler().compile(source, "main", "vs_5_0"))
     shader = asset("copy_depth_rect_to_color_pixel.hlsl").replace("mainPS(", "main(")
-    result = run_failure(
+    result = run_pair(
         tmp_path, "pixel", shader, shader.replace(f"cb_rect.{field}", f"cb_rect.{splat}"),
         "--vertex", str(vertex), "--constant-buffers", "0:rect", "--output-components", "1",
         width=19, height=13, cases=24,
@@ -210,7 +266,7 @@ float main() : SV_Target0 {
 }
 """
     failure = tmp_path / "failure"
-    result = run_failure(
+    result = run_pair(
         tmp_path, "pixel", shader, shader.replace("+ h;", "+ h + 1;"),
         "--textures", "3:2d:3:1:12x8,7:2darray:1:2:5x6,2:2d",
         "--vertex", str(triangle(tmp_path)), "--output-components", "1",

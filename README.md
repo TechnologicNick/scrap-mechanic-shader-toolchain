@@ -192,10 +192,12 @@ recovered `b5`, `t0`, and `s6` bindings. Cases include flat colors, horizontal,
 vertical and diagonal edges, a checkerboard, a single-pixel impulse, gradients,
 uniform random colors, HDR values, and noisy gradients.
 
-Comparison is bit-exact by default. Explicit absolute and relative tolerances
-are available for shaders where equivalent compiler transformations introduce
-rounding differences. Every run first compares the baseline shader against
-itself at zero tolerance. On failure, `gpu-fuzz-failure/` receives the input,
+Use `--bitwise` to require identical readback words, including signed zeros and
+NaN payloads, across all shader stages. Numeric mode treats both zeros as
+equal and accepts pairs of NaNs. It also supports absolute, relative and
+ULP tolerances. The JSON field `exact_values` always counts identical words.
+Every run first compares the baseline shader against itself at zero tolerance.
+On failure, `gpu-fuzz-failure/` receives the input,
 both outputs, all three DXBC programs, expanded candidate HLSL, and JSON needed
 to reproduce and inspect the case. `--warp` selects Microsoft's software D3D11
 rasterizer for a driver-independent secondary run.
@@ -281,8 +283,8 @@ explicit far-depth cases. Run both the bit-exact campaign and its path canaries:
 
 ```powershell
 uv run python scripts/fuzz-module-batch.py .\output ssgi_cascade `
-  --count 4 --cases 256
-uv run python scripts/check-ssgi-cascade-coverage.py .\output --cases 256
+  --count 4 --cases 256 --bitwise
+uv run python scripts/check-ssgi-cascade-coverage.py .\output --cases 256 --bitwise
 ```
 
 The adjacent `rebuilt-shaders.sbc.build.json` classifies every selector. Edited

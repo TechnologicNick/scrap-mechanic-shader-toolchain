@@ -73,6 +73,7 @@ def test_mutation_campaign_checks_the_proof_against_the_device(monkeypatch, tmp_
             "comparison": {
                 "passed": not source_replacements, "tested_cases": 3,
                 "max_absolute_error": 1 if source_replacements else 0,
+                "differing_values": 1 if source_replacements else 0,
             },
             "validation": mutant if source_replacements else baseline,
         }

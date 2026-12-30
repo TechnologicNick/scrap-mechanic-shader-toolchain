@@ -1,10 +1,16 @@
 import pytest
 
 from shader_toolchain.gpu_fuzz import (
-    select_compute_shader, select_fuzz_shader, select_shader_pair, structured_buffers_argument,
-    texture_inputs,
+    fuzz_semantic_shader, select_compute_shader, select_fuzz_shader, select_shader_pair,
+    structured_buffers_argument, texture_inputs,
 )
 from shader_toolchain.reconstruct import ToolchainError
+
+
+@pytest.mark.parametrize("field", ["absolute_tolerance", "relative_tolerance", "ulp_tolerance"])
+def test_bitwise_mode_rejects_numeric_tolerances(tmp_path, field):
+    with pytest.raises(ToolchainError, match="zero numeric tolerances"):
+        fuzz_semantic_shader(tmp_path, bitwise=True, **{field: 1})
 
 
 def manifest_with_fxaa() -> dict:

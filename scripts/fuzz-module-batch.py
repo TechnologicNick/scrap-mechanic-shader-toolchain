@@ -28,6 +28,7 @@ def main() -> int:
     parser.add_argument("--seed", type=lambda value: int(value, 0), default=0x534D465841413031)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
+    parser.add_argument("--bitwise", action="store_true", help="require identical readback bits")
     add_source_options(parser)
     device = parser.add_mutually_exclusive_group()
     device.add_argument("--warp", action="store_true")
@@ -67,7 +68,7 @@ def main() -> int:
                 report = fuzz_semantic_shader(
                     args.corpus, source_name=name, pixel_selector=shader["selector"],
                     cases=args.cases, seed=args.seed, warp=args.warp, verify_corpus=False,
-                    driver_defaults=args.driver_defaults,
+                    driver_defaults=args.driver_defaults, bitwise=args.bitwise,
                     manifest=manifest, expanded_sources=sources,
                 )
                 if report["baseline_dxbc_sha256"] != shader["dxbc_sha256"]:

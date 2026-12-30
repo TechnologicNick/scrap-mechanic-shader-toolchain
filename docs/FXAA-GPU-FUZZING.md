@@ -20,8 +20,10 @@ Both runs use:
 - `cb_vUvLimit` at the final texel center.
 
 The native runner reads both render targets back and compares every component.
-NaNs compare equal to NaNs; current generators otherwise use finite values.
-Zero absolute and relative tolerance requires identical IEEE-754 bits.
+Numeric comparison at zero tolerance accepts opposite signs of zero and
+pairs of NaNs. Use `--bitwise` to require identical IEEE-754 words even in
+those cases. It disables fixture tolerances and applies to the control,
+candidate and replay. Integer fields always compare as raw words.
 
 ## Validated campaign
 
@@ -39,13 +41,14 @@ Hardware adapter: NVIDIA GeForce RTX 5090, D3D feature level 11_1.
 
 | Size | Cases | Seed | Components | Result |
 | ---: | ---: | ---: | ---: | :--- |
-| 64×64 | 256 | `0x534D465841413031` | 4,194,304 | bit-exact |
-| 31×17 | 128 | `0x1` | 269,824 | bit-exact |
-| 127×71 | 128 | `0xDEADBEEF` | 4,616,704 | bit-exact |
+| 64×64 | 256 | `0x534D465841413031` | 4,194,304 | zero tolerance |
+| 31×17 | 128 | `0x1` | 269,824 | zero tolerance |
+| 127×71 | 128 | `0xDEADBEEF` | 4,616,704 | zero tolerance |
 
-The hardware total is 512 generated images and 9,080,832 exactly equal output
+The hardware total is 512 generated images and 9,080,832 matching output
 components. A separate Microsoft WARP run tested 64 cases at 64×64, adding
-1,048,576 bit-exact component comparisons.
+1,048,576 comparisons. These runs predate the separate counters for zero
+signs and NaN bits.
 
 The primary campaign can be repeated with:
 
