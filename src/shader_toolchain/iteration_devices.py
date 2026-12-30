@@ -62,7 +62,7 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
                         row["original_sha256"], row["rebuilt_sha256"], shader["defines"],
                         shader.get("semantic_execution"), vertex and vertex["dxbc_sha256"])
             # Unknown driver version cannot authorize any cross-run reuse.
-            reusable = not info["id"].endswith("-0")
+            reusable = store is not None and not info["id"].endswith("-0")
             result = store.read("device", token) if reusable else None
             hit = result is not None
             if not hit:

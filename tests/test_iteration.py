@@ -173,3 +173,36 @@ def test_inactive_edits_preserve_specialization(demo, tmp_path):
     assert changed["summary"]["work"]["compiled"] == 1
     assert changed["summary"]["unresolved"] == 1
     assert changed["summary"]["statuses"] == prove_corpus(demo, jobs=1)["summary"]["statuses"]
+
+
+def test_release_is_fresh_and_requires_both_devices(demo, tmp_path, monkeypatch):
+    import shutil
+    from shader_toolchain import release
+    from shader_toolchain.cli import build_parser
+
+    if not shutil.which("node"):
+        pytest.skip("the release checker runs in Node")
+    pytest.importorskip("cvc5")
+    target = tmp_path / "release"
+    args = build_parser().parse_args(["check", "demo", "--release", str(target),
+                                     "--corpus", str(demo), "-j", "1"])
+    args.quick = 1
+    with pytest.raises(ToolchainError, match="complete corpus modules"):
+        release.release(args)
+    args.quick = None
+    monkeypatch.setattr(release, "test_devices", lambda *args: {"executed": 2})
+    with pytest.raises(ToolchainError, match="device comparisons"):
+        release.release(args)
+    assert not target.exists()
+
+    def devices(store, corpus, manifest, rows, versions, device, *rest):
+        assert store is None and device == "both"
+        for row in rows:
+            row["devices"] = {}
+        return {"executed": 2 * len(rows)}
+
+    monkeypatch.setattr(release, "test_devices", devices)
+    assert release.release(args) == 0
+    assert (target / "release.json").is_file()
+    assert (target / "sources.zip").is_file()
+    assert (target / "library/index.html").is_file()

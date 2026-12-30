@@ -42,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--report", type=Path, help="write a new development report")
     check.add_argument("--quick", type=int, nargs="?", const=12, metavar="N",
                        help="sample N permutations per module plus prior failures (default 12)")
+    check.add_argument("--release", type=Path, metavar="DIR",
+                       help="fresh whole-module checks, both devices, viewer and HLSL ZIP")
     check.add_argument("--strict", action="store_true", help="require cvc5 as a second solver")
     check.add_argument("--ordered-only", action="store_true", help="reject floating-point swaps")
     check.add_argument("--timeout-ms", type=int, default=5000)
@@ -281,6 +283,9 @@ def main() -> int:
             from .iteration import run
 
             try:
+                if args.release:
+                    from .release import release
+                    return release(args)
                 return run(args)
             except KeyboardInterrupt:
                 return 130

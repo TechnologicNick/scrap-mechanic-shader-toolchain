@@ -1,0 +1,87 @@
+"""Fresh release checks that never read development artifacts."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+
+from .artifacts import digest
+from .export import archive_sources, export_library
+from .iteration_devices import test_devices
+from .publish import publish_new
+from .reconstruct import ToolchainError, output_digest
+
+
+def release(args):
+    """Package only the exact, complete module selection checked in this run."""
+    if any((args.quick is not None, args.selector, args.preview, args.watch, args.shared,
+            args.assets_ref, args.ordered_only, args.report, args.device)):
+        raise ToolchainError("--release takes complete corpus modules and runs both devices")
+    if args.timeout_ms != 5000:
+        raise ToolchainError("--release uses the viewer's standard solver timeout")
+    if args.jobs < 1 or args.cases < 1:
+        raise ToolchainError("jobs and cases must be positive")
+    corpus = args.corpus.resolve()
+    target = args.release.resolve()
+    if args.release.is_symlink() or target.exists() or target.is_relative_to(corpus):
+        raise ToolchainError("release needs a new directory outside the corpus")
+    node = shutil.which("node")
+    if not node:
+        raise ToolchainError("--release requires Node.js for the independent DXBC checker")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    manifest = json.loads((corpus / "manifest.json").read_bytes())
+    original = output_digest(corpus / "semantic")
+    selected = [s for s in manifest["shaders"]
+                if not args.modules or s["source_name"] in args.modules]
+    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
+        root = Path(temp) / "release"
+        viewer = root / "library"
+        print("Compiling and checking the exported HLSL with both solvers", flush=True)
+        export_library(corpus, viewer, modules=args.modules, viewer=True,
+                       jobs=args.jobs, cross_check=True, fp32=True)
+        report = json.loads((viewer / "proofs.json").read_bytes())
+        rows = report["shaders"]
+        if (len(rows) != len(selected)
+                or {s["selector"] for s in selected} != {s["selector"] for s in rows}
+                or report["summary"]["fp32"]["conditional_remaining"]
+                or report["summary"]["unresolved"]):
+            raise ToolchainError("missing or unresolved shaders in release")
+        independent = subprocess.run(
+            [node, str(Path(__file__).parent / "reader/check-library.js"), str(viewer)],
+            capture_output=True, text=True, check=False,
+        )
+        if independent.returncode:
+            raise ToolchainError("independent check failed: " + independent.stderr[:1000])
+        checked = json.loads(independent.stdout)
+        if checked["open"] or checked["snapshots"] != len(rows):
+            raise ToolchainError("independent checker left open obligations")
+        print(f"Testing {len(rows)} shaders on hardware and WARP", flush=True)
+        devices = test_devices(None, corpus, manifest, rows, None, "both", args.cases,
+                               None, viewer, None)
+        if devices.get("failed") or devices.get("executed") != 2 * len(rows):
+            raise ToolchainError("incomplete or failed release device comparisons")
+        archive = archive_sources(corpus, root / "sources.zip", modules=args.modules, standalone=True)
+        with zipfile.ZipFile(root / "sources.zip") as packed:
+            index = json.loads((viewer / "index.json").read_bytes())
+            for row in index["shaders"]:
+                for path in (row["source"], row["bindings"], *row["libraries"]):
+                    if packed.read("standalone/" + path) != (viewer / path).read_bytes():
+                        raise ToolchainError(f"{path} differs from the validated viewer")
+        if original != output_digest(corpus / "semantic") or manifest != json.loads(
+            (corpus / "manifest.json").read_bytes()
+        ):
+            raise ToolchainError("corpus inputs changed during release")
+        summary = {
+            "variants": len(rows), "statuses": report["summary"]["statuses"],
+            "independent": checked, "devices": devices, "sources_sha256": archive["sha256"],
+            "proofs_sha256": digest((viewer / "proofs.json").read_bytes()),
+        }
+        (root / "release.json").write_text(json.dumps({
+            "summary": summary, "comparisons": {r["selector"]: r["devices"] for r in rows},
+        }, indent=2) + "\n", encoding="utf-8")
+        publish_new(root, target)
+    print(json.dumps(summary, indent=2))
+    return 0
