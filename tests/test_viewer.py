@@ -85,6 +85,10 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
         assert base64.b64decode(item["rebuilt"]["binary"]) == compiler.compile_variant(item["input"], row)
         assert item["query"] == ""
         sources = [[data["lines"][line] for line in file] for file in data["code"][row["selector"]]]
+        assert item["sourceMap"]["points"]
+        for offset, file, line, *_ in item["sourceMap"]["points"]:
+            assert offset in item["rebuilt"]["offsets"]
+            assert sources[file][line - 1].strip()
         for k, lines in zip(("source", "bindings"), sources):
             assert lines == (dest / row[k]).read_text().splitlines()
         assert sources[-2][0] == ("vs_5_0" if row["stage"] == "vertex" else "ps_5_0")

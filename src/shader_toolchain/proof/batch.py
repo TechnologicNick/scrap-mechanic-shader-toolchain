@@ -34,6 +34,9 @@ class Source:
     shader: dict
     original: bytes
     hlsl: str
+    # Only viewer exports request location probes. Their file order is the
+    # tab order, separate from the expanded HLSL used for verification.
+    files: dict[str, str] | None = None
 
     @classmethod
     def read(cls, corpus: Path, record: dict, hlsl: str) -> Source:
@@ -54,6 +57,7 @@ class Comparison:
     source: Source
     rebuilt: bytes | None
     evidence: Evidence
+    locations: dict | None = None
 
     def write(self, root: Path) -> None:
         directory = root / self.source.shader["selector"].removeprefix("SM_SHADER_")
@@ -80,7 +84,7 @@ def _native() -> tuple[D3DCompiler, ShaderReflector]:
     return D3DCompiler(), ShaderReflector()
 
 
-def _check(source: Source, options: dict) -> tuple[bytes | None, Evidence]:
+def _check(source: Source, options: dict) -> tuple[bytes | None, Evidence, dict | None]:
     compiler, reflector = _native()
     shader = source.shader
     try:
@@ -102,7 +106,14 @@ def _check(source: Source, options: dict) -> tuple[bytes | None, Evidence]:
     })
     if evidence.proof:
         evidence.record["proof_sha256"] = hashlib.sha256(evidence.proof.encode()).hexdigest()
-    return rebuilt, evidence
+    locations = None
+    if source.files and rebuilt:
+        # Run expensive /Zi instrumentation in the same bounded worker pool
+        # after validating the release bytes. It never feeds the prover.
+        from ..source_map import source_map
+
+        locations = source_map(compiler, shader, source.hlsl, rebuilt, source.files)
+    return rebuilt, evidence, locations
 
 
 def comparisons(

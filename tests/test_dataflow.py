@@ -407,12 +407,12 @@ def test_compile_policy_honors_recovered_skip_optimization() -> None:
     record = {"stage": "vertex", "entry_point": "mainVS", "defines": ["VS_SKIP_OPTIMIZATION"]}
     D3DCompiler.compile_variant(compiler, "source", record)
     compiler.compile.assert_called_once_with(
-        "source", "mainVS", "vs_5_0", skip_optimization=True, release=True
+        "source", "mainVS", "vs_5_0", skip_optimization=True, release=True, debug=False
     )
     record.update(stage="pixel", entry_point="mainPS")
     D3DCompiler.compile_variant(compiler, "source", record)
     compiler.compile.assert_called_with(
-        "source", "mainPS", "ps_5_0", skip_optimization=False, release=True
+        "source", "mainPS", "ps_5_0", skip_optimization=False, release=True, debug=False
     )
 
 

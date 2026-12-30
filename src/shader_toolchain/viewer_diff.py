@@ -21,8 +21,12 @@ from .sbc import D3DCompiler
 
 def exported_source(corpus: Path, root: Path, shader: dict, row: dict) -> Source:
     file = root / row["source"]
-    hlsl = resolve_local_includes(file.read_text(encoding="utf-8"), file, root)
-    return Source.read(corpus, shader, hlsl)
+    paths = [row["source"], row["bindings"], *row["libraries"]]
+    files = {p: (root / p).read_text(encoding="utf-8") for p in paths}
+    hlsl = resolve_local_includes(files[row["source"]], file, root)
+    source = Source.read(corpus, shader, hlsl)
+    source.files = files
+    return source
 
 
 def _instructions(assembly: str) -> list[str]:
@@ -79,6 +83,8 @@ def diff_payload(item: Comparison, compiler: D3DCompiler, original_assembly: str
         "original": _side(item.source.original, compiler, original_assembly),
         "rebuilt": _side(item.rebuilt, compiler) if item.rebuilt is not None else None,
     }
+    if item.locations:
+        data["sourceMap"] = item.locations
     if item.evidence.witness:
         data["witness"] = item.evidence.witness
     # Keep index.html fast even for a 4,500-instruction program. Load and

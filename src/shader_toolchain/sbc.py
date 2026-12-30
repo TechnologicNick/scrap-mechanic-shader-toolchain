@@ -307,10 +307,14 @@ class D3DCompiler:
                     self._release(blob)
         return output
 
-    def to_assembly(self, bytecode: bytes, *, hex_literals: bool = False) -> bytes:
+    def to_assembly(
+        self, bytecode: bytes, *, hex_literals: bool = False, offsets: bool = False,
+    ) -> bytes:
         # D3D_DISASM_PRINT_HEX_LITERALS preserves all 32 bits for data-flow
         # analysis. Keep the usual decimal listings for human-readable diffs.
         flags = 0x80 if hex_literals else 0
+        if offsets:
+            flags |= 0x20  # D3D_DISASM_ENABLE_INSTRUCTION_OFFSET (bytes)
         source = ctypes.create_string_buffer(bytecode)
         blob = ctypes.c_void_p()
         with _DISASSEMBLY_LOCK:
@@ -322,23 +326,27 @@ class D3DCompiler:
         finally:
             self._release(blob.value)
 
-    def compile_variant(self, source: str, shader: dict[str, Any]) -> bytes:
+    def compile_variant(
+        self, source: str, shader: dict[str, Any], *, debug: bool = False,
+    ) -> bytes:
         """Use the same compile policy for recipes, builds and execution tests."""
         stage = shader["stage"]
         return self.compile(
             source, shader["entry_point"], PROFILES[stage],
-            skip_optimization=skip_variant_optimization(shader), release=True,
+            skip_optimization=skip_variant_optimization(shader), release=True, debug=debug,
         )
 
     def compile(
         self, source: str, entry_point: str, profile: str, *,
-        skip_optimization: bool = False, release: bool = False,
+        skip_optimization: bool = False, release: bool = False, debug: bool = False,
     ) -> bytes:
         encoded = source.encode("utf-8")
         source_buffer = ctypes.create_string_buffer(encoded)
         bytecode = ctypes.c_void_p()
         errors = ctypes.c_void_p()
         flags = 1 << 11  # D3DCOMPILE_ENABLE_STRICTNESS
+        if debug:
+            flags |= 1  # D3DCOMPILE_DEBUG. Separate source location probe only.
         if skip_optimization:
             flags |= 1 << 2
         if release:

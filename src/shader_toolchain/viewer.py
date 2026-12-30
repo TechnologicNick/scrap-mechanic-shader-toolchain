@@ -184,9 +184,9 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
             assembly = listing.splitlines()
             first = next((i for i, line in enumerate(assembly)
                           if line.strip() and not line.startswith("//")), len(assembly))
-            paths = [row["source"], row["bindings"], *row["libraries"]]
+            assert item.source.files is not None
             module.code[selector] = [
-                *(module.text((root / p).read_text(encoding="utf-8")) for p in paths),
+                *(module.text(source) for source in item.source.files.values()),
                 module.text("\n".join(assembly[first:])),
                 module.text("\n".join(assembly[:first]).rstrip()),
             ]
