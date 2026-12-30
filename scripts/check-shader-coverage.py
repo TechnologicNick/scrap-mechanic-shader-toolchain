@@ -152,6 +152,8 @@ SLANT_PROBES = [
      "float extension = border * cosTheta + border;", "float extension = border;"),
     ("slant stretch", "SM_SHADER_71699A318FA36807",
      "cell.y * scale.x", "cell.y"),
+    ("slant side orientation", "SM_SHADER_71699A318FA36807",
+     "face == 3 ? cell.z : -cell.z", "face == 3 ? -cell.z : cell.z"),
     ("slant tangent", "SM_SHADER_96E3074C8BD7C583",
      "size.y >= size.z ? -tangent : tangent", "tangent"),
     ("grid offset", "SM_SHADER_71699A318FA36807",

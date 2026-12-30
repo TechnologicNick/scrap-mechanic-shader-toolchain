@@ -394,9 +394,10 @@ struct VertexStream {
                     if (dest[0] + dest[1] == 5) dest[1] = (dest[1] + 1) % 6;
                     dest[2] = (i + batch) & 1;
                 } else if (slant && name == "INDICES") {
-                    // Exercise the sloped face for all 8 x 8 choices in one
-                    // batch. Other batches rotate through each flat side.
-                    dest[0] = batch % 3 == 0 ? 8u : (i + batch) % 4;
+                    // A single batch must reach both the slope and all four
+                    // sides. Five batches cover every face at every Y/Z size.
+                    const UINT face = (i + batch) % 5;
+                    dest[0] = face == 0 ? 8u : face - 1;
                     dest[1] = dest[0] == 2 || dest[0] == 3 ? 5 : 3;
                 } else if (name == "TEXTURE_INDEX_SIZE_XYZ") {
                     dest[0] = ((1 + bits() % 8) << 24) | (sizeY << 16) | (sizeZ << 8) | (i % 6);
