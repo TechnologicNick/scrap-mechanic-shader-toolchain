@@ -67,8 +67,6 @@ class SharedLibrary:
             if name in names and shader.get("semantic_hlsl_path"):
                 grouped.setdefault(name, []).append(shader)
                 self.rows[shader["selector"]] = shader
-        if unknown := names - grouped.keys():
-            raise ToolchainError(f"unknown shared HLSL modules: {', '.join(sorted(unknown))}")
         self.modules: dict[str, SharedModule] = {}
         files: dict[str, str] = {}
         for name in sorted(grouped):
@@ -77,6 +75,10 @@ class SharedLibrary:
                 if files.setdefault(relative, source) != source:
                     raise ToolchainError(f"shared file changed while loading: {relative}")
             self.modules[name] = module
+        # A header may live beside its including module. Only treat a
+        # top-level file as an unknown module if no known module reaches it.
+        if unknown := {name for name in names - grouped.keys() if f"{name}.hlsl" not in files}:
+            raise ToolchainError(f"unknown shared HLSL modules: {', '.join(sorted(unknown))}")
         self._grouped = grouped
 
     def __contains__(self, selector: str) -> bool:
