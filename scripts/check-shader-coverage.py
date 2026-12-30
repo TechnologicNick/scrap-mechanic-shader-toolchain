@@ -114,6 +114,10 @@ ASSET_PROBES = [
      "screen.z < refractedZ ? screen.xy : refracted", "screen.xy"),
     ("water behind glass", "SM_SHADER_03E7C2D68FD32A61",
      "color *= 0.5;", "color *= 1.0;"),
+    ("opaque glass occlusion", "SM_SHADER_7DC340DC360A9F73",
+     "surface.albedo *= occlusion;", "surface.albedo *= 0.0;"),
+    ("glass light grid", "SM_SHADER_95B1938C3DDC4539",
+     "viewDepth < cb_cluster.fClusterMaxFarTotal", "false"),
 ]
 
 BLOCK_PROBES = [

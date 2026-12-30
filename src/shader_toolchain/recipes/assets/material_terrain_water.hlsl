@@ -79,8 +79,9 @@ WaterLighting LightWater(MaterialVaryings input, WaterView eye, float3 normal)
     surface.gloss = gloss;
     MaterialLighting lights = (MaterialLighting)0;
     lights.strongest = light.irradiance;
-    float3 probe;
-    AccumulateClusterLights(input, surface, eye.toEye, eye.depth, eye.normalizedDepth, lights, probe);
+    float3 probe = 0.0;
+    if (InLightGrid(eye.depth))
+        probe = AccumulateClusterLights(input, surface, eye.toEye, eye.depth, eye.normalizedDepth, lights);
 #if PS_REFLECTION_MULTI
     light.reflection = probe * light.fresnel;
 #endif

@@ -130,44 +130,50 @@ void SpotLights(MaterialCluster cluster, MaterialSurface surface, LightReceiver 
     }
 }
 
+// Outside the grid the surface keeps its sunlight and has no local probe.
+bool InLightGrid(float viewDepth)
+{
+    return viewDepth < cb_cluster.fClusterMaxFarTotal;
+}
+
 // Reflections use the same voxel as the local lights. The caller applies
 // its material's specular response to the returned probe radiance.
-void AccumulateClusterLights(MaterialVaryings input, MaterialSurface surface, float3 view,
-                             float depth, float normalizedDepth, inout MaterialLighting lights,
-                             out float3 probe)
+float3 AccumulateClusterLights(MaterialVaryings input, MaterialSurface surface, float3 view,
+                               float depth, float normalizedDepth, inout MaterialLighting lights)
 {
-    probe = 0.0;
-    if (depth < cb_cluster.fClusterMaxFarTotal)
-    {
-        LightReceiver receiver;
-        receiver.viewPosition = input.viewPosition;
-        receiver.view = view;
+    LightReceiver receiver;
+    receiver.viewPosition = input.viewPosition;
+    receiver.view = view;
 #if PS_WATER && PS_REFLECTION_MULTI
-        // Water prepares reflection and ambient lighting together. Glass
-        // computes the same ray after its point and spot highlights.
-        ProbeRay ray = MaterialProbeRay(reflect(-view, surface.normal), surface.gloss);
+    // Water prepares reflection and ambient lighting together. Glass
+    // computes the same ray after its point and spot highlights.
+    ProbeRay ray = MaterialProbeRay(reflect(-view, surface.normal), 1.0 - surface.gloss);
 #endif
-        float3 world = mul(viewToWorld, float4(input.viewPosition, 1)).xyz;
-        receiver.world = world;
-        receiver.neighbor = world + ddx_coarse(world) + ddy_coarse(world);
+    float3 world = mul(viewToWorld, float4(input.viewPosition, 1)).xyz;
+    receiver.world = world;
+#if !PS_WATER && PS_REFLECTION_MULTI
+    float roughness = 1.0 - surface.gloss;
+#endif
+    receiver.neighbor = world + ddx_coarse(world) + ddy_coarse(world);
 #if PS_WATER
-        float fade = AmbientFade(normalizedDepth);
+    float fade = AmbientFade(normalizedDepth);
 #endif
-        MaterialCluster cluster = FindMaterialCluster(input, depth);
+    MaterialCluster cluster = FindMaterialCluster(input, depth);
 #if PS_WATER
-        uint ambientWords = AmbientWordMask(cluster);
-        AmbientLights(cluster, ambientWords, input.viewPosition, surface.normal, fade, lights.strongest);
+    uint ambientWords = AmbientWordMask(cluster);
+    AmbientLights(cluster, ambientWords, input.viewPosition, surface.normal, fade, lights.strongest);
 #endif
-        lights.additive = PointLights(cluster, surface, receiver,
-                                      lights.transmitted, lights.strongest, lights.highlight);
-        SpotLights(cluster, surface, receiver, lights.transmitted,
-                   lights.strongest, lights.additive, lights.highlight);
+    lights.additive = PointLights(cluster, surface, receiver,
+                                  lights.transmitted, lights.strongest, lights.highlight);
+    SpotLights(cluster, surface, receiver, lights.transmitted,
+               lights.strongest, lights.additive, lights.highlight);
 #if PS_REFLECTION_MULTI
 #if !PS_WATER
-        ProbeRay ray = MaterialProbeRay(reflect(-view, surface.normal), surface.gloss);
+    ProbeRay ray = MaterialProbeRay(reflect(-view, surface.normal), roughness);
 #endif
-        probe = GatherClusterProbes(cluster, world, ray.direction, ray.roughness, 0.0).reflection;
+    return GatherClusterProbes(cluster, world, ray.direction, ray.roughness, 0.0).reflection;
+#else
+    return 0.0;
 #endif
-    }
 }
 #endif

@@ -17,7 +17,7 @@ struct GlassView
     float3 direction;
     float depth;
     float distance;
-#if SM_GLASS_PASS && PS_SHADER_QUALITY_HIGH
+#if PS_SHADER_QUALITY_HIGH
     float3 worldPosition;
 #endif
 };
@@ -27,7 +27,7 @@ GlassView PrepareGlassView(float3 position, float3 direction)
     GlassView view;
     view.direction = direction;
     view.depth = -position.z;
-#if SM_GLASS_PASS && PS_SHADER_QUALITY_HIGH
+#if PS_SHADER_QUALITY_HIGH
     view.worldPosition = mul(viewToWorld, float4(position, 1)).xyz;
 #endif
     view.distance = length(position);
@@ -76,8 +76,12 @@ MaterialLighting GlassSun(MaterialSurface surface, GlassView view, GlassResponse
 #endif
         float angle = SunAngle(nDotL);
 #if PS_TRANSMISSION
-        float transmission = max(0.0, nDotL) * cb_glass.fTransmissionRange;
-        transmission = min(transmission + cb_glass.fTransmissionBase, visibility);
+        float transmission = max(0.0, nDotL) * cb_glass.fTransmissionRange + cb_glass.fTransmissionBase;
+#if PS_SHADER_QUALITY_HIGH
+        transmission = min(transmission, visibility);
+#else
+        transmission = min(1.0, transmission);
+#endif
 #else
         float transmission = min(abs(nDotL), visibility);
 #endif

@@ -108,6 +108,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     float3 view = normalize(-input.viewPosition);
     MaterialSurface surface = ReadSurface(input);
     GlassView eye = PrepareGlassView(input.viewPosition, view);
+    GlassResponse response = PrepareGlassResponse(surface);
     float distance = eye.distance;
     float occlusion = 1.0;
     float visibility = 1.0;
@@ -120,20 +121,19 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     {
         if (cb_fTransparentUseCascade != 0.0)
         {
-            float3 world = mul(viewToWorld, float4(input.viewPosition, 1)).xyz;
-            visibility = saturate(visibility - CloudShadow(world));
+            visibility = saturate(visibility - CloudShadow(eye.worldPosition));
         }
     }
 #endif
     surface.albedo *= occlusion;
 #endif
-    GlassResponse response = PrepareGlassResponse(surface);
     MaterialLighting lights = GlassSun(surface, eye, response, -cb_vDirectionalLightDirectionView,
                                        occlusion, visibility);
 #if SM_CLUSTERED
-    float3 probe;
+    float3 probe = 0.0;
     float normalizedDepth = cb_vInverseCameraRange.x * eye.depth;
-    AccumulateClusterLights(input, surface, view, eye.depth, normalizedDepth, lights, probe);
+    if (InLightGrid(eye.depth))
+        probe = AccumulateClusterLights(input, surface, view, eye.depth, normalizedDepth, lights);
 #endif
 #if PS_REFLECTION_MULTI && SM_CLUSTERED
     float3 reflection = probe * surface.specular;

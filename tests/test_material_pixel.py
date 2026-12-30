@@ -369,6 +369,57 @@ cbuffer CB_OFFSET_PARAMS : register(b0)
     assert "tDif" not in body and "tAsg" not in body
 
 
+@pytest.mark.parametrize("high_quality", [False, True])
+def test_opaque_glass_limits_transmission_by_shadow_visibility(high_quality: bool) -> None:
+    source = """
+struct MaterialSurface { float3 normal; float gloss, specular; };
+struct Glass { float fTransmissionRange, fTransmissionBase; };
+cbuffer Frame : register(b1) {
+    Glass cb_glass;
+    float cb_fDirectionalLightIntensity, cb_fTimeOfDay, cb_fDirectionalLightMapMul;
+    float4 cb_vDirectionalShadowColor;
+    float4x4 viewToWorld;
+};
+Texture2D tLightColorMap;
+SamplerState LinearWrapClamp;
+""" + asset("directional_light.hlsl") + asset("material_lighting.hlsl") + """
+float main(float4 normalAndShadow : NORMAL, float3 light : DIR) : SV_Target {
+    MaterialSurface surface = (MaterialSurface)0;
+    surface.normal = normalAndShadow.xyz;
+#if PS_SHADER_QUALITY_HIGH
+    float visibility = normalAndShadow.w;
+#else
+    float visibility = 1.0;
+#endif
+    GlassView eye = (GlassView)0;
+    GlassResponse response = PrepareGlassResponse(surface);
+    return GlassSun(surface, eye, response, light, 1.0, visibility).transmitted;
+}
+"""
+    flags = ["SM_MATERIAL_SUN", "PS_GLASS_OPAQUE", "PS_TRANSMISSION"]
+    flags.append("PS_SHADER_QUALITY_HIGH" if high_quality else "PS_SHADER_QUALITY_MEDIUM")
+    body = specialize_features(source, {"test": flags})["test"]
+    code = D3DCompiler().compile(body, "main", "ps_5_0", release=True)
+    terms = Terms()
+    result = execute(terms, decode(parse(code)), "fxc", {"o0.x": "transmitted"})
+    app, zero = terms.app, terms.zero
+    normal = [app("$input_v0." + lane) for lane in "xyz"]
+    light = [app("$input_v1." + lane) for lane in "xyz"]
+    cosine = app("max", app("dp3", *normal, *light), zero)
+    raw = app("mad", cosine, app("cb1.x", zero), app("cb1.y", zero))
+    intensity = app("cb1.z", zero)
+    # High quality caps the material response at the shadow sample and also
+    # applies that sample to the light. The other passes use full visibility.
+    if high_quality:
+        visibility = app("$input_v0.w")
+        direct = app("mul", visibility, intensity)
+        expected = app("mul", direct, app("min", raw, visibility))
+    else:
+        expected = app("mul", app("min", raw, terms.word(0x3F800000)), intensity)
+    op, (_, enabled, disabled) = terms.nodes[result.outputs["o0.x"]]
+    assert op == "select" and disabled == zero and enabled == expected
+
+
 def test_behind_pass_uses_two_independent_weighted_targets() -> None:
     declarations = """
 Texture2D<float4> tDepth : register(t7);

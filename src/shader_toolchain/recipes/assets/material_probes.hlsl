@@ -176,18 +176,18 @@ struct ProbeRay
     float roughness;
 };
 
-ProbeRay MaterialProbeRay(float3 reflected, float gloss)
+ProbeRay MaterialProbeRay(float3 reflected, float roughness)
 {
     ProbeRay ray;
     ray.direction = mul((float3x3)viewToWorld, reflected);
-    ray.roughness = pow(abs(1.0 - gloss), 0.75);
+    ray.roughness = pow(abs(roughness), 0.75);
     return ray;
 }
 
 float3 SampleMaterialProbes(MaterialCluster cluster, float3 position, float3 reflected, float gloss)
 {
     float3 world = mul(viewToWorld, float4(position, 1)).xyz;
-    ProbeRay ray = MaterialProbeRay(reflected, gloss);
+    ProbeRay ray = MaterialProbeRay(reflected, 1.0 - gloss);
     return GatherClusterProbes(cluster, world, ray.direction, ray.roughness, 0.0).reflection;
 }
 #endif
