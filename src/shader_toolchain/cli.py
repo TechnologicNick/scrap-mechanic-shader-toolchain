@@ -178,6 +178,17 @@ def build_parser() -> argparse.ArgumentParser:
     replay_parser.add_argument("-j", "--jobs", type=int, help="compiler and solver processes (up to 8 by default)")
     replay_parser.add_argument("--timeout-ms", type=int, default=10000, help="per solver check")
     replay_parser.add_argument("--cvc5", action="store_true", help="also check a new cvc5 refutation")
+    replay_parser.add_argument("--report", type=Path, help="write the fresh results to a new JSON file")
+    for checker in (prove, replay_parser):
+        checker.add_argument(
+            "--original-cache", type=Path, help="bind the original DXBC and descriptors to a shaders.sbc file",
+        )
+        checker.add_argument(
+            "--rebuilt-cache", type=Path, help="check the packed shaders and all cache dispatch metadata",
+        )
+        checker.add_argument(
+            "--require-all", action="store_true", help="require every key from the reference corpus or cache",
+        )
     for parser_with_proofs in (export_parser, prove, replay_parser):
         parser_with_proofs.add_argument(
             "--fp32", action="store_true",
@@ -322,16 +333,28 @@ def main() -> int:
         if args.command in ("prove", "replay"):
             from .proof.batch import prove_corpus
 
+            cache_options = dict(
+                original_cache=args.original_cache, rebuilt_cache=args.rebuilt_cache, require_all=args.require_all,
+            )
+
             def progress(done: int, total: int) -> None:
                 if total > 1 and (done % 100 == 0 or done == total):
                     print(f"checked {done}/{total}", file=sys.stderr)
 
             if args.command == "replay":
                 from .proof.replay import replay
+                if args.report and args.report.exists():
+                    raise ToolchainError(f"report path already exists: {args.report}")
                 result = replay(
                     args.evidence, corpus=args.corpus, selector=args.selector, jobs=args.jobs,
                     timeout_ms=args.timeout_ms, cross_check=args.cvc5, fp32=args.fp32, progress=progress,
+                    **cache_options,
                 )
+                if args.report:
+                    args.report.parent.mkdir(parents=True, exist_ok=True)
+                    with args.report.open("x", encoding="utf-8", newline="\n") as file:
+                        json.dump(result, file, indent=2, sort_keys=True)
+                        file.write("\n")
             else:
                 result = prove_corpus(
                     args.corpus, modules=args.module, stage=args.stage, selector=args.selector,
@@ -339,10 +362,15 @@ def main() -> int:
                     library=args.library, shared=args.shared, jobs=args.jobs, timeout_ms=args.timeout_ms,
                     ordered_only=args.ordered_only, keep_proof=args.proof_tree, report=args.report,
                     evidence=args.evidence, progress=progress, cross_check=args.cvc5, fp32=args.fp32,
+                    **cache_options,
                 )
             summary = result["summary"]
             if summary["variants"] == 1 and args.command == "prove":
                 display = dict(result["shaders"][0])
+                if args.rebuilt_cache or args.original_cache:
+                    display["artifacts"] = {
+                        k: v for k, v in summary.items() if "cache" in k or k.startswith("packed")
+                    }
                 if "fp32" in summary:
                     display["fp32"] = summary["fp32"]
             else:

@@ -9,7 +9,9 @@ import sys
 import pytest
 import z3
 
+from shader_toolchain.build import _pack, serialize_cache, serialize_payload
 from shader_toolchain.cli import main
+from shader_toolchain.dxbc import parse
 from shader_toolchain.export import export_library
 from shader_toolchain.hlsl import hlsl_token_sha256, render_shared_module
 from shader_toolchain.materialize import expand_semantic_records
@@ -217,3 +219,55 @@ def test_reject_stale_dx_and_invalid_selections(demo, tmp_path):
     with pytest.raises(ToolchainError, match="DXBC hash differs"):
         prove_corpus(demo, jobs=1, evidence=directory)
     assert not directory.exists()
+
+
+def test_proof_and_replay_bind_to_both_cache_images_and_all_dispatch_metadata(demo, tmp_path):
+    dest = tmp_path / "evidence"
+    original, rebuilt = tmp_path / "before.sbc", tmp_path / "after.sbc"
+    manifest = json.loads((demo / "manifest.json").read_bytes())
+    manifest.update(
+        jobs=[{"job_key": "0x0000000000000001", "shader_index": 1}],
+        resource_ids=["00" * 16], summary={"shader_cache_version": 1},
+    )
+    rows = manifest["shaders"]
+    for i, row in enumerate(rows):
+        row.update(
+            bundle_index=1 - i, shader_key=f"0x{i + 10:016x}", stage_value=2,
+            descriptor="demo:shade  " + " ".join(row["defines"]), resource_id_indices=[0],
+        )
+    (demo / "manifest.json").write_text(json.dumps(manifest))
+    compiler = D3DCompiler()
+    blobs = [(demo / row["dxbc_path"]).read_bytes() for row in rows]
+    bundle, _ = _pack(compiler, rows, blobs, [tuple(parse(x).chunks) for x in blobs])
+    original.write_bytes(serialize_cache(serialize_payload(manifest, bundle)))
+    prove_corpus(demo, original_cache=original, require_all=True, jobs=1, evidence=dest)
+    packed = compiler.compress([
+        (dest / row["selector"][10:] / "rebuilt.dxbc").read_bytes() for row in reversed(rows)
+    ])
+    rebuilt.write_bytes(serialize_cache(serialize_payload(manifest, packed)))
+    options = dict(original_cache=original, rebuilt_cache=rebuilt, jobs=1)
+    replayed = replay(dest, require_all=True, **options)
+    result = prove_corpus(demo, require_all=True, **options)
+    assert replayed["packing"] == result["packing"]
+    assert result["summary"]["packed_checked"] == result["summary"]["packed_chunks_exact"] == 2
+    assert result["summary"]["rebuilt_cache_sha256"] == hashlib.sha256(rebuilt.read_bytes()).hexdigest()
+    assert result["summary"]["complete_selection"]
+    first = rows[0]["selector"]
+    assert not replay(dest, selector=first, **options)["summary"]["complete_selection"]
+    with pytest.raises(ToolchainError, match="selected 1 of 2"):
+        replay(dest, selector=first, require_all=True, **options)
+    with pytest.raises(ToolchainError, match="selected 1 of 2"):
+        prove_corpus(demo, selector=first, require_all=True)
+    with pytest.raises(ToolchainError, match="original shader differs"):
+        replay(dest, original_cache=rebuilt, jobs=1)
+    with pytest.raises(ToolchainError, match="packing changed DXBC"):
+        replay(dest, original_cache=original, rebuilt_cache=original, jobs=1)
+    for change in [
+        {"jobs": [{"job_key": "0x0000000000000001", "shader_index": 0}]},
+        {"resource_ids": ["12" * 16]},
+        {"shaders": [rows[0], {**rows[1], "descriptor": "other:main"}]},
+    ]:
+        rebuilt.write_bytes(serialize_cache(serialize_payload({**manifest, **change}, packed)))
+        # A filter narrows the program checks only. The cache tables are global.
+        with pytest.raises(ToolchainError, match="rebuilt cache metadata differs"):
+            replay(dest, selector=first, **options)

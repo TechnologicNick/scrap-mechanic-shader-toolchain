@@ -18,7 +18,8 @@ from pathlib import Path
 
 from ..hlsl import resolve_local_includes
 from ..reconstruct import ToolchainError
-from .batch import DEFAULT_WORKERS, SHADER_FIELDS, Source, comparisons, summarize
+from .batch import DEFAULT_WORKERS, Source, comparisons, summarize
+from .bindings import SHADER_FIELDS, Bindings
 from .solver import SUCCESS
 
 
@@ -117,7 +118,8 @@ def _load(root: Path) -> tuple[dict[str, dict], Callable, dict | None]:
 def replay(
     root: Path, *, corpus: Path | None = None, selector: str | None = None,
     jobs: int | None = None, timeout_ms: int = 10000, cross_check: bool = False,
-    fp32: bool = False,
+    fp32: bool = False, original_cache: Path | None = None,
+    rebuilt_cache: Path | None = None, require_all: bool = False,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     """Rebuild the archived HLSL and require byte-for-byte identical queries."""
@@ -128,9 +130,12 @@ def replay(
             if key not in rows:
                 raise ToolchainError(f"selector missing from evidence: {key}")
             rows = {key: rows[key]}
+        manifest = None
         if corpus:
             corpus = corpus.resolve()
-            originals = _index(json.loads((corpus / "manifest.json").read_bytes())["shaders"])
+            manifest = json.loads((corpus / "manifest.json").read_bytes())
+            originals = _index(manifest["shaders"])
+        bindings = Bindings(set(rows), manifest, original_cache, rebuilt_cache, require_all)
         modes = {row["ordered_only"] for row in rows.values()}
         if len(modes) != 1 or type(next(iter(modes))) is not bool:
             raise ToolchainError("inconsistent validation modes")
@@ -171,12 +176,15 @@ def replay(
                     f"{saved['selector']}: replay differs in {', '.join(changed)}. "
                     + actual.get("reason", "Regenerate the evidence if the toolchain changed.")
                 )
+            source = comparison.source
+            bindings.check(source.shader, source.original, comparison.rebuilt)
             fresh.append(actual)
             if progress:
                 progress(len(fresh), len(rows))
         summary = summarize(fresh)
         summary.update({"source": "replay", "matched_corpus": corpus is not None})
         result = {"format_version": 1, "summary": summary, "shaders": fresh}
+        bindings.report(result)
         if fp32 or saved_laws:
             from .fp32 import coverage, prove_laws
 

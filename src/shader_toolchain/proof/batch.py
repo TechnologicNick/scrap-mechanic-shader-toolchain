@@ -22,11 +22,11 @@ from ..publish import publish_new
 from ..reconstruct import ToolchainError
 from ..reflect import ShaderReflector
 from ..sbc import PROFILES, D3DCompiler, variant_flags
+from .bindings import SHADER_FIELDS, Bindings
 from .crosscheck import require_cvc5
 from .solver import SUCCESS, Evidence, verify_bytecodes
 
 DEFAULT_WORKERS = min(8, os.cpu_count() or 1)
-SHADER_FIELDS = ("selector", "source_name", "stage", "entry_point", "defines", "bundle_index")
 
 
 @dataclass
@@ -165,7 +165,8 @@ def prove_corpus(
     shared: Path | None = None, report: Path | None = None, evidence: Path | None = None,
     jobs: int | None = None, timeout_ms: int = 5000, ordered_only: bool = False,
     keep_proof: bool = False, cross_check: bool = False,
-    fp32: bool = False,
+    fp32: bool = False, original_cache: Path | None = None,
+    rebuilt_cache: Path | None = None, require_all: bool = False,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     corpus = corpus.resolve()
@@ -197,6 +198,10 @@ def prove_corpus(
             selected[name] = matches
     if not seen:
         raise ToolchainError("no shaders match the selected sources and filters")
+    manifest = json.loads((corpus / "manifest.json").read_bytes()) if (
+        original_cache or rebuilt_cache
+    ) else {"shaders": records}
+    bindings = Bindings(seen, manifest, original_cache, rebuilt_cache, require_all)
 
     def sources() -> Iterator[Source]:
         for name, matches in selected.items():
@@ -224,6 +229,7 @@ def prove_corpus(
             sources(), jobs=jobs, timeout_ms=timeout_ms,
             ordered_only=ordered_only, keep_proof=keep_proof, cross_check=cross_check,
         ):
+            bindings.check(item.source.shader, item.source.original, item.rebuilt)
             if dest:
                 item.write(dest)
             rows.append(item.evidence.record)
@@ -232,6 +238,7 @@ def prove_corpus(
         summary = summarize(rows)
         summary["source"] = "standalone" if library else "shared" if shared else "semantic"
         result = {"format_version": 1, "summary": summary, "shaders": rows}
+        bindings.report(result)
         if fp32:
             from .fp32 import coverage, prove_laws
 
