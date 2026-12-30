@@ -12,10 +12,14 @@ float2 ProbeUv(float3 direction)
     return uv * 0.5 + 0.5;
 }
 
+float ProbeLodFromRoughness(float roughness)
+{
+    return 5.0 * (1.0 / rsqrt(max(0.01, roughness)));
+}
+
 float ProbeLod(float gloss)
 {
-    float roughness = max(0.01, 1.0 - gloss);
-    return 5.0 * (1.0 / rsqrt(roughness));
+    return ProbeLodFromRoughness(1.0 - gloss);
 }
 
 // Cube-face renders store the square root of the normalized distance in

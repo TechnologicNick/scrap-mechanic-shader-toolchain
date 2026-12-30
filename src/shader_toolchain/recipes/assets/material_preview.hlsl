@@ -7,31 +7,19 @@ float3 PreviewColor(float3 color)
 #endif
 
 #if PS_PERM_CHARACTER_ICON
-// The icon renderer draws albedo, view normals and the lit portrait in
-// separate passes. Cutout coverage is identical across those draws.
-float4 CharacterIcon(MaterialVaryings input)
+float3 ShadePortrait(MaterialSurface surface, float3 view)
 {
-    MaterialSurface surface = ReadSurface(input);
-#if PS_ALPHA_CUTOFF
-    float alpha = surface.coverage;
-#else
-    float alpha = 1.0;
-#endif
-    if (vPass.x == 0)
-        return float4(surface.albedo, alpha);
-    if (vPass.x == 1)
-        return float4(surface.normal, alpha);
-
     float3 lit = surface.albedo * vLight0Color + surface.albedo * vLight1Color;
 #if PS_ASG_TEX || PS_AGS_TEX
-    float3 view = normalize(-input.viewPosition);
+    float roughness = 1.0 - surface.gloss;
     float3 ray = mul((float3x3)viewToWorld, reflect(-view, surface.normal));
+    float lod = ProbeLodFromRoughness(roughness);
     float3 address = float3(ProbeUv(ray), 0);
-    float3 probe = taReflection.SampleLevel(LinearMirrorMirror, address, ProbeLod(surface.gloss)).rgb;
+    float3 probe = taReflection.SampleLevel(LinearMirrorMirror, address, lod).rgb;
     lit += probe * surface.specular;
 #endif
     float3 color = lerp(lit, surface.albedo, surface.glow);
-    return float4(PreviewColor(color), alpha);
+    return PreviewColor(color);
 }
 #elif PS_PERM_PREVIEW
 float3 PreviewLight()

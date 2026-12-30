@@ -43,9 +43,22 @@ float4 commonPS(MaterialVaryings input) : SV_Target0
     return VisualizeMaterial(input);
 }
 #elif PS_PERM_CHARACTER_ICON
+// Albedo, view normals and the lit portrait are separate draws.
+// The early returns belong in the entry point so FXC can emit real exits.
 float4 commonPS(MaterialVaryings input) : SV_Target0
 {
-    return CharacterIcon(input);
+    float3 view = normalize(-input.viewPosition);
+    MaterialSurface surface = ReadSurface(input);
+#if PS_ALPHA_CUTOFF
+    float alpha = surface.coverage;
+#else
+    float alpha = 1.0;
+#endif
+    if (vPass.x == 0)
+        return float4(surface.albedo, alpha);
+    else if (vPass.x == 1)
+        return float4(surface.normal, alpha);
+    return float4(ShadePortrait(surface, view), alpha);
 }
 #elif PS_PERM_PREVIEW
 float4 commonPS(MaterialVaryings input) : SV_Target0

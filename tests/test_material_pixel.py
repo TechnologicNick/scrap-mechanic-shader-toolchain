@@ -1,11 +1,13 @@
 import pytest
 
 from shader_toolchain.dataflow import ValueGraph
+from shader_toolchain.dxbc import parse
 from shader_toolchain.features import specialize_features
 from shader_toolchain.material_fixture import (
     material_execution,
     material_vertex,
 )
+from shader_toolchain.proof.tokens import decode
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.material import CLUTTER_PASSES, PIXEL_PASSES
 from shader_toolchain.reflect import ShaderReflector, check_stage_linkage
@@ -268,6 +270,8 @@ cbuffer CB_PASS : register(b13) { uint4 vPass; float3 vLight0Color, vLight1Color
     execution = material_execution({"stage": "pixel", "defines": flags}, code)
     profiles = {b["slot"]: b["profile"] for b in execution["constant_buffers"]}
     assert profiles == {0: "material-color", 3: "material", 12: "material", 13: "material"}
+    # FXC folds the early exits into selects when they are inside a helper.
+    assert sum(op.name == "ret" for op in decode(parse(code)).body) == 3
     graph = ValueGraph()
     trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
     color = graph.format(trace.outputs["SV_TARGET0.x"], 7)
