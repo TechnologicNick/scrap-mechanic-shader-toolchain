@@ -66,7 +66,12 @@ TRANSFER_VIEW_POSITION
 The job table is larger than the shader table because multiple compile jobs can
 deduplicate to the same bytecode entry.
 
-## Validated cache contents
+## Cache contents by release
+
+The [current coverage report](SEMANTIC-COVERAGE.md) describes the project
+and installed reference releases. The older measurements below document the
+first cache used to identify this layout. Counts vary between game builds.
+The extractor reads counts from the file.
 
 The analyzed cache has SHA-256
 `d29a016093ec82099f34ebbff852d102d737c8efc0e28eec08bdfea1e205651f`.
@@ -185,10 +190,16 @@ record contains `semantic_recipe`, `semantic_hlsl_path`,
 `semantic_hlsl_token_sha256`, `semantic_abi_compatible`, and
 `semantic_assembly_exact`.
 
-The `post_fxaa` recipe currently covers its vertex and pixel variants. It maps
-the decompiled arithmetic to named FXAA neighborhoods, luminance calculations,
-edge direction, span reduction, and inner/outer filters, while preserving the
-recovered bindings and `CB_PROJECTION` layout.
+For the reference releases, all 80 modules use shared source and sidecars in
+`metadata/semantic-variants/`. Source specialization resolves features, entry
+points and required helpers. The raw decompiler route is independent. For
+example, half-precision compute programs unsupported by the raw lifters can
+retain a hexadecimal assembly listing while the readable FSR recipe compiles.
+
+`semantic_assembly_exact` refers to disassembly. It cannot certify literal
+bits or container bytes. Use [translation validation](TRANSLATION-VALIDATION.md)
+to compare exact bytes and prove equivalent observations when the programs
+differ.
 
 ## Cache serialization
 
@@ -215,17 +226,27 @@ and its one-to-one indices, then emits a GenericCache version-1 header and a
 deterministic valid raw-LZ4 block. The current encoder uses one literal sequence:
 this is larger than fully compressed LZ4 but simple and deterministic.
 
-Before the temporary output is renamed, the tool parses it again and uses
-`D3DDecompressShaders` to recover all 4,141 bytecode programs:
+Before publishing, the tool reads the serialized cache again and uses
+`D3DDecompressShaders` to recover each embedded program. The Microsoft
+compressor can reorder DXBC chunks. A second compression of the unpacked
+programs can restore the source ordering. The serializer picks the layout
+with the most byte-identical inputs. It compares all chunk contents after
+packing, including changes to programs whose assembly text rounds to the
+same result. The narrow exception covers empty legacy signature chunks
+added to compute programs that already have matching empty extended
+signatures. The build report distinguishes identical bytes and identical
+chunk contents.
 
 ```powershell
-uv run sm-shaders build --jobs 32 output rebuilt-shaders.sbc
+uv run sm-shaders build --jobs 8 output rebuilt-shaders.sbc
+uv run sm-shaders compare $original rebuilt-shaders.sbc --report comparison.json
 ```
 
-After BSCD compression, every unchanged shader is disassembled again and must
-match its original Microsoft disassembly. `sm-shaders compare` provides the
-same check independently and also reports executable-stream, opcode-sequence,
-ABI, and metadata equality.
+`compare` checks metadata and normalized runtime ABI. It reports exact bytes,
+chunk contents, program words, disassembly, executable text and opcodes
+separately. For a proof bound to a specific pair of cache files, give
+`prove` or `replay` both `--original-cache` and `--rebuilt-cache`. These
+commands also check the source descriptors and shader-to-bundle mapping.
 
 Decompiler research remains available through `--recompile-all`; its optional
 `--allow-dxbc-fallback` mode is deliberately separate from the safe default.

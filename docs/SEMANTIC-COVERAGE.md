@@ -1,142 +1,119 @@
 # Semantic shader coverage
 
-The recovered Scrap Mechanic cache contains 4,141 shader variants grouped into
-80 source modules. Every variant has a readable semantic HLSL representation,
-an independently fingerprinted source branch, and a reflected runtime ABI that
-matches its exact recovered DXBC.
+The reference corpora each have **80 shared modules**. Use `semantic/` for
+the readable implementations, `metadata/semantic-variants/` for definitions
+and entry points, and `dxbc/` for the retained binaries. The separate `hlsl/`
+tree is the raw decompiler output. Its fallback labels concern that earlier
+stage only.
+
+| Cache | Jobs | Vertex | Pixel | Compute | Total | `main_part` | `main_asset` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Project | 6,958 | 1,360 | 2,718 | 135 | 4,213 | 1,812 | 447 |
+| Installed release | 6,971 | 1,379 | 2,718 | 135 | 4,232 | 1,822 | 456 |
+
+The project manifest records input SHA-256
+`709369b9072ea016b2cae449c3097f2a4d1c972b7c3b7161569f15e7d410d9b9`.
+The installed reference cache has SHA-256
+`a1b661dc006206dc9260278dafffa50656c2aaa109e7fff9c4ad4ba0af2a958f`.
+The two releases have 4,196 common shader keys, 36 added keys and 17 retired
+keys. A key can have a different define list even when the binary chunks
+agree. Use each release's own manifest and job table.
+
+## Reading the lifts
+
+* `main_part` shares material helpers with assets and characters. The
+  recovered features select vertex transforms, paint, coverage, texture
+  inputs, surface decoding, lighting and render targets. Start with the
+  painted pixel shader `9DDDCDCF5761B059`.
+* `indirect_cascade_upscale` and `indirect_light` have 163 and 375 variants
+  respectively. Each has one shared `mainPS`. Follow the includes for depth
+  reconstruction, AO, cascade filtering, screen-space shadows and GI tracing.
+* Large algorithms such as clustered culling, temporal accumulation and
+  volumetric integration retain arithmetic ordering where the order affects
+  floating-point results. Helper names express the inferred purpose. The
+  original comments and source layout cannot be recovered from this cache.
+
+```powershell
+uv run sm-shaders materialize output main_part --selector 9DDDCDCF5761B059 build\painted.hlsl
+uv run sm-shaders export output build\lighting --viewer --fp32 -m indirect_light -m indirect_cascade_upscale
+```
 
 ## Validation layers
 
-1. Each semantic branch compiles with its recovered entry point and Shader
-   Model 5 stage profile.
-2. Reflection checks stage signatures, constant buffers, resources, dimensions,
-   bind points, bind counts, return types, and structured-buffer layout.
-3. Every pixel or compute permutation is run against the exact recovered DXBC
-   on D3D11. Most family campaigns use 256 deterministic cases per permutation;
-   the largest indirect-light campaign gives every permutation a deterministic
-   base case and distributes deeper 16-256-case ranges across the family.
-   Vertex permutations are compile- and reflection-checked; pixel harnesses
-   supply their recovered semantics directly.
-4. A forced semantic build compiles all 4,141 branches with no retained-DXBC
-   fallback and no interface-change override.
-5. Two independent 32-worker builds produce byte-identical `shaders.sbc` files.
+1. **Recovery** checks the manifest, selector expansion, fingerprints and
+   retained bytecode hashes. `verify` reports the directory digest.
+2. **Compilation and interface** checks FXC input, entry point, stage, signatures,
+   interpolation, reflected resources and layouts, and dispatch dimensions.
+   An advisory resource-use flag can change without altering a binding.
+3. **Translation validation** checks the newly compiled bytes. Strongest
+   is exact DXBC identity, followed by identical program bytes with a
+   compatible interface. For differing programs we prove equal observable
+   behavior by SSA, event matching, loop induction and SMT. Keep ordered and
+   conditional proofs separate. Read the [proof guide](TRANSLATION-VALIDATION.md)
+   for the arithmetic policy, limitations and research.
+4. **Packaging** checks the packed shaders and metadata after decompression.
+   The same binary programs can have different DXBC directory order or be
+   contained in different LZ4 encodings. Cache hashes alone cannot tell
+   whether a shader changed.
+5. **Device checks** compare each shader to the original with deterministic
+   data. A second campaign runs on Microsoft's WARP software adapter.
+   Mutation tests check whether the fixtures can expose selected path changes.
 
-The completed reference audit produced:
+## Reproduce the checks
 
-- corpus digest: `5a64188606275ca7d81827b1b98aa8c04bb0faec52a2fac5a2cef1fb398d8faf`;
-- semantic cache size: `3,362,715` bytes;
-- semantic cache SHA-256:
-  `eba6bee8ff40183cf80c705a46230f404085c37b42447d1050d8b2cef52858af`;
-- compiled variants: 4,141;
-- DXBC fallbacks: 0.
-
-A clean integration reconstruction on 2026-07-27, after the structural naming
-pass, independently verified 80 modules and 4,141 variants with corpus digest
-`7ee6bd5ded8f3615f0cdf19bf70f8098769f93bd8be1138624488e361919a473`.
-An audit of its 80 generated module files plus the shared include found no
-anonymous DXBC temporary identifier (`rN`) in `semantic/`.
-
-The shared-source architecture audit on the same date produced corpus digest
-`5f7ac74c8e99bd776cdc19c22a48a23b662c4e3d10771d63a6fde9d381ad8a56`.
-Ten multi-permutation families were emitted as selector-free shared HLSL, and
-all 80 modules received verified selector/definition sidecars. A forced
-32-worker semantic build compiled all 4,141 shaders with zero DXBC fallbacks;
-the resulting cache was 3,369,562 bytes with SHA-256
-`a92573b76996f9ea2544f9683e980aa9576401d7206f06d3f5b47930bc2b3c4c`.
-
-## Readability levels
-
-The semantic corpus has two deliberate readability levels:
-
-- Fully structural implementations express algorithms with ordinary HLSL
-  values, helpers, and control flow. This includes FXAA, godrays, volumetric
-  clouds, clustered sphere/cone-volumetric integration, deferred composition, and
-  the smaller post-processing, copy, GUI, terrain, water, probe, and compute
-  recipes. `post_volumetric` now shares one source for its medium/high modes;
-  its complete cone intersection, march, cookie, and shadow path uses typed
-  helpers and exact reflected ABI includes.
-- Hybrid structural implementations recover stable data formats and repeated
-  algorithms as typed helpers while retaining instruction order in the
-  pass-specific orchestration. `ssgi_cascade` uses this level for its 6:5:5
-  YCoCg codec, depth representation, view-position reconstruction, and
-  plane/distance-aware bilateral weights. Its 36 repeated four-lane decode
-  clusters are lifted into 32 typed filtered-neighborhood contributions and
-  four center-sample quads. The complete Gather/depth/bilateral/decode operation
-  is shared by all 32 taps through one fixed, unrolled perimeter filter. Center
-  reduction, minimum depth, view reconstruction, normal decoding, far checks,
-  and parent range compression are also typed operations. Together these lifts
-  reduce the maintained semantic module from 1,618 to 562 lines, with no raw
-  neighborhood Gathers or inline bilateral expansions left in the pass bodies.
-- Instruction-ordered semantic implementations preserve the recovered
-  arithmetic sequence but replace anonymous register state with stable domain
-  names and document the algorithm phases. This applies to the largest or most
-  numerically sensitive families: SSGI cascade filtering,
-  main clutter/block/slant/voxel, character/asset/part materials, particles,
-  deferred lighting, indirect cascade upscale, and indirect lighting.
-
-Both levels receive the same compile, reflection, and GPU comparison gates.
-The second level is not presented as recovered author source; it is a named,
-traceable intermediate representation designed for safe incremental lifting.
-
-Shared modules keep permutation metadata in
-`metadata/semantic-variants/<module>.json`, not in the readable HLSL. For an
-instruction-ordered module, `sm-shaders materialize` expands one selected
-permutation into standalone HLSL and removes the generated decision tree. This
-is the preferred inspection format for `main_part`, `main_asset`,
-`main_character`, particles, deferred/indirect lighting, voxel materials, and
-the other large families that have not yet converged to one shared source.
-
-## Reproduce the audit
-
-Use `uv` for every Python entry point:
+Set `$original` to the source cache used to create `output`. Use new paths
+for outputs and reports. The full cross-check generates and verifies solver
+proofs for thousands of programs and can take considerably longer than a
+normal build.
 
 ```powershell
-uv run sm-shaders verify .data\corpus
-uv run python scripts\fuzz-module-batch.py .data\corpus <module> `
-  --start 0 --count <pixel-or-compute-count> --cases 256
-uv run sm-shaders build .data\corpus .data\semantic-a.sbc --recompile-all
-uv run sm-shaders build .data\corpus .data\semantic-b.sbc --recompile-all
-Get-FileHash -Algorithm SHA256 .data\semantic-a.sbc, .data\semantic-b.sbc
+uv run sm-shaders verify output
+uv run sm-shaders build output build\semantic.sbc --recompile-all --jobs 8
+uv run --extra cvc5 sm-shaders prove output --require-all --cvc5 --fp32 `
+  --original-cache $original --rebuilt-cache build\semantic.sbc `
+  --report build\validation.json --timeout-ms 12000 -j 8
 ```
 
-`scripts/apply-semantic-module.py` reapplies one recipe to an existing corpus,
-refreshing its semantic module, ABI checks, execution descriptors, fingerprints,
-and manifest summary without reconstructing unrelated shaders.
+For the library, use `export --viewer --fp32 --cvc5` and
+`replay --corpus output --require-all --cvc5`. The **Proof summary** table
+opens a filtered view of any per-module count. The report's
+`summary.by_module` contains the same breakdown.
 
-## Scope of the semantic proof
+To try a maintained recipe change, refresh its module and any consumers of
+shared headers. This command checks for local semantic edits first.
 
-The harness checks behavior over deterministic synthetic resources and constant
-buffers; it is not a proof over every possible IEEE-754 input or complete game
-frame. Several legacy sample/gather/derivative-heavy families use a 1x1 packed
-domain because independently compiled DXBC can differ in quad-lane and triangle
-edge ordering on larger synthetic targets. That domain still varies textures,
-constant buffers, samplers, structured inputs, branches, and arithmetic while
-removing undefined spatial ordering from the comparison.
+```powershell
+uv run python scripts\apply-semantic-module.py output main_part
+uv run sm-shaders prove output -m main_part --fp32
+```
 
-The SSGI cascade is intentionally not in that reduced domain. Its four pass
-permutations use 8x8 spatially varying, channel-independent textures so Gather
-footprint order, scaled versus unscaled UVs, normal rejection, and parent-level
-offsets are observable. A dedicated fixture supplies valid cascade depths and
-periodic far-depth inputs. The four selectors pass 256 cases bit-exactly
-(131,072 compared values), and compile-time canaries prove the packed decoder,
-typed cascade contribution, contribution accumulator, complete perimeter,
-bilateral helper, far-depth exit, packed encoder where applicable, and each
-downsample/final/upscale pass are reached.
-The integration corpus digest for this audit is
-`978401818cb527933a28f1d0bdecb2e915ed9df058f55f38bd82bdee731d770d`.
-Two independent forced 32-worker builds compiled all 4,141 selectors with zero
-fallbacks and produced identical caches with SHA-256
-`7ffde1f127c83ce413d802fc5329cfcb5d6b762bb524a1b8f0e4df884d87b118`.
+## Exercise the fixtures
 
-Pixel-stage structured buffers are bound independently from ordinary textures
-by the native runner. The volumetric campaign supplies coherent 17-word light
-mask records, sphere/cone constant records, packed UVs, cookie/shadow resources,
-and temporal inputs. Both quality permutations pass 256 deterministic cases
-with exact output equality after the structural lift. Compile-time canaries also
-prove that mask traversal, valid cone intersection, the march body, cookies, and
-shadows are observable in both permutations; these probes never alter the
-maintained semantic source.
+The native harness includes vertex, pixel and compute entry points. The
+baseline runs against itself first. Failures save the input and outputs for
+diagnosis. The following example tests all indirect-light pixels on hardware,
+then on WARP. For the other stages use `--stage vertex` with `--cases 4099`
+and `--stage compute` with `--cases 1024` on their respective modules.
 
-Advisory `D3D_SHADER_INPUT_BIND_DESC.Flags` are excluded from ABI equality
-because they describe compiler-observed component use, not runtime binding.
-Every field that affects a D3D11 binding remains strict.
+```powershell
+.\scripts\build-gpu-harness.ps1
+uv run python scripts\fuzz-module-batch.py output indirect_light --all `
+  --stage pixel --jobs 4 --cases 1024 --seed 0x534D5F5348415245
+uv run python scripts\fuzz-module-batch.py output indirect_light --all `
+  --stage pixel --jobs 4 --cases 1024 --seed 0x534D5F5348415245 --warp
+uv run python scripts\check-shader-coverage.py output --warp --cases 64 --prove `
+  --report build\mutations.json
+```
+
+`gpu-fuzz --prove` validates the exact shader pair sent to the harness.
+The coverage script injects temporary source edits. A successful mutation
+test requires an observable device change. The proof checker must also
+withhold equivalence when a change is observed. A refusal to prove an
+edit is weaker than an SMT countermodel, and a model can be abstract.
+
+Device coverage is finite and uses synthetic resources and constants. Some
+sample and derivative fixtures restrict spatial arrangements. The SSGI
+cascade uses spatially varying 8×8 inputs to make Gather ordering observable.
+Volumetrics use coherent light-mask records, cone and sphere data, cookie
+textures and shadow resources. These fixtures complement the proof model.
+They do not recreate every draw call, sampler configuration or game frame.

@@ -1,0 +1,302 @@
+# Can we prove the lift preserves the shader?
+
+For a specific cache key, we can validate the **actual program FXC produces**
+against the **actual program in the cache**. This is *translation validation*.
+Keep the HLSL clear. The compiler can rename temporaries, schedule independent
+work differently, and replace branches with selects. We care whether the
+resulting programs can be distinguished at their interface.
+
+## Try it on one shader
+
+Use the corpus belonging to the cache you want to test. These examples use
+keys from the [project corpus](SEMANTIC-COVERAGE.md). Output paths must be new.
+
+```powershell
+# Painted part, pixel stage. Compare exact compiler bytes first.
+uv run sm-shaders prove output --selector 9DDDCDCF5761B059
+
+# Indirect lighting, with loops. Save the proof inputs and Z3 refutation.
+uv run --extra cvc5 sm-shaders prove output --selector 6499CBF6AC5FDE82 `
+  --evidence build\indirect-proof --proof-tree --fp32 --cvc5
+
+# Recompile and regenerate the proof from those inputs.
+uv run --extra cvc5 sm-shaders replay build\indirect-proof --corpus output --cvc5
+
+# Ask what we can establish without any arithmetic swap hypotheses.
+uv run sm-shaders prove output --selector 6499CBF6AC5FDE82 --ordered-only `
+  --evidence build\indirect-ordered
+```
+
+`prove` always expands and compiles the chosen HLSL, even if its fingerprint
+matches the original manifest. It never substitutes a retained shader for a
+failed compilation. `--shared` selects files from an unpacked shared archive.
+`--library` selects an exported standalone tree. Both operate only on the
+variants present there. Use `--require-all` for a coverage gate.
+
+| Result | What was established |
+| --- | --- |
+| `dxbc-exact` | Every byte including the container header, chunk order, program, signatures, reflection and statistics agrees. |
+| `program-exact` | The complete binary `SHEX` or `SHDR` instruction stream including declarations and literals agrees. The runtime interface and feature flags agree. Other bytes can differ. |
+| `proved` | The two different programs have equal observations for **every** input under the ordered instruction model below. |
+| `conditional` | The same theorem requires the listed arithmetic operand symmetries. `--fp32` checks these under a specific binary32 policy. |
+| `inconclusive` | An assignment violates a proof obligation in the abstract model. It can reflect an overly weak invariant or an operation no real device implements. |
+| `unknown`, `unsupported`, `unconfirmed` | A solver could not decide, the validator could not model the program pair, or the requested second check failed. |
+| `compile-error`, `interface-changed` | FXC rejected the source or the candidate changed the runtime contract. |
+
+Exit status 0 includes conditional results. `--ordered-only` disables these
+extra laws. Exit status 2 reports unresolved shader comparisons. Bad inputs,
+incomplete required coverage and evidence mismatches fail the command.
+The `chunks_exact` field separately compares named chunk contents independent
+of packaging. Rounded Microsoft assembly text is useful for reading. A literal
+can change by one bit with no visible change in decimal text.
+
+## Inspect a proof in the offline library
+
+```powershell
+uv run --extra cvc5 sm-shaders export output build\library --viewer --fp32 --cvc5 -j 8
+Start-Process .\build\library\index.html
+```
+
+1. Use **Proof summary** to group results by module. Filter by stage or
+   arithmetic rule, then click a count to see that set of shaders.
+2. **DXBC diff** compares original and rebuilt programs for the active shader.
+   **Compare** in the header holds a different HLSL variant for comparison.
+   Try `#6499CBF6AC5FDE82/diff` on the library URL.
+3. Switch between instructions, hex literals, token words, reflection and
+   individual chunks or the complete binary. **F7** and **Shift+F7** move
+   between changes. **Ctrl+F** searches folded lines too. Search `@282` for
+   the instruction containing program DWORD 282. The offsets count 32-bit
+   words from the shader program header.
+4. For symbolic proofs, **SSA expressions** pairs definitions by expression.
+   Click an `e…` operand to see its definition, the offset to see its instruction
+   or ↗ to see the checks that depend on it. **Trace SSA** starts from an
+   output, event, loop invariant or symmetry equation. The graphical alignment
+   and expression IDs are navigation aids. The solver receives the complete
+   ordered definitions in the SMT file.
+5. Click the result for the compiler input, original and rebuilt bytes, JSON
+   record, applicable SMT-LIB queries and a **Replay bundle**. The browser
+   reads compressed local files on demand. A current browser supporting
+   `DecompressionStream` works directly from disk.
+
+## What the proof checks
+
+For each supported program pair we construct a counterexample query. Think of
+`x` as every input bit and every arbitrary environment response. Let `I` be
+the proposed relationship between loop headers, `H` the arithmetic hypotheses
+and `G` the collection of equations for output, effect and induction checks.
+We ask whether there exists a valuation of `x`, the loop variables and the
+opaque operations satisfying the definitions, `I`, `H` and **any violation**
+of `G`. The free constants and function symbols in SMT-LIB express this search.
+An unsatisfiable result rules out all such valuations simultaneously. No set
+of sample inputs is involved.
+
+### 1. Bind the input and decode the two programs
+
+The verifier checks original bytes against the manifest and compiles the
+expanded HLSL with its recovered entry point, stage and flags. It checks
+reflection, physical register and component mappings, constant-buffer layouts,
+resource slots and dimensions, thread-group size, feature flags and pixel
+interpolation declarations. The last check matters even if two pixel shaders
+compute identical expressions from their incoming registers.
+
+[DXBC parsing](../src/shader_toolchain/dxbc.py) validates chunk and instruction
+boundaries. The [token decoder](../src/shader_toolchain/proof/tokens.py)
+consumes DWORDs directly, including exact literal bits, immediate constants,
+operand extensions and resource dimensions. It follows Microsoft's
+[tokenized program format](https://github.com/microsoft/DirectXShaderCompiler/blob/main/include/dxc/Support/d3d12TokenizedProgramFormat.hpp).
+Unsupported instructions, unknown chunks in a nonidentical pair and differing
+external declarations on the symbolic path stop validation.
+
+### 2. Symbolically execute both sides
+
+The [register machine](../src/shader_toolchain/proof/machine.py) builds two
+scalar static single assignment (SSA) graphs. A write creates a definition per
+destination component. All reads of a multi-result instruction see the old
+state. Swizzles, masks, simultaneous writes, array indices, source modifiers,
+precision and saturation all participate. Both sides start with the same
+inputs and separate arbitrary values for uninitialized lanes.
+
+* Integer operations with exact encodings use 32-bit bit-vectors. Predicates
+  produced by comparisons have values `0` and `0xffffffff`. A nonzero word
+  tested by `movc` need not be a mask. Floating equality and inequality use
+  a common symmetric equality predicate and its complement. Ordered `ge`
+  and `lt` may both be false on NaNs.
+* Arithmetic, conversions, sampling and other pure operations without an
+  exact reduction use **uninterpreted functions**. The two sides can apply
+  the same arbitrary deterministic function to the same ordered arguments.
+  This includes the actual function if it meets this contract. A changed
+  input can yield an unrelated answer. We do not assume distributivity,
+  reassociation, approximate equality, or that `mad` equals `add(mul(…))`.
+* Read-only resources are fixed for the invocation. The symbol and arguments
+  distinguish the resource, sampler, access mode, lanes, coordinates,
+  offsets, mip and other applicable operands. A [texture load](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/ld--sm4---asm-)
+  uses `w` for the mip even for a 2D texture.
+
+### 3. Require matching observations
+
+The [control-flow evaluator](../src/shader_toolchain/proof/control.py)
+follows both arms of conditionals and merges values with selects. Active masks
+encode early exits. We compare every written output lane and return coverage,
+and record discard decisions even though helper invocations may continue.
+
+* Shared and UAV reads, stores, atomics and synchronization must have the
+  same ordered event trace. Compare kind, resource, mask, guard and active
+  arguments including addresses and values. Equal reads can receive the
+  same arbitrary reply at that point. Each later read gets a fresh reply.
+  This proves matching interaction under a coupled environment. It does
+  not prove a shader race-free.
+* Implicit-LOD samples and derivatives are quad operations. We match sites
+  and require equal active arguments and masks per invocation, allowing
+  identical responses for the corresponding quad. A pure operation can
+  move across a provably quad-uniform branch. In that case the input check
+  applies when both execute and an unmatched result stays arbitrary.
+  A dependency check rejects cyclic proposed reply pairings.
+
+### 4. Prove loops by induction
+
+A structured loop has a cut at its header. Each potentially written lane,
+including writes in nested branches, gets a fresh header variable (`phi`).
+[Partition refinement](../src/shader_toolchain/proof/relation.py) proposes
+equalities between those variables, or between a variable and its preheader
+value. Optimistic value numbers can be wrong without deciding a single proof.
+
+* **Base** proves the proposed relation on initial values. They precede this
+  loop's header, so these checks cannot assume their own conclusions.
+* **Step** assumes the relation on an arbitrary visit and proves it again
+  for the back edge, including continued paths.
+* **Control and observations** must agree on loop entry, breaks, continues,
+  repetition, effects and the values used after exit.
+
+These obligations cover every finite iteration count and agreement on
+whether to take another step. They do not prove termination. Loops must
+correspond structurally. A differently unrolled implementation may be
+equivalent and still fail this check. Returns and discards inside loops are
+examples of unsupported transfers.
+
+### 5. Separate ordered proofs from arithmetic hypotheses
+
+Consider two SSA expressions `mul(x,y)` and `mul(y,x)`. An uninterpreted
+function is allowed to distinguish them. The conditional query preserves
+the definition in DXBC order and adds a local equation. For example,
+
+```smt2
+(declare-const v24 W)
+(assert (= v24 (f_mul v9 v8))) ; symmetry of mul at v24, oriented by v12
+(assert (= v24 (f_mul v8 v9))) ; definition
+```
+
+Removing the symmetry line leaves an ordinary ordered definition. For `mad`
+only the factors can swap. For dot products only whole vectors can swap,
+keeping corresponding lanes paired. A listed rule describes hypotheses used
+in the generated query. The set need not be minimal. We try to avoid them,
+especially `min` and `max`. See the [SMT encoder](../src/shader_toolchain/proof/smt.py).
+
+`--fp32` proves a separate set of [arithmetic lemmas](../src/shader_toolchain/proof/fp32.py)
+over **all** binary32 inputs including both zeros, subnormals, infinities and
+NaNs. The reference policy uses nearest-even rounding, sign-preserving
+flush-to-zero for arithmetic inputs and outputs, and one arithmetic NaN
+encoding (`0x7fc00000`). Min/max choose a number over a NaN and resolve a
+mixed-zero tie to −0 and +0 respectively. A shared fused or split multiply-add
+is allowed at each step. Dots accumulate in component order. SMT floating-point
+structural equality distinguishes the two zeros. NaN encoding is explicit.
+
+The five primitive queries cover `add`, `mul`, `fma`, `min` and `max`.
+Four composition queries instantiate universal multiplication and FMA facts
+to establish `mad` and `dp2/3/4`. The profile only discharges the named
+symmetries. Other opaque instructions still follow the shared deterministic
+model. Minimum-precision variants of these laws require separate justification.
+The summary keeps `conditional` visible and lists uncovered premises.
+
+The [Direct3D 11.3 floating-point rules](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
+permit implementation variation, including signed-zero tie handling in
+min/max. NaN payloads, contraction choices or different treatment of a
+particular instruction by a driver can matter. A conditional result cannot
+guarantee bit equality on every conforming device.
+
+### 6. Check and reproduce the refutations
+
+[Z3](../src/shader_toolchain/proof/solver.py) checks the quantifier-free
+bit-vector and uninterpreted-function query (`QF_UFBV`) with proof generation
+enabled. A success requires an unsatisfiable result and a refutation ending in
+false. `--proof-tree` serializes that term for inspection. Z3 generating a
+proof is different from independently checking every inference.
+
+With `--cvc5` a [second solver](../src/shader_toolchain/proof/crosscheck.py)
+parses the generated SMT-LIB. Its internal proof checker runs in strict mode
+for the shader and composition queries. We reject trust placeholders and
+require a refutation. For the five `QF_FPBV` primitive lemmas cvc5 independently
+solves the formula. Its FP rewrite support can use trusted steps, so those
+entries report `solver_result: unsat` and `checked: false`. See the
+[cvc5 proof interfaces](https://cvc5.github.io/blog/2024/04/15/interfaces-for-understanding-cvc5.html)
+and [solver options](https://cvc5.github.io/docs/cvc5-1.5.0/options.html).
+
+For a failed check, a SAT model pinpoints an obligation in the abstraction.
+If a solver times out, a verified closed assignment can still witness SAT.
+An unsuccessful search for a witness never establishes equivalence.
+
+## Reproduce the complete cache check
+
+Use the same original cache used to reconstruct `output`. The optional
+`--original-cache` and `--rebuilt-cache` checks include the job and resource
+tables, shader descriptors, bundle indices, original program bytes and the
+actual contents after BSCD compression. A fresh build with `--recompile-all`
+avoids confusing bytecode reuse with successful lifting.
+
+```powershell
+uv run sm-shaders build output build\compiled.sbc --recompile-all --jobs 8
+uv run --extra cvc5 sm-shaders prove output --require-all --cvc5 --fp32 `
+  --original-cache $original --rebuilt-cache build\compiled.sbc `
+  --timeout-ms 12000 -j 8 --evidence build\proofs
+uv run --extra cvc5 sm-shaders replay build\library --corpus output `
+  --original-cache $original --rebuilt-cache build\compiled.sbc --require-all `
+  --cvc5 --fp32 -j 8 --report build\replayed.json
+uv run --extra cvc5 sm-shaders prove-fp32 --cvc5 --proof-tree --evidence build\laws
+```
+
+`report.json` in the evidence directory (or `proofs.json` in a library)
+records each descriptor, flags, source and binary digests, result and
+applicable solver details. Each evidence subdirectory holds `input.hlsl`,
+`original.dxbc`, `rebuilt.dxbc` and `result.json`. Symbolic cases add
+`query.smt2` and optional `z3.proof`. Exact matches need no solver. A
+`--report` file alone is a summary with per-shader results. Keep the
+evidence directory or library to replay it.
+
+`replay` accepts either directory, a single evidence subdirectory, or a
+downloaded viewer JSON bundle. It checks hashes, recompiles the captured
+input, regenerates the formula and solves it again. It never runs supplied
+SMT commands or JavaScript. `--corpus` binds the original to a local manifest.
+Use `prove` to test **current source edits**. A saved bundle alone is a
+reproducible claim and supplies no independent provenance.
+
+The trusted boundary includes Microsoft's shader reflection and compiler
+toolchain, our DXBC decoder, symbolic execution and obligation generation,
+the selected instruction assumptions and the proof solvers. Both solvers
+receive the same formula. Neither can detect a mistake common to that
+formula. The method assumes valid SM5 programs, defined accesses and the
+same external pipeline state. It makes no claim about undefined behavior,
+unrelated compiler versions, game integration or rendered frames.
+
+## Research behind the design
+
+* [Tristan and Leroy, *A Simple, Verified Validator for Software Pipelining*](https://xavierleroy.org/publi/validation-softpipe.pdf)
+  use symbolic evaluation and induction to validate the results of a
+  transformation. We use this idea for a pair of shader binaries.
+* [Rideau and Leroy, *Validating Register Allocation and Spilling*](https://xavierleroy.org/publi/validation-regalloc.pdf)
+  relate values across different storage locations. Register identity is a
+  poor measure of whether an HLSL lift is right.
+* [Alpern, Wegman and Zadeck, *Detecting Equality of Variables in Programs*](https://rsim.cs.illinois.edu/arch/qual_papers/compilers/alpern88.pdf)
+  motivate optimistic congruence classes refined around cycles. Here they
+  supply candidates whose base and step still require proof.
+* [Alive2](https://users.cs.utah.edu/~regehr/alive2-pldi21.pdf) illustrates
+  translation validation with SMT and the limits of bounded loop reasoning.
+  Our narrower loop matcher trades coverage for induction on aligned loops.
+* [Alive-FP](https://people.cs.rutgers.edu/~santosh.nagarakatte/papers/alive-fp-sas16.pdf)
+  illustrates why floating-point rewrite conditions deserve their own
+  proof obligations.
+* [Scalable Validation of Binary Lifters](https://cwfletcher.github.io/content/research/2020.pldi.lifters.paper.pdf)
+  addresses the semantic gap between machine code and lifted representations.
+  We compare both sides at the DXBC level, after specialization and FXC.
+* [GraphicsFuzz](https://www.doc.ic.ac.uk/~afd/papers/2017/OOPSLA.pdf)
+  explores bugs in shader compilation through metamorphic testing. Device
+  runs and deliberate mutations remain useful independent checks of our
+  implementation and modeling assumptions.

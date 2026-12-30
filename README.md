@@ -1,26 +1,27 @@
 # Scrap Mechanic Shader Toolchain
 
-This Windows tool reconstructs a Scrap Mechanic 1.0.x `shaders.sbc` cache as a
-deterministic corpus of exactly 80 HLSL module files. The validated cache
-contains 4,141 unique Shader Model 5 programs. Variants are merged into the
-module named by their recovered source stem, with common HLSL emitted once.
+This Windows tool reconstructs Scrap Mechanic 1.0.x `shaders.sbc` files as
+**80 shared HLSL modules**. Start in `output/semantic/` for readable source.
+The project cache has 4,213 programs. The separately tested installed release
+has 4,232. Each retains its own original DXBC, flags and job mappings.
 
-The original source code is not stored in the cache. The generated files are
-HLSL lifts of optimized DXBC bytecode, not the original comments, includes,
-macros, names, or source-level control flow. See
-[`docs/SHADERS-SBC-FORMAT.md`](docs/SHADERS-SBC-FORMAT.md) for the binary format
-and the precise recoverability boundary.
+The tool can also **recompile and prove** each lift against its original DXBC.
+Browse the HLSL, binary differences and SSA proofs in a local HTML library.
+See the [validation guide](docs/TRANSLATION-VALIDATION.md) for proof scope,
+research and examples, the [coverage report](docs/SEMANTIC-COVERAGE.md)
+for results, and the [cache format](docs/SHADERS-SBC-FORMAT.md) for what
+can be recovered. The cache contains optimized bytecode. HLSL names and
+structure absent from reflection are reconstructed.
 
 ## Prerequisites
 
-- Windows 10 or 11;
-- Git;
-- [uv](https://docs.astral.sh/uv/);
-- Visual Studio 2022 with the Desktop development with C++ workload;
-- the .NET SDK (Visual Studio normally installs a compatible SDK).
+- Windows 10 or 11
+- Git and [uv](https://docs.astral.sh/uv/)
+- Visual Studio 2022 with the Desktop development with C++ workload
+- The .NET SDK for the decompiler tools
 
 `d3dcompiler_47.dll`, included with Windows, supplies Microsoft's compile,
-disassemble, and BSCD compression/decompression functions.
+disassemble, reflection and BSCD compression/decompression functions.
 
 ## Set up
 
@@ -72,123 +73,89 @@ output/
 |   `-- upres_clouds.hlsl
 |-- semantic/
 |   |-- include/
-|   |   `-- post_fxaa_abi.hlsl
-|   `-- post_fxaa.hlsl
+|   |   `-- ... shared helpers and reflected layouts ...
+|   |-- main_part.hlsl
+|   |-- indirect_light.hlsl
+|   `-- ... one shared implementation per module ...
+|-- metadata/
+|   `-- semantic-variants/
 `-- manifest.json
 ```
 
-Each module is a nested preprocessor decision tree. Shared prefixes and suffixes
-are emitted once, and divergences use recovered permutation definitions such as
-`VS_FULL_TRANSFORM` or `TRANSFER_NORMAL` when they describe the split. Opaque
-`SM_SHADER_<16-hex-digit-key>` conditions are used only when the original
-definitions cannot distinguish a group.
-
-Define one `SM_SHADER_<key>` symbol when compiling a module. Its generated
-selector bridge defines the exact original flags, including valued definitions
-such as `GROUP_SIZE_X=8`, and selects the appropriate shared-code path.
+The mechanical files under `hlsl/` use a nested preprocessor decision tree.
+Define one `SM_SHADER_<key>` selector to recover the corresponding flags.
+The readable files under `semantic/` use ordinary feature conditions such as
+`TRANSFER_NORMAL`. The tool supplies variant definitions from sidecars.
 `manifest.json` records every cache job, shader key, original descriptor and
 define set, stage, entry point, resource-ID association, DXBC hash, lift backend,
 and lift status. It also records a comment/whitespace-insensitive token
 fingerprint for each branch. The `dxbc/` directory retains the exact executable
 programs as the lossless baseline.
 
-3DMigoto lifts 4,131 programs in the validated cache. Its decompiler rejects ten
-unusual compute programs; these are retained using DXDecompiler and explicitly
-marked `fallback-incomplete`. Consumers should treat all generated source as
-reverse-engineering material and the fallback branches as especially likely to
-need manual repair. The exact executable DXBC remains recoverable without this
-loss.
+The raw layer is useful for instruction-level investigation. Inspect
+`lift_status` for incomplete decompiler output. For example, some compute
+programs require fallback disassembly. Independent semantic recipes cover
+all 80 modules in both reference caches.
 
-The validated corpus shrinks from 102,490,876 bytes of flat duplicated HLSL to
-51,197,843 bytes in 80 factored modules, a reduction of approximately 50%.
-Generated `SM_DEFINE` and `SM_SELECT` blocks are structural metadata; edit the
-HLSL around them rather than those blocks. Verification checks that their actual
-preprocessor behavior still agrees with the manifest.
-
-### Readable semantic lifts
-
-All 80 recovered modules (4,141 shader variants) now have semantic HLSL with
-reflection-compatible runtime interfaces and differential GPU coverage. See
-[the semantic coverage audit](docs/SEMANTIC-COVERAGE.md) for the validation
-layers, reproducible commands, reference hashes, and fuzz-domain limitations.
-
-The `hlsl/` modules remain the mechanical, lossless reverse-engineering layer.
-Recognized shaders additionally receive a hand-readable implementation under
-`semantic/`. This separates proven cache recovery from higher-level inference:
-the raw lift remains available for instruction-level investigation, while the
-semantic version uses meaningful types, variable names, constants, and control
-flow.
-
-Semantic coverage and structural readability are tracked separately. Some
-large modules still retain instruction-ordered decompiler blocks inside a
-documented semantic recipe; those blocks compile, reflect, and fuzz correctly,
-but remain candidates for deeper lifting. A fully structural lift removes the
-anonymous register program, factors shared ABI declarations into includes, and
-expresses the recovered algorithm as named data and helpers.
-
-The first recipe recognizes both stages of `post_fxaa`. Its pixel shader is
-expressed as the compact FXAA algorithm: a five-sample luminance neighborhood,
-edge direction and span reduction, inner/outer filtering, and a luminance-range
-choice. Its vertex shader names the full-screen triangle and the center and
-north-west sample coordinates. The recovered `CB_PROJECTION` layout is kept in
-a shared include.
-
-`post_godrays` is another fully structural lift. Its two pixel variants share
-view-ray reconstruction, cascade transformation and comparison filtering,
-temporal reprojection, and HDR encoding. `PS_UNDER_WATER` adds the recovered
-water-plane and caustic integration without duplicating the shader. Its large
-projection, per-frame, and HDR buffers are retained exactly in generated ABI
-includes. The GPU harness uses a dedicated `godrays` constant profile to drive
-inside/outside cascade samples, water intersections and rejections, shadow
-filtering, and temporal history.
-
-`post_clouds` and all 24 `post_composition` permutations are fully structural
-lifts as well. Clouds expose named ray construction, shell intersection,
-weather sampling, density integration, lighting, and temporal-noise phases.
-Composition shares one implementation for its dry and underwater feature
-combinations, with named HDR decode/encode, fog, bloom, refraction, caustics,
-color grading, and final output stages.
-
-The remaining large permutation families no longer expose anonymous `rN`
-temporaries. Volumetrics, SSGI cascade filtering, clutter, block/slant/voxel
-materials, character/asset/part materials, particles, deferred lighting, and
-indirect-light reconstruction use stable domain-specific state names and a
-documented phase map. Their arithmetic stays in recovered instruction order
-where packed masks, floating-point reassociation, derivatives, or hundreds of
-feature combinations make further restructuring especially sensitive. This is
-an intermediate semantic form: much easier to trace, while still clearly
-marked as a candidate for future helper-level lifting.
-
-Shared semantic modules do not contain selector hashes or generated
-`SM_SELECT` blocks. Reconstruction stores the selector, stage, entry point, and
-recovered definitions separately under `metadata/semantic-variants/`; builds
-prepend those definitions to the shared source in memory.
-
-Large instruction-ordered families still need variant-specific arithmetic. Do
-not read their aggregate decision tree directly. Materialize the permutation
-you want to investigate as standalone HLSL instead:
+## Read and compare the HLSL
 
 ```powershell
-# Inspect selectors and their recovered definitions.
+# See the recovered flags and stages, then specialize a painted pixel shader.
 uv run sm-shaders materialize output main_part --list
+uv run sm-shaders materialize output main_part build\painted.hlsl `
+  --selector SM_SHADER_9DDDCDCF5761B059
 
-# Produce one normal HLSL file with all SM_SELECT dispatch removed.
-uv run sm-shaders materialize output main_part readable\main_part.hlsl `
-  --selector SM_SHADER_FFD8D5BCBA95D168
+# Export a searchable offline browser and the HLSL it displays.
+uv run sm-shaders export output build\library --viewer --fp32 -j 8
+Start-Process .\build\library\index.html
 ```
 
-`--define NAME` can be repeated instead of `--selector` when the requested
-definition combination identifies exactly one permutation. The materialized
-file includes the recovered compile definitions, resolved local includes,
-stage, and entry point, so it can be read and compiled without the aggregate
-module around it.
+Open **Proof summary** to filter by module, result, stage or arithmetic rule.
+**DXBC diff** shows original and recompiled instructions, exact literal bits,
+token words, SSA expressions, reflection and bytes. Use **Trace SSA** to
+follow a proof back to individual instructions. Click the result for evidence
+downloads. You can limit the export with `-m main_part` or `--stage pixel`.
 
-Semantic recipes are not accepted merely because they compile. Reconstruction
-compiles each generated implementation and reflects it against the recovered
-DXBC. Signatures, texture and sampler slots, constant-buffer layout, and shader
-stage must remain compatible. The manifest records its source path, token
-fingerprint, recipe name, ABI result, and whether its assembly happens to be
-exact.
+Shared modules contain no per-selector dispatch. `main_part` combines material
+helpers with a common vertex and pixel pipeline. `indirect_light` and
+`indirect_cascade_upscale` each use a single pixel entry point across all
+their variants. Edit the reconstructed files to try a change locally. For
+persistent generator changes, edit the [recipe assets](src/shader_toolchain/recipes/assets)
+and regenerate the relevant modules.
+
+To share just the HLSL, produce a source archive. `--standalone` additionally
+includes every specialized variant and its bindings. To check changes made
+in an unpacked ZIP, pass `--shared` with its `shared` directory to `prove`,
+`build` or `gpu-fuzz`. Use `--library` for an exported standalone tree.
+
+```powershell
+uv run sm-shaders archive output build\shared.zip
+uv run sm-shaders archive output build\all.zip --standalone
+uv run sm-shaders archive output build\indirect.zip -m indirect_cascade_upscale -m indirect_light
+```
+
+## Prove the compiled HLSL against original DXBC
+
+```powershell
+uv run sm-shaders prove output --selector 9DDDCDCF5761B059
+uv run --extra cvc5 sm-shaders prove output --selector 6499CBF6AC5FDE82 `
+  --cvc5 --fp32 --evidence build\proof --proof-tree
+uv run --extra cvc5 sm-shaders replay build\proof --corpus output --cvc5
+uv run sm-shaders prove output --require-all --fp32 -j 8 --report build\proofs.json
+```
+
+`prove` always uses fresh FXC output. It checks full byte identity, then
+binary program identity with a compatible interface. For different programs,
+it decodes both byte streams, builds scalar SSA and proves matching outputs,
+events and loop invariants. Z3 must return a refutation. `--cvc5` requests a
+second independent solver and strict checking for the shader refutations.
+
+`proved` assumes shared deterministic operation semantics. `conditional`
+also lists arithmetic operand symmetries. `--fp32` separately verifies these
+laws under an explicit binary32 policy. `--ordered-only` disallows those
+extra assumptions. Read the [validation guide](docs/TRANSLATION-VALIDATION.md)
+before interpreting the results as claims about a particular driver. GPU
+testing remains a separate check.
 
 ### GPU differential fuzzing
 
@@ -233,17 +200,10 @@ The validated FXAA campaigns and their limitations are recorded in
 uv run sm-shaders verify output
 ```
 
-Verification checks that there are exactly 80 HLSL files, that manifest counts
-agree, and that every one of the 4,141 shader selector branches is present. It
-also prints a SHA-256 digest over every relative path and byte in the corpus.
-
-For the cache with SHA-256
-`d29a016093ec82099f34ebbff852d102d737c8efc0e28eec08bdfea1e205651f`,
-the current v2 corpus has this output digest:
-
-```text
-77aa3c70f9fd46d3ceeb9d33825a45bbc6ffb16464244d813081327b82644445
-```
+Verification checks the manifest, original DXBC and source fingerprints,
+including expansion of the module selectors. It reports a SHA-256 digest
+over the relative paths and file bytes. For a meaningful edit, compare
+the changed program with `prove` or build a new cache.
 
 ## Compile HLSL back to `shaders.sbc`
 
@@ -330,12 +290,14 @@ For decompiler research, force every branch through the compiler with
 decompiler output that does not compile. The deprecated `--strict` flag is an
 alias for `--recompile-all`.
 
-For the untouched validated corpus, the lossless build performs zero HLSL
-compilations and classifies all 4,141 branches as `unchanged-exact`. Its cache
-SHA-256 is:
+An unchanged build tests the lossless recovery path. To validate a whole
+cache made from the readable HLSL, force every compilation and check the
+actual contents after compression against the proof inputs.
 
-```text
-9d7c6d7a753def3b5435faa2375706c9476dbf4d2ac01e40b75fb564e90bf54f
+```powershell
+uv run sm-shaders build output build\forced.sbc --recompile-all --jobs 8
+uv run sm-shaders prove output --require-all --fp32 `
+  --original-cache $original --rebuilt-cache build\forced.sbc
 ```
 
 ## Compare caches
@@ -347,10 +309,10 @@ uv run sm-shaders compare original-shaders.sbc rebuilt-shaders.sbc `
   --report comparison.json --diff-dir assembly-diffs
 ```
 
-The untouched acceptance build matches all 4,141 original disassemblies,
-executable streams, opcode sequences, ABIs, and metadata tables. It has not been
-automatically installed into or runtime-tested by the game; keep the
-Steam-generated cache available when testing it.
+The report distinguishes byte identity, named chunk equality, binary
+program equality, assembly and ABI. The tool leaves the installed cache
+untouched. Keep the Steam-generated original available when testing a
+rebuilt cache.
 
 ## Extract lower-level artifacts
 
@@ -367,5 +329,5 @@ uv run python -m shader_toolchain.sbc `
 ## Test
 
 ```powershell
-uv run pytest
+uv run --extra cvc5 pytest
 ```
