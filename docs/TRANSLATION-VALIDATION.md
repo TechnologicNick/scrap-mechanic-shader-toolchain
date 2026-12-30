@@ -574,6 +574,23 @@ SMT commands or JavaScript. `--corpus` binds the original to a local manifest.
 Use `prove` to test **current source edits**. A saved bundle alone is a
 reproducible claim and supplies no independent provenance.
 
+To apply a viewer proof to the readable shared sources, unpack the HLSL ZIP
+and add `--shared` to native replay.
+
+```powershell
+uv run --extra cvc5 sm-shaders replay build/library --corpus output `
+  --shared build/unpacked/shared --require-all --cvc5 --report build/paired.json
+```
+
+Replay first proves the standalone input. It then compiles the corresponding
+shared entry point directly through FXC with the recovered definitions and
+the includes from the supplied directory. Each result must have the same
+SHA-256 as the raw compiler output that was just verified, before any operand
+permutations. The report's `shared` table records both the shared compiler
+input and output hashes. This also covers a differently formatted tree or
+refactored headers that still produce exactly the same bytes. If FXC produces
+a different program, run `prove --shared` on that tree for its own proof.
+
 The trusted boundary includes Microsoft's shader reflection and compiler
 toolchain, our DXBC decoder, symbolic execution and obligation generation,
 the selected instruction assumptions and the proof solvers. Both solvers

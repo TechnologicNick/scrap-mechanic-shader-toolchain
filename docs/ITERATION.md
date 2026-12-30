@@ -116,10 +116,13 @@ empirical and separate from the proof claims.
 the harness and both devices. It checks all variants of the named modules,
 or the whole corpus if no modules are given. It runs the viewer's Z3 and
 cvc5 checks, the reference FP32 lemmas, the independent Node checker, and
-fresh bitwise comparisons on hardware and WARP. It verifies the standalone
-ZIP files against the viewer and publishes `library/`, `release.json` and
-`sources.zip` together to a new directory. Conditional proofs retain their
-labels and reference-model restrictions. This check covers the exported HLSL.
+fresh bitwise comparisons on hardware and WARP. Node checks the original
+corpus bytes, displayed HLSL and shared includes. Release checks both ZIP
+trees, compiling each shared entry point directly through FXC and requiring
+its output to match the verified standalone compilation. It publishes
+`library/`, `release.json` and `sources.zip` together to a new directory.
+The report records the shared input and output hashes. Conditional proofs
+retain their labels and reference-model restrictions.
 Use the separate [cache binding checks](TRANSLATION-VALIDATION.md) when
 shipping a rebuilt SBC. Refresh recipe edits into the corpus before release.
 

@@ -245,6 +245,7 @@ def test_inactive_edits_preserve_specialization(demo, tmp_path):
 
 
 def test_release_is_fresh_and_requires_both_devices(demo, tmp_path, monkeypatch):
+    import json
     import shutil
     from shader_toolchain import release
     from shader_toolchain.cli import build_parser
@@ -272,6 +273,8 @@ def test_release_is_fresh_and_requires_both_devices(demo, tmp_path, monkeypatch)
 
     monkeypatch.setattr(release, "test_devices", devices)
     assert release.release(args) == 0
-    assert (target / "release.json").is_file()
+    report = json.loads((target / "release.json").read_bytes())
+    assert report["summary"]["matched_shared"] == len(report["shared"]) == 2
+    assert report["summary"]["independent"]["checkedDisplay"] == 2
     assert (target / "sources.zip").is_file()
     assert (target / "library/index.html").is_file()

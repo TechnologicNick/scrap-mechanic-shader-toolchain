@@ -20,6 +20,7 @@ from ..hlsl import resolve_local_includes
 from ..reconstruct import ToolchainError
 from .batch import DEFAULT_WORKERS, Source, comparisons, summarize
 from .bindings import SHADER_FIELDS, Bindings
+from .shared import check_shared
 from .solver import SUCCESS
 
 
@@ -142,6 +143,7 @@ def replay(
     jobs: int | None = None, timeout_ms: int = 10000, cross_check: bool = False,
     fp32: bool = False, original_cache: Path | None = None,
     rebuilt_cache: Path | None = None, require_all: bool = False, restored_cache: Path | None = None,
+    shared: Path | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     """Rebuild the archived HLSL and require byte-for-byte identical queries."""
@@ -244,6 +246,9 @@ def replay(
         summary.update({"source": "replay", "matched_corpus": corpus is not None})
         result = {"format_version": 1, "summary": summary, "shaders": fresh}
         bindings.report(result)
+        if shared is not None:
+            result["shared"] = check_shared(shared, fresh, jobs or DEFAULT_WORKERS)
+            summary["matched_shared"] = len(result["shared"])
         if fp32 or saved_laws:
             from .fp32 import coverage, prove_laws
 

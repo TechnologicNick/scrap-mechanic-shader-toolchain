@@ -213,6 +213,9 @@ def build_parser() -> argparse.ArgumentParser:
     replay_parser.add_argument(
         "--corpus", type=Path, help="check the original bytes and shader identity against this corpus",
     )
+    replay_parser.add_argument(
+        "--shared", type=Path, help="also require a shared HLSL tree to compile to the verified FXC bytes",
+    )
     replay_parser.add_argument("--selector", help="full SM_SHADER_ selector or 16-digit hex ID")
     replay_parser.add_argument("-j", "--jobs", type=int, help="compiler and solver processes (up to 8 by default)")
     replay_parser.add_argument("--timeout-ms", type=int, default=10000, help="per solver check")
@@ -426,7 +429,7 @@ def main() -> int:
                 if args.report and args.report.exists():
                     raise ToolchainError(f"report path already exists: {args.report}")
                 result = replay(
-                    args.evidence, corpus=args.corpus, selector=args.selector, jobs=args.jobs,
+                    args.evidence, corpus=args.corpus, selector=args.selector, jobs=args.jobs, shared=args.shared,
                     timeout_ms=args.timeout_ms, cross_check=args.cvc5, fp32=args.fp32, progress=progress,
                     **cache_options,
                 )

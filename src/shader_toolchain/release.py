@@ -11,6 +11,7 @@ from pathlib import Path
 from .artifacts import digest
 from .export import archive_sources, export_library
 from .iteration_devices import test_devices
+from .proof.shared import check_shared
 from .publish import publish_new
 from .reconstruct import ToolchainError, output_digest
 
@@ -66,30 +67,34 @@ def release(args):
                 or checked["matchedCorpus"] != len(rows) or checked["checkedDisplay"] != len(rows)
                 or args.restore_order and (checked["conditional"] or checked["restored"] != changed)):
             raise ToolchainError("independent checker left open obligations")
-        print(f"Testing {len(rows) + changed} programs on hardware and WARP", flush=True)
-        devices = test_devices(None, corpus, manifest, rows, None, "both", args.cases,
-                               None, viewer, None)
-        if devices.get("failed") or devices.get("executed") != 2 * (len(rows) + changed):
-            raise ToolchainError("incomplete or failed release device comparisons")
+        print("Checking both archived source trees against the verified FXC output", flush=True)
         archive = archive_sources(corpus, root / "sources.zip", modules=args.modules, standalone=True)
         with zipfile.ZipFile(root / "sources.zip") as packed:
+            shared = check_shared(corpus / "semantic", rows, args.jobs, archive=packed)
             index = json.loads((viewer / "index.json").read_bytes())
             for row in index["shaders"]:
                 for path in (row["source"], row["bindings"], *row["libraries"]):
                     if packed.read("standalone/" + path) != (viewer / path).read_bytes():
                         raise ToolchainError(f"{path} differs from the validated viewer")
+        print(f"Testing {len(rows) + changed} programs on hardware and WARP", flush=True)
+        devices = test_devices(None, corpus, manifest, rows, None, "both", args.cases,
+                               None, viewer, None)
+        if devices.get("failed") or devices.get("executed") != 2 * (len(rows) + changed):
+            raise ToolchainError("incomplete or failed release device comparisons")
         if original != output_digest(corpus / "semantic") or manifest != json.loads(
             (corpus / "manifest.json").read_bytes()
         ):
             raise ToolchainError("corpus inputs changed during release")
         summary = {
             "variants": len(rows), "statuses": report["summary"]["statuses"],
+            "matched_shared": len(shared),
             "restore_order": args.restore_order, "changed": changed,
             "independent": checked, "devices": devices, "sources_sha256": archive["sha256"],
             "proofs_sha256": digest((viewer / "proofs.json").read_bytes()),
         }
         (root / "release.json").write_text(json.dumps({
-            "summary": summary, "comparisons": {r["selector"]: r["devices"] for r in rows},
+            "summary": summary, "shared": shared,
+            "comparisons": {r["selector"]: r["devices"] for r in rows},
             "restored_comparisons": {
                 r["selector"]: r["restored_devices"] for r in rows if "restored" in r
             },

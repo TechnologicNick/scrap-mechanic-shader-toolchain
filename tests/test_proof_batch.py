@@ -191,6 +191,32 @@ def test_replay_viewer_download_and_stale_source(demo, tmp_path, monkeypatch, ca
         replay(dest, jobs=1)
 
 
+def test_replay_compiles_shared_guards_and_headers_against_standalone_proof(demo, tmp_path):
+    dest = tmp_path / "view"
+    export_library(demo, dest, viewer=True, restore_order=has_writer, jobs=1)
+    shared = tmp_path / "shared"
+    shutil.copytree(demo / "semantic", shared)
+    source = shared / "demo.hlsl"
+    header = shared / "implementation.hlsl"
+    preamble, program = source.read_text().split("float shade(", 1)
+    header.write_text("float shade(" + program)
+    source.write_text(preamble + '#include "implementation.hlsl"\n')
+
+    report = replay(dest, shared=shared, corpus=demo, require_all=True, jobs=2)
+    assert report["summary"]["matched_shared"] == 2
+    for row in report["shaders"]:
+        check = report["shared"][row["selector"]]
+        assert check["source_sha256"] != row["source_sha256"]
+        assert check["rebuilt_sha256"] == row["rebuilt_sha256"]
+    header.write_text(header.read_text().replace("p.y * p.x", "p.y + p.x"))
+    assert replay(dest, shared=shared, selector="000000000000000A")["summary"]["matched_shared"] == 1
+    with pytest.raises(ToolchainError, match="000B: shared FXC output differs"):
+        replay(dest, shared=shared, jobs=1)
+    header.write_text("invalid shader")
+    with pytest.raises(ToolchainError, match="shared compilation failed"):
+        replay(dest, shared=shared, jobs=1)
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline checker")
 def test_portable_library_check_reads_inert_data_and_binds_the_actual_export(demo, tmp_path):
     dest = tmp_path / "library"
