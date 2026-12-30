@@ -138,7 +138,7 @@ def export_library(
     fp32: bool = False,
     probe_device: str | None = None, restore_order: bool = False,
     original_cache: Path | None = None, rebuilt_cache: Path | None = None,
-    restored_cache: Path | None = None, require_all: bool = False,
+    restored_cache: Path | None = None, require_all: bool = False, verify_shared: bool = False,
 ) -> dict[str, Any]:
     """Publish a new, self-contained source library only after all checks pass."""
     if cross_check and not viewer:
@@ -149,6 +149,8 @@ def export_library(
         raise ToolchainError("--probe-fp32 requires --viewer when exporting")
     if restore_order and not viewer:
         raise ToolchainError("--restore-order requires --viewer when exporting")
+    if verify_shared and not viewer:
+        raise ToolchainError("--verify-shared requires --viewer when exporting")
     bind = bool(original_cache or rebuilt_cache or restored_cache or require_all)
     if bind and not viewer:
         raise ToolchainError("cache checks require --viewer when exporting")
@@ -205,7 +207,7 @@ def export_library(
                 )
             proofs = write_viewer(
                 corpus, root, shaders, rows, jobs=jobs, cross_check=cross_check, fp32=fp32,
-                probe_device=probe_device, restore_order=restore_order, bindings=bindings,
+                probe_device=probe_device, restore_order=restore_order, bindings=bindings, verify_shared=verify_shared,
             )
         publish_new(root, output)
     return {
@@ -217,6 +219,7 @@ def export_library(
             "report": str(output / "proofs.json"),
             "statuses": proofs["statuses"],
             "cross_checked": proofs["cross_checked"],
+            **({"matched_shared": proofs["matched_shared"]} if verify_shared else {}),
             **{k: v for k, v in proofs.items() if "packed_" in k or k.endswith("_cache_sha256")},
             **({"restored": proofs["restored"]} if "restored" in proofs else {}),
             **({"fp32": proofs["fp32"]} if fp32 else {}),

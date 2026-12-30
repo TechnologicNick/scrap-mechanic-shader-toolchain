@@ -16,6 +16,8 @@ from .features import specialize_features
 from .hlsl import FEATURE_MARKER, LOCAL_INCLUDE, SharedModule
 from .proof.batch import DEFAULT_WORKERS, comparisons, summarize
 from .proof.bindings import Bindings
+from .proof.shared import check_shared, snapshot_module
+from .reconstruct import ToolchainError
 from .reflect import ShaderReflector, linkage_mismatch
 from .sbc import D3DCompiler
 from .viewer_diff import diff_payload, exported_source, swap_sites
@@ -120,6 +122,7 @@ def _shared_sources(module: _Module, source: SharedModule, variants: list[dict])
     return [
         {
             "path": path, "lines": module.text(text), "guards": guards[path],
+            **({"finalNewline": False} if not text.endswith("\n") else {}),
             "includes": {name: files[target] for name, target in source.links[path].items()},
         }
         for path, text in source.files.items()
@@ -154,7 +157,7 @@ def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
     cross_check: bool = False, fp32: bool = False,
     probe_device: str | None = None, restore_order: bool = False,
-    bindings: Bindings | None = None,
+    bindings: Bindings | None = None, verify_shared: bool = False,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
     originals, groups, sources, laws = prepare_viewer(
@@ -165,11 +168,24 @@ def write_viewer(
     with closing(comparisons(
         sources, jobs=min(jobs, len(rows)), cross_check=cross_check, restore_order=restore_order,
     )) as results:
-        return _publish(corpus, root, originals, groups, results, laws, bindings=bindings)
+        return _publish(corpus, root, originals, groups, results, laws, bindings=bindings,
+                        shared_jobs=jobs if verify_shared else None)
+
+
+def _bind_shared(root: Path, report: dict, catalog: list[dict], jobs: int) -> None:
+    """Connect the shared tab to the very same binary proofs as the standalone tab."""
+    if report["summary"]["unresolved"]:
+        raise ToolchainError("shared verification needs successful standalone proofs")
+    verified = check_shared(root / "shared", report["shaders"], jobs)
+    for row in catalog:
+        row["sharedInput"] = verified[row["selector"]]["source_sha256"]
+    report["shared"] = verified
+    report["summary"]["matched_shared"] = len(verified)
 
 
 def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None,
-             cached_diff=None, semantic=None, *, bindings: Bindings | None = None) -> dict:
+             cached_diff=None, semantic=None, *, bindings: Bindings | None = None,
+             shared_jobs: int | None = None) -> dict:
     data = root / "_reader"
     compiler = D3DCompiler()
     reflector = ShaderReflector()
@@ -180,7 +196,12 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
         module = _Module()
         shared = []
         if originals[variants[0]["selector"]].get("semantic_module_kind") == "shared":
-            shared = _shared_sources(module, SharedModule.read(semantic or corpus / "semantic", name), variants)
+            source = SharedModule.read(semantic or corpus / "semantic", name)
+            shared = _shared_sources(module, source, variants)
+            if shared_jobs is not None:
+                snapshot_module(root / "shared", source)
+        elif shared_jobs is not None:
+            raise ToolchainError(f"{name} has no shared module")
         for column, row in enumerate(variants):
             selector = row["selector"]
             item = next(results)
@@ -238,10 +259,12 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
             "shared": shared,
         })
     _script(data / "swaps.js", "loadShaderSwaps", {"lines": list(lines), "sites": swaps})
-    _script(data / "catalog.js", "loadShaderCatalog", catalog)
     summary = summarize(proofs)
     summary["source"] = "development-preview" if cached_diff else "standalone"
     report = {"format_version": 1, "summary": summary, "shaders": proofs}
+    if shared_jobs is not None:
+        _bind_shared(root, report, catalog, shared_jobs)
+    _script(data / "catalog.js", "loadShaderCatalog", catalog)
     if bindings:
         bindings.report(report)
     if laws:

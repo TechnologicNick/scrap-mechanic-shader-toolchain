@@ -253,6 +253,72 @@ async function shaderHash(raw) {
   return Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
 }
 
+// Re-expand what the reader actually displays. Only read the module's line
+// dictionary and files. No use of the captured FXC input to fill missing text.
+function displayedInputs(view, row) {
+  function check(condition, name) {
+    if (!condition) throw new Error("Displayed HLSL mismatch · " + name);
+  }
+  function source(indices, newline = true) {
+    const text = indices.map(i => {
+      check(Number.isInteger(i) && typeof view.lines[i] === "string", "line index");
+      return view.lines[i];
+    });
+    return text.join("\n") + (text.length && newline ? "\n" : "");
+  }
+  function expand(files) {
+    const seen = new Set(), stack = new Set();
+    const paths = new Map(files.map((file, i) => [file.path, i]));
+    check(paths.size === files.length, "duplicate source");
+    function visit(i) {
+      const file = files[i];
+      check(file && !stack.has(i), "missing or cyclic include");
+      stack.add(i);
+      seen.add(i);
+      const body = source(file.lines, file.finalNewline);
+      const result = body.replace(/^\s*#include\s+"([^"]+)"\s*$/gm, (_, name) => {
+        const parts = file.path.split("/").slice(0, -1);
+        for (const step of name.replaceAll("\\", "/").split("/")) {
+          if (step === "..") check(parts.pop(), name);
+          else if (step && step !== ".") parts.push(step);
+        }
+        const target = paths.get(parts.join("/"));
+        check(target !== undefined && (!file.includes || file.includes[name] === target), name);
+        return visit(target).trimEnd();
+      });
+      stack.delete(i);
+      return result;
+    }
+    const input = visit(0);
+    check(seen.size === files.length, "unreferenced source");
+    return input;
+  }
+  check(view.name === row.source_name, "module");
+  const code = view.code[row.selector];
+  const paths = [row.source, row.bindings, ...row.libraries];
+  check(code?.length === paths.length + 2, "file count");
+  const input = expand(paths.map((path, i) => ({path, lines: code[i]})));
+  if (!row.sharedInput) return {input};
+  check(view.shared[0]?.path === row.source_name + ".hlsl", "shared entry point");
+  const defines = row.defines.map(token => {
+    const i = token.indexOf("=");
+    return "#define " + (i < 0 ? token + " 1" : token.slice(0, i) + " " + token.slice(i + 1)) + "\n";
+  });
+  const shared = "// Recovered compile definitions.\n" + defines.join("") + expand(view.shared);
+  return {input, shared};
+}
+
+async function verifyDisplayedInputs(view, row, snapshot) {
+  const {input, shared} = displayedInputs(view, row);
+  if (input !== snapshot.input || row.selector !== snapshot.record.selector) {
+    throw new Error("Displayed standalone HLSL differs from FXC input");
+  }
+  if (shared && await shaderHash(new TextEncoder().encode(shared)) !== row.sharedInput) {
+    throw new Error("Displayed shared HLSL differs from FXC input");
+  }
+  return shared;
+}
+
 async function checkShaderPacking(snapshot, original) {
   const decode = base64 => Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
   const same = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
@@ -464,5 +530,6 @@ async function checkRestoredSnapshot(raw) {
 
 // Node can run the exact same checker over offline bundles without a browser.
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = {checkShaderQuery, checkShaderSnapshot, restoredSnapshot, checkRestoredSnapshot};
+  module.exports = {checkShaderQuery, checkShaderSnapshot, restoredSnapshot, checkRestoredSnapshot,
+    verifyDisplayedInputs};
 }

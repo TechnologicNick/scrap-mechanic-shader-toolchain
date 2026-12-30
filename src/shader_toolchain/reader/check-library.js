@@ -9,7 +9,7 @@ const zlib = require("node:zlib");
 const assert = require("node:assert/strict");
 const {parseArgs} = require("node:util");
 const {createHash} = require("node:crypto");
-const {checkShaderSnapshot, checkShaderQuery, checkRestoredSnapshot} = require("./check.js");
+const {checkShaderSnapshot, checkShaderQuery, checkRestoredSnapshot, verifyDisplayedInputs} = require("./check.js");
 globalThis.crypto ??= require("node:crypto").webcrypto;
 
 function json(file) {
@@ -96,6 +96,7 @@ function sharedDisplay(root, view, seen) {
   for (const file of view.shared) {
     const text = files.get(file.path);
     displayed(view, file.lines, text, file.path);
+    if (file.finalNewline !== undefined) assert.equal(file.finalNewline, text.endsWith("\n"));
     const links = {};
     for (const [, name] of text.matchAll(/^\s*#include\s+"([^"]+)"\s*$/gm)) {
       const target = path.posix.join(path.posix.dirname(file.path), name.replaceAll("\\", "/"));
@@ -107,7 +108,7 @@ function sharedDisplay(root, view, seen) {
   }
 }
 
-function* snapshots(target, shared, summary) {
+async function* snapshots(target, shared, summary) {
   if (fs.statSync(target).isFile()) {
     assert.ok(!shared, "--shared needs a library directory");
     yield json(target);
@@ -124,6 +125,15 @@ function* snapshots(target, shared, summary) {
   const reader = path.join(root, "_reader");
   const catalog = payload(path.join(reader, "catalog.js"), "loadShaderCatalog");
   assert.equal(catalog.length, shaders.length, "Catalog size mismatch");
+  const sources = new Set(shared ? [shared] : []);
+  if (report.shared || report.summary.matched_shared !== undefined) {
+    const embedded = path.join(root, "shared");
+    assert.equal(fs.realpathSync(embedded), embedded, "Invalid shared source directory");
+    sources.add(embedded);
+    assert.equal(report.summary.matched_shared, shaders.length, "Incomplete shared source report");
+    assert.equal(Object.keys(report.shared).length, shaders.length, "Different shared source count");
+    summary.sharedInputs = 0;
+  }
   let view, column = 0;
   const seen = new Set();
   summary.checkedDisplay = 0;
@@ -171,18 +181,25 @@ function* snapshots(target, shared, summary) {
       view = payload(path.join(reader, "module-" + name + ".js"), "loadShaderModule");
       assert.equal(view.name, name, "Wrong module");
       column = 0;
-      if (shared) sharedDisplay(shared, view, seen);
+      for (const dir of sources) sharedDisplay(dir, view, seen);
     }
     assert.equal(row.column, column++, "Different module column");
     const paths = [entry.source, entry.bindings, ...entry.libraries], code = view.code[selector];
     assert.equal(code.length, paths.length + 2, "Different displayed file count");
     assert.equal(files.size, paths.length, "Different compiler file count");
     paths.forEach((p, i) => displayed(view, code[i], files.get(p), p));
+    const direct = await verifyDisplayedInputs(view, row, snapshot);
+    if (report.shared || direct) {
+      assert.ok(direct && report.shared?.[selector]?.source_sha256 === row.sharedInput &&
+        report.shared[selector].rebuilt_sha256 === record.rebuilt_sha256,
+        "Different shared compilation record for " + selector);
+      ++summary.sharedInputs;
+    }
     ++summary.checkedDisplay;
     yield snapshot;
   }
   assert.equal(selectors.size, 0, "Missing proof records");
-  if (shared) summary.sharedFiles = seen.size;
+  if (sources.size) summary.sharedFiles = seen.size;
 }
 
 async function main(args) {
@@ -199,7 +216,7 @@ async function main(args) {
     unresolved: 0, translations: 0, instructions: 0, obligations: 0, open: 0};
   if (restored) Object.assign(summary, {restored: 0, reorderedInstructions: 0, splits: 0});
   const match = corpus ? reference(corpus, summary) : null;
-  for (const data of snapshots(positionals[0], shared && fs.realpathSync(shared), summary)) {
+  for await (const data of snapshots(positionals[0], shared && fs.realpathSync(shared), summary)) {
     if (match) match(data);
     ++summary.snapshots;
     try {

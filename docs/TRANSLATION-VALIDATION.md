@@ -534,7 +534,7 @@ shaders. This command checks the entire job table, each original shader
 and both rebuilt outputs before publishing the library.
 
 ```powershell
-uv run --extra cvc5 sm-shaders export output build\cache-view --viewer `
+uv run --extra cvc5 sm-shaders export output build\cache-view --viewer --verify-shared `
   --cvc5 --fp32 --restore-order --require-all --original-cache $original `
   --rebuilt-cache build\compiled.sbc --restored-cache build\ordered.sbc -j 8
 node build/cache-view/_reader/check-library.js --restored build/cache-view
@@ -574,8 +574,24 @@ SMT commands or JavaScript. `--corpus` binds the original to a local manifest.
 Use `prove` to test **current source edits**. A saved bundle alone is a
 reproducible claim and supplies no independent provenance.
 
-To apply a viewer proof to the readable shared sources, unpack the HLSL ZIP
-and add `--shared` to native replay.
+### Prove the shared entry points
+
+With `export --viewer --verify-shared`, each shared module and all of its
+headers are copied to `shared/` inside the library. FXC compiles both forms
+of each shader. The export only succeeds when every standalone result has
+a successful proof or exact match and each direct shared compilation produces
+the same binary. Native replay automatically checks the embedded tree.
+
+Open **Evidence → Shared HLSL**. The browser expands the displayed lines
+with the recovered definitions and checks the exact input hash before
+offering **Shared FXC input** and **Shared replay bundle**. Replay the
+download the same way as the regular bundle. It compiles the full shared
+entry point without the standalone specialization pass. The local browser
+check re-expands both visible forms and checks the saved input hashes.
+Only native replay invokes FXC.
+
+To apply a viewer proof to a separate copy of the readable shared sources,
+unpack the HLSL ZIP and add `--shared` to native replay.
 
 ```powershell
 uv run --extra cvc5 sm-shaders replay build/library --corpus output `

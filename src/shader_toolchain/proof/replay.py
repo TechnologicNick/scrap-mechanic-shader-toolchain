@@ -102,15 +102,15 @@ def _index(rows: list[dict]) -> dict[str, dict]:
     return by_key
 
 
-def _load(root: Path) -> tuple[dict[str, dict], Callable, dict | None]:
+def _load(root: Path) -> tuple[dict[str, dict], Callable, dict | None, tuple[Path, dict] | None]:
     if root.is_file() and root.name in {"report.json", "proofs.json", "result.json"}:
         root = root.parent
     if root.is_file():
         bundle = json.loads(root.read_bytes())
-        return _index([bundle["record"]]), lambda row, b: _unpack(bundle, row, b), bundle.get("fp32")
+        return _index([bundle["record"]]), lambda row, b: _unpack(bundle, row, b), bundle.get("fp32"), None
     if (root / "result.json").is_file():
         row = json.loads((root / "result.json").read_bytes())
-        return _index([row]), lambda row, _: _directory(root, row), None
+        return _index([row]), lambda row, _: _directory(root, row), None, None
     viewer = (root / "proofs.json").is_file()
     report = json.loads((root / ("proofs.json" if viewer else "report.json")).read_bytes())
     rows = _index(report["shaders"])
@@ -134,8 +134,16 @@ def _load(root: Path) -> tuple[dict[str, dict], Callable, dict | None]:
         index = _index(json.loads((root / "index.json").read_bytes())["shaders"])
         if index.keys() != rows.keys():
             raise ToolchainError("library selectors differ from proof report")
-        return rows, lambda row, b: _viewer(root, row, index[row["selector"]], b, report), laws
-    return rows, lambda row, _: _directory(root / row["selector"][10:], row), laws
+        embedded = None
+        if "shared" in report or "matched_shared" in report["summary"]:
+            if report["shared"].keys() != rows.keys() or report["summary"]["matched_shared"] != len(rows):
+                raise ToolchainError("incomplete shared source report")
+            shared = root / "shared"
+            if shared.resolve().parent != root or shared.resolve() != shared:
+                raise ToolchainError("invalid shared source directory")
+            embedded = shared, report["shared"]
+        return rows, lambda row, b: _viewer(root, row, index[row["selector"]], b, report), laws, embedded
+    return rows, lambda row, _: _directory(root / row["selector"][10:], row), laws, None
 
 
 def replay(
@@ -148,7 +156,7 @@ def replay(
 ) -> dict:
     """Rebuild the archived HLSL and require byte-for-byte identical queries."""
     try:
-        rows, load, saved_laws = _load(root.resolve())
+        rows, load, saved_laws, embedded = _load(root.resolve())
         if selector:
             key = "SM_SHADER_" + selector.upper().removeprefix("SM_SHADER_")
             if key not in rows:
@@ -246,7 +254,17 @@ def replay(
         summary.update({"source": "replay", "matched_corpus": corpus is not None})
         result = {"format_version": 1, "summary": summary, "shaders": fresh}
         bindings.report(result)
-        if shared is not None:
+        if embedded:
+            directory, stored = embedded
+            actual = check_shared(directory, fresh, jobs or DEFAULT_WORKERS)
+            if actual != {key: stored[key] for key in rows}:
+                raise ToolchainError("embedded shared inputs differ from the proof report")
+            result["shared"] = actual
+            summary["matched_shared"] = len(actual)
+        if shared is not None and (not embedded or shared.resolve() != embedded[0]):
+            if embedded:
+                result["embedded_shared"] = result["shared"]
+                summary["matched_embedded_shared"] = len(result["shared"])
             result["shared"] = check_shared(shared, fresh, jobs or DEFAULT_WORKERS)
             summary["matched_shared"] = len(result["shared"])
         if fp32 or saved_laws:

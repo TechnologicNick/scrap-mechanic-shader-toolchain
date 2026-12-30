@@ -16,8 +16,9 @@ async function showLocalCheck(disabled = new Set(), selected = -1, premise = nul
   back.onclick = site ? () => showTrace(premise.op, "", site) : showEvidence;
   back.focus({preventScroll: true});
   const integrity = traceElement(header, "span", "Checking the saved binaries…");
-  let proof;
+  let proof, shared;
   try {
+    shared = await verifyDisplayedInputs(moduleData, current, rawDiff);
     proof = snapshot.record.operand_order ? await checkRestoredSnapshot(rawDiff) : await checkShaderSnapshot(snapshot);
     if (!root.isConnected) return;
     if (!binary && proof.goals.length !== diffGraph.goals.length) throw new Error("Trace length mismatch");
@@ -28,6 +29,9 @@ async function showLocalCheck(disabled = new Set(), selected = -1, premise = nul
   }
   integrity.textContent = "✓ SHA-256 fingerprints match the record";
   integrity.className = "closedCheck";
+  traceElement(root, "p", shared
+    ? "✓ Expanded the displayed standalone and shared HLSL. Both match their saved FXC inputs."
+    : "✓ Expanded the displayed standalone HLSL. It matches the saved FXC input.");
   if (cacheEntry()) {
     const entry = cacheEntry().record;
     traceElement(root, "p", "✓ Checked the packed shader against the compiler output. " +

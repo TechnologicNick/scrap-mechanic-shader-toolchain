@@ -622,6 +622,58 @@ function orderEvidence(add) {
   };
 }
 
+function replaySnapshot(raw, input = raw.input, sourceHash = raw.record.source_sha256) {
+  const record = {...raw.record, source_sha256: sourceHash};
+  const snapshot = {
+    record, input, query: raw.query, original: {binary: raw.original.binary},
+    rebuilt: {binary: raw.rebuilt.binary},
+  };
+  if (raw.restored) {
+    record.restored = {...record.restored, source_sha256: sourceHash};
+    snapshot.restored = {
+      rebuilt: {binary: raw.restored.rebuilt.binary}, query: raw.restored.query,
+    };
+  }
+  if (raw.packing) snapshot.packing = raw.packing;
+  if (floatLaws && record.status === "conditional") snapshot.fp32 = floatLaws;
+  return snapshot;
+}
+
+function sharedEvidence(add) {
+  const row = current, raw = rawDiff;
+  if (!row.sharedInput) return;
+  const box = add("details", "");
+  box.className = "sharedProof";
+  add("summary", "Shared HLSL · same FXC output", box);
+  add("p", "FXC compiled the shared entry point with this variant’s defines and produced the same bytes as the standalone HLSL. Both inputs use the same binary proof.", box);
+  const controls = add("div", "", box);
+  function save(label, suffix, contents) {
+    const button = add("button", label + " ↓", controls);
+    button.className = "inspect";
+    button.onclick = () => {
+      const link = document.createElement("a");
+      link.download = row.id + "-shared-" + suffix;
+      link.href = URL.createObjectURL(new Blob([contents()]));
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    };
+  }
+  // Only offer the alternative input when the exact text reconstructed
+  // from the shared tabs is the one that FXC checked at export time.
+  verifyDisplayedInputs(moduleData, row, raw).then(text => {
+    if (!box.isConnected) return;
+    save("Shared FXC input", "input.hlsl", () => text);
+    save("Shared replay bundle", "evidence.json",
+      () => JSON.stringify(replaySnapshot(raw, text, row.sharedInput)));
+  }).catch(error => {
+    controls.textContent = error.message;
+    controls.className = "openCheck";
+  });
+  add("pre", "Shared FXC input SHA-256\n" + row.sharedInput, box);
+  add("pre", "uv run --extra cvc5 sm-shaders replay " + row.id +
+    "-shared-evidence.json --cvc5 --corpus output", box);
+}
+
 function showEvidence() {
   const {record: r, original, rebuilt, query, input} = diffData;
   const panel = $("proofInfo");
@@ -643,6 +695,7 @@ function showEvidence() {
     check.onclick = () => showLocalCheck();
   }
   add("p", r.source_name + " · " + r.entry_point + " · " + r.profile + " · " + r.compiler_flags);
+  if (canReplay) sharedEvidence(add);
   packingEvidence(add);
   orderEvidence(add);
   if (cacheEntry()) add("h3", "Before packing · " + verdicts[r.status]);
@@ -748,20 +801,7 @@ function showEvidence() {
     return;
   }
   $("downloads").replaceChildren();
-  if (canReplay) {
-    const snapshot = {
-      record: rawDiff.record, input, query: rawDiff.query, original: {binary: original.binary},
-      rebuilt: {binary: rawDiff.rebuilt.binary},
-    };
-    if (rawDiff.restored) {
-      snapshot.restored = {
-        rebuilt: {binary: rawDiff.restored.rebuilt.binary}, query: rawDiff.restored.query,
-      };
-    }
-    if (rawDiff.packing) snapshot.packing = rawDiff.packing;
-    if (floatLaws && rawDiff.record.status === "conditional") snapshot.fp32 = floatLaws;
-    downloadFile("Replay bundle", "evidence.json", JSON.stringify(snapshot));
-  }
+  if (canReplay) downloadFile("Replay bundle", "evidence.json", JSON.stringify(replaySnapshot(rawDiff)));
   const prefix = r.operand_order ? "restored-" : "";
   if (query) downloadFile("SMT-LIB", prefix + "query.smt2", query);
   if (diffData.witness) downloadFile("Witness", "witness.smt2", diffData.witness);

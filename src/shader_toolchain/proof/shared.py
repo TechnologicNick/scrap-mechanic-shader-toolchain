@@ -5,16 +5,25 @@ from __future__ import annotations
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from zipfile import ZipFile
 
 from ..hlsl import SharedModule
 from ..reconstruct import ToolchainError
 from ..sbc import D3DCompiler
 
 
-def check_shared(
-    root: Path, records: list[dict], jobs: int, *, archive: ZipFile | None = None,
-) -> dict[str, dict[str, str]]:
+def snapshot_module(root: Path, module: SharedModule) -> None:
+    """Write the same normalized source text used to populate the reader."""
+    for path, text in module.files.items():
+        file = root / path
+        if file.exists():
+            if file.read_bytes() != text.encode():
+                raise ToolchainError(f"shared file changed while exporting: {path}")
+        else:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(text.encode())
+
+
+def check_shared(root: Path, records: list[dict], jobs: int) -> dict[str, dict[str, str]]:
     """Check the exact FXC input to the existing proofs, before operand restoration.
 
     Directly compile the entry points with the supplied feature guards and
@@ -27,14 +36,6 @@ def check_shared(
         for path, text in module.files.items():
             if files.setdefault(path, text) != text:
                 raise ToolchainError(f"shared file changed while loading: {path}")
-
-    if archive is not None:
-        entries = [p for p in archive.namelist() if p.startswith("shared/")]
-        if sorted(entries) != sorted("shared/" + path for path in files):
-            raise ToolchainError("archive shared files differ from the selected include trees")
-        for path, text in files.items():
-            if archive.read("shared/" + path) != text.encode():
-                raise ToolchainError(f"shared archive source differs: {path}")
 
     compiler = D3DCompiler()
 

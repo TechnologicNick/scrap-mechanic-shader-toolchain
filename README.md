@@ -110,7 +110,7 @@ uv run sm-shaders materialize output main_part build\painted.hlsl `
   --selector SM_SHADER_9DDDCDCF5761B059
 
 # Export a searchable offline browser and the HLSL it displays.
-uv run sm-shaders export output build\library --viewer --fp32 -j 8
+uv run sm-shaders export output build\library --viewer --verify-shared --fp32 -j 8
 Start-Process .\build\library\index.html
 ```
 
@@ -128,6 +128,13 @@ matches the formula to their behavior and checks the proof with the selected
 arithmetic rules. Run `node src/shader_toolchain/reader/check-library.js build/library`
 to check a whole export without FXC. You can limit the export with
 `-m main_part` or `--stage pixel`.
+
+`--verify-shared` puts a readable `shared/` tree beside the standalone
+files and requires both forms to compile to the same DXBC. In **Evidence**
+open **Shared HLSL** to download the direct FXC input or a separate replay
+bundle for the shared entry point. Native replay checks both forms of a
+verified library. To compare a separate source ZIP, unpack it and add
+`--shared path/to/shared` to `replay`.
 
 Shared modules contain no per-selector dispatch. `main_part` combines material
 helpers with a common vertex and pixel pipeline. `indirect_light` and

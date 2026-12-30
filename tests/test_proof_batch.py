@@ -217,6 +217,46 @@ def test_replay_compiles_shared_guards_and_headers_against_standalone_proof(demo
         replay(dest, shared=shared, jobs=1)
 
 
+def test_verified_viewer_replays_embedded_sources_and_rejects_stale_shared_hash(demo, tmp_path):
+    dest = tmp_path / "verified"
+    with pytest.raises(ToolchainError, match="requires --viewer"):
+        export_library(demo, dest, verify_shared=True)
+    result = export_library(demo, dest, verify_shared=True, viewer=True, jobs=1)
+    assert result["matched_shared"] == 2
+    expected = json.loads((dest / "proofs.json").read_bytes())["shared"]
+    matched = replay(dest, corpus=demo, shared=demo / "semantic", jobs=1)
+    assert matched["shared"] == matched["embedded_shared"] == expected
+    assert matched["summary"]["matched_embedded_shared"] == 2
+    selected = replay(dest / "proofs.json", selector="000000000000000A", jobs=1)
+    assert selected["summary"]["matched_shared"] == 1
+    assert (dest / "shared/demo.hlsl").read_bytes() == (demo / "semantic/demo.hlsl").read_text().encode()
+    command = ["node", dest / "_reader/check-library.js", dest]
+    if shutil.which("node"):
+        assert json.loads(subprocess.check_output(command))["sharedInputs"] == 2
+    file = dest / "shared/demo.hlsl"
+    file.write_text(file.read_text() + "\n// This does not change the compiled bytes.\n")
+    with pytest.raises(ToolchainError, match="embedded shared inputs differ"):
+        replay(dest, jobs=1, shared=demo / "semantic")
+    if shutil.which("node"):
+        result = subprocess.run(command, capture_output=True)
+        assert result.returncode == 1 and b"Displayed HLSL differs" in result.stderr
+
+
+def test_verified_export_does_not_publish_when_shared_compiler_disagrees(demo, tmp_path, monkeypatch):
+    from shader_toolchain.hlsl import SharedModule
+
+    original = SharedModule.compiler_source
+
+    def changed(self, defines):
+        return original(self, defines).replace("p.y * p.x", "p.y + p.x")
+
+    monkeypatch.setattr(SharedModule, "compiler_source", changed)
+    dest = tmp_path / "bad"
+    with pytest.raises(ToolchainError, match="shared FXC output differs"):
+        export_library(demo, dest, viewer=True, verify_shared=True, jobs=1)
+    assert not dest.exists()
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline checker")
 def test_portable_library_check_reads_inert_data_and_binds_the_actual_export(demo, tmp_path):
     dest = tmp_path / "library"

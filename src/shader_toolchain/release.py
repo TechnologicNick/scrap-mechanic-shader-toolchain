@@ -11,7 +11,6 @@ from pathlib import Path
 from .artifacts import digest
 from .export import archive_sources, export_library
 from .iteration_devices import test_devices
-from .proof.shared import check_shared
 from .publish import publish_new
 from .reconstruct import ToolchainError, output_digest
 
@@ -42,7 +41,8 @@ def release(args):
         viewer = root / "library"
         print("Compiling and checking the exported HLSL with both solvers", flush=True)
         export_library(corpus, viewer, modules=args.modules, viewer=True,
-                       jobs=args.jobs, cross_check=True, fp32=True, restore_order=args.restore_order)
+                       jobs=args.jobs, cross_check=True, fp32=True, restore_order=args.restore_order,
+                       verify_shared=True)
         report = json.loads((viewer / "proofs.json").read_bytes())
         rows = report["shaders"]
         if (len(rows) != len(selected)
@@ -68,9 +68,15 @@ def release(args):
                 or args.restore_order and (checked["conditional"] or checked["restored"] != changed)):
             raise ToolchainError("independent checker left open obligations")
         print("Checking both archived source trees against the verified FXC output", flush=True)
+        shared = report["shared"]
         archive = archive_sources(corpus, root / "sources.zip", modules=args.modules, standalone=True)
         with zipfile.ZipFile(root / "sources.zip") as packed:
-            shared = check_shared(corpus / "semantic", rows, args.jobs, archive=packed)
+            files = sorted(p.relative_to(viewer).as_posix() for p in (viewer / "shared").rglob("*") if p.is_file())
+            if sorted(p for p in packed.namelist() if p.startswith("shared/")) != files:
+                raise ToolchainError("archive shared files differ from the selected include trees")
+            for path in files:
+                if packed.read(path) != (viewer / path).read_bytes():
+                    raise ToolchainError(f"{path} differs from the verified shared tree")
             index = json.loads((viewer / "index.json").read_bytes())
             for row in index["shaders"]:
                 for path in (row["source"], row["bindings"], *row["libraries"]):
