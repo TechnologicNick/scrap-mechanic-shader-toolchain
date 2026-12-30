@@ -9,6 +9,7 @@
   <script defer src="_reader/code.js"></script>
   <script defer src="_reader/diff.js"></script>
   <script defer src="_reader/trace.js"></script>
+  <script defer src="_reader/summary.js"></script>
   <script defer src="_reader/fp32.js"></script>
   <script defer src="_reader/viewer.js"></script>
   <script defer src="_reader/catalog.js"></script>
@@ -24,7 +25,10 @@
       <button id="close" class="mobile" aria-label="Close browser">×</button>
     </div>
     <div class="filters">
-      <label for="module">Module</label>
+      <div class="filterHead">
+        <label for="module">Module</label>
+        <button id="openSummary" aria-haspopup="dialog">Proof summary ↗</button>
+      </div>
       <select id="module"></select>
       <div class="search">
         <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true">
@@ -125,6 +129,31 @@
     <footer><span id="status"></span><span id="location"></span></footer>
   </main>
   <div id="toast" role="status" hidden></div>
+  <dialog id="proofSummary" aria-labelledby="summaryTitle">
+    <div class="dialogHead">
+      <h2 id="summaryTitle">Validation by module</h2>
+      <button id="closeSummary" aria-label="Close summary">×</button>
+    </div>
+    <div class="summaryFilters">
+      <input id="summaryQuery" type="search" placeholder="Find module" aria-label="Find module" autocomplete="off" spellcheck="false">
+      <select id="summaryStage" aria-label="Filter by shader stage">
+        <option value="">All stages</option>
+        <option value="vertex">Vertex</option>
+        <option value="pixel">Pixel</option>
+        <option value="compute">Compute</option>
+      </select>
+      <select id="summaryLaw" aria-label="Filter by arithmetic premise"></select>
+    </div>
+    <div id="summaryStats" aria-live="polite"></div>
+    <div class="summaryScroll" tabindex="0">
+      <table id="summaryTable" aria-label="Validation results across the library"></table>
+    </div>
+    <div class="summaryFoot">
+      Select a count to open those variants in DXBC diff. Each variant counts once.
+      Conditional proofs require the listed arithmetic rules.
+      <a href="proofs.json" download>Results JSON ↓</a>
+    </div>
+  </dialog>
   <dialog id="evidence" aria-labelledby="evidenceTitle">
     <div class="dialogHead">
       <h2 id="evidenceTitle">Validation evidence</h2>

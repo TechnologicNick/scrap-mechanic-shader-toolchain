@@ -42,6 +42,9 @@ main { flex: 1 }
 h1 { font-size: 17px; font-weight: 650; letter-spacing: -.3px; margin: 0 }
 small, .count, .filters label { font-size: 12px; color: var(--soft) }
 .filters { border-block: 1px solid var(--edge); padding: 14px 16px 16px }
+.filterHead { display: flex; align-items: center; justify-content: space-between }
+#openSummary { font-size: 12px; color: var(--blue) }
+#openSummary:hover, .summaryFoot a:hover { text-decoration: underline }
 .filters label, .count span {
   font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1.1px;
 }
@@ -246,17 +249,47 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .unified .blank, .unified .equal:not(.preferRebuilt) > div + div,
 .unified .equal.preferRebuilt > div:first-child { display: none }
 .unified .diffRow > div + div { border: none }
-#evidence {
+dialog {
   background: var(--panel); color: var(--text); border: 1px solid #414c5b; border-radius: 10px;
   max-width: min(680px, 96vw); max-height: 90dvh; padding: 0;
   box-shadow: 0 18px 56px #0006; font-size: 13px;
 }
-#evidence[open] { display: flex; flex-direction: column }
-#evidence::backdrop { background: #000a }
+dialog[open] { display: flex; flex-direction: column }
+dialog::backdrop { background: #000a }
 .dialogHead, #downloads { display: flex; align-items: center; gap: 8px; padding: 12px 20px }
 .dialogHead { justify-content: space-between; border-bottom: 1px solid var(--edge) }
-#evidenceTitle { font: 600 16px "Segoe UI", sans-serif; margin: 0 }
-#closeEvidence { font-size: 23px; color: var(--soft); width: 28px }
+.dialogHead h2 { font: 600 16px "Segoe UI", sans-serif; margin: 0 }
+.dialogHead button { font-size: 23px; color: var(--soft); width: 28px }
+#proofSummary { width: min(940px, 96vw); max-width: 96vw; height: min(785px, 92dvh); max-height: 92dvh }
+.summaryFilters { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px 0 }
+.summaryFilters input { flex: 2; min-width: 140px }
+.summaryFilters select { flex: 1; min-width: 116px; padding: 0 6px }
+#summaryStats, .summaryFoot { color: var(--soft); font-size: 12px; padding: 10px 18px }
+.summaryFoot { border-top: 1px solid var(--edge) }
+.summaryFoot a { color: var(--blue); margin-left: .3em; white-space: nowrap }
+.summaryScroll { flex: 1; overflow: auto; scrollbar-color: #495463 transparent; scrollbar-width: thin }
+#summaryTable { width: 100%; border-spacing: 0; font-variant-numeric: tabular-nums }
+#summaryTable :is(th,td) { text-align: right; padding: 4px 10px; white-space: nowrap; border-bottom: 1px solid var(--edge) }
+#summaryTable th { font-weight: 500 }
+#summaryTable th:first-child { position: sticky; left: 0; text-align: left; padding-left: 18px; background: var(--panel) }
+#summaryTable tbody th { font: 12px var(--mono) }
+#summaryTable td.absent { color: var(--faint) }
+#summaryTable thead th { position: sticky; top: 0; z-index: 1; font-size: 12px; color: var(--soft) }
+#summaryTable thead th:first-child { z-index: 2 }
+#summaryTable thead th, #summaryTable thead th:first-child { background: #242c36 }
+#summaryTable [aria-sort] button { color: var(--gold) }
+#summaryTable tbody tr:first-child > * { background: #1d232c; font-weight: 650; height: 38px }
+#summaryTable tbody tr:hover > * { background: #212a35 }
+#summaryTable button { padding: 4px 0; text-align: inherit; width: 100% }
+#summaryTable button:hover { text-decoration: underline; text-underline-offset: 3px }
+@media (max-width: 660px) {
+  #summaryTable :is(th,td) { padding-inline: 8px }
+  #summaryTable th:first-child {
+    min-width: 38vw; max-width: 38vw; white-space: normal; overflow-wrap: anywhere; padding-left: 12px;
+  }
+  #summaryStats, .summaryFoot, .summaryFilters { padding-inline: 12px }
+  .summaryFilters input { flex-basis: 100% }
+}
 #proofInfo { overflow: auto; padding: 15px 20px; color: var(--soft); min-width: 0; overflow-wrap: anywhere }
 #proofInfo strong { font-size: 15px }
 #proofInfo h3 { font-size: 13px; margin: 16px 0 6px; color: var(--text) }

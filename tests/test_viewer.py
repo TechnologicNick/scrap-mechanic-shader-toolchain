@@ -62,7 +62,7 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
     dest = tmp_path / "library"
     summary = export_library(corpus, dest, viewer=True)
     assert Path(summary["viewer"]) == dest / "index.html"
-    for name in ("code.js", "diff.js", "trace.js", "viewer.js", "catalog.js", "viewer.css"):
+    for name in ("code.js", "diff.js", "trace.js", "summary.js", "viewer.js", "catalog.js", "viewer.css"):
         assert (dest / "_reader" / name).is_file()
         assert name in (dest / "index.html").read_text(encoding="utf-8")
     rows = payload(dest / "_reader/catalog.js", "loadShaderCatalog")
@@ -295,6 +295,27 @@ assert.deepEqual(paired.map(([a,b]) => [a?.name,b?.name]), [
 ]);
 assert.notEqual(paired[3][1].id, paired[0][0].id);
 assert.equal(paired[2][0].key, paired[2][1].key);
+"""
+    subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
+def test_proof_summary_keeps_module_counts_disjoint_and_sorts_missing_results_as_zero():
+    reader = Path(__file__).parents[1] / "src/shader_toolchain/reader"
+    script = (reader / "summary.js").read_text(encoding="utf-8") + r"""
+const assert = require("node:assert/strict");
+const rows = [
+  {source_name:"main_part", validation:"proved"},
+  {source_name:"main_particles", validation:"conditional"},
+  {source_name:"main_part", validation:"conditional"},
+  {source_name:"post", validation:"compile-error"},
+];
+const result = summaryRows(rows, "total", false);
+assert.deepEqual(result.map(r => [r.name, r.total]), [["main_part", 2], ["main_particles", 1], ["post", 1]]);
+assert.deepEqual(result[0], {name:"main_part", total:2, proved:1, conditional:1});
+assert.equal(summaryRows(rows, "compile-error", false)[0].name, "post");
+assert.equal(summaryRows(rows, "conditional", true)[0].name, "post");
+assert.deepEqual(summaryRows([], "name", false), []);
 """
     subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
 

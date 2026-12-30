@@ -534,6 +534,7 @@ function loadShaderCatalog(catalog) {
 }
 
 initDiff();
+initSummary();
 $("module").onchange = () => {
   unpin();
   clearFilters();
@@ -597,7 +598,7 @@ $("open").onclick = () => document.body.classList.add("browsing");
 $("close").onclick = () => document.body.classList.remove("browsing");
 $("editor").onpointerdown = () => document.body.classList.remove("browsing");
 document.onkeydown = event => {
-  if ($("evidence").open) return;
+  if ($("evidence").open || $("proofSummary").open) return;
   if (tab === DIFF && !$("diffBar").hidden) {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
       event.preventDefault();
@@ -624,6 +625,7 @@ document.onkeydown = event => {
   }
 };
 window.onpopstate = () => {
+  $("proofSummary").close();
   const state = hashState();
   navigate(state.row || variants[0], state.tab || 0, state.line || 0, true);
 };

@@ -137,7 +137,7 @@ def write_viewer(
 
         laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
     _script(data / "fp32.js", "loadFloatLaws", laws)
-    scripts = ("viewer.css", "code.js", "diff.js", "trace.js", "viewer.js")
+    scripts = ("viewer.css", "code.js", "diff.js", "trace.js", "summary.js", "viewer.js")
     for path in (root / "index.html", *(data / p for p in scripts)):
         path.write_bytes(assets.joinpath(path.name).read_bytes())
 
@@ -192,6 +192,9 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
                 "column": column,
                 "validation": proof["status"],
                 "assumptions": proof["assumptions"],
+                "obligations": proof.get("obligations", 0),
+                "loops": proof.get("loops", 0),
+                "crossChecked": proof.get("cross_check", {}).get("checked", False),
             })
         _script(data / f"module-{name}.js", "loadShaderModule", {
             "name": name, "lines": list(module.lines), "code": module.code, "links": module.links(),
