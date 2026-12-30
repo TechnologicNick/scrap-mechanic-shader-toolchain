@@ -16,8 +16,8 @@ The project manifest records input SHA-256
 The installed reference cache has SHA-256
 `a1b661dc006206dc9260278dafffa50656c2aaa109e7fff9c4ad4ba0af2a958f`.
 The two releases have 4,196 common shader keys, 36 added keys and 17 retired
-keys. A key can have a different define list even when the binary chunks
-agree. Use each release's own manifest and job table.
+keys. In 188 of the common keys, the define lists differ even though the
+binary chunks agree. Use each release's own manifest and job table.
 
 ## Validation results
 
@@ -28,10 +28,10 @@ Every count below is a unique program in its own cache.
 
 | Corpus and compiler output | Identical DXBC | Identical program only | Ordered proof | Conditional proof | Identical DXBC after packing |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Project, raw FXC | 1,895 | 2 | 578 | 1,738 | 1,897 |
-| Project, restored order | 1,902 | 2 | 2,309 | 0 | 1,904 |
-| Installed, raw FXC | 0 | 1,907 | 592 | 1,733 | 1,907 |
-| Installed, restored order | 0 | 1,914 | 2,318 | 0 | 1,914 |
+| Project, raw FXC | 2,002 | 2 | 471 | 1,738 | 2,004 |
+| Project, restored order | 2,009 | 2 | 2,202 | 0 | 2,011 |
+| Installed, raw FXC | 0 | 2,014 | 485 | 1,733 | 2,014 |
+| Installed, restored order | 0 | 2,021 | 2,211 | 0 | 2,021 |
 
 The first four columns partition the shaders before packing. The last column
 compares the decompressed bytes in the rebuilt SBC to the original slot.
@@ -50,22 +50,28 @@ It preserves the HLSL and never replaces an instruction with game bytecode.
 
 | Project module | Programs | Packed FXC exact | Raw ordered proofs | Raw conditional proofs | Packed restored exact | Restored ordered proofs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `main_part` vertex | 891 | 828 | 63 | 0 | 828 | 63 |
-| `main_part` pixel | 921 | 174 | 205 | 542 | 176 | 745 |
-| `main_asset` | 447 | 181 | 102 | 164 | 182 | 265 |
-| `main_character` | 177 | 62 | 52 | 63 | 62 | 115 |
+| `main_part` vertex | 891 | 860 | 31 | 0 | 860 | 31 |
+| `main_part` pixel | 921 | 224 | 155 | 542 | 226 | 695 |
+| `main_asset` | 447 | 183 | 100 | 164 | 184 | 263 |
+| `main_character` | 177 | 81 | 33 | 63 | 81 | 96 |
 | `main_particles` | 258 | 194 | 64 | 0 | 194 | 64 |
 | `main_light` | 296 | 0 | 0 | 296 | 0 | 296 |
 | `indirect_light` | 375 | 1 | 0 | 374 | 1 | 374 |
 | `indirect_cascade_upscale` | 163 | 1 | 0 | 162 | 1 | 162 |
 
 In both corpora 44 of 80 modules match every packed byte for every shader.
-The other 36 have at least one symbolic proof. In the project run, 60,469
-scalar equations document the raw FXC swaps. Restoring order changes 39,360
+The other 36 have at least one symbolic proof. In the project run, 60,471
+scalar equations document the raw FXC swaps. Restoring order changes 39,366
 instructions, with 91 vector splits across 34 shaders. The resulting proofs
-check 134,849 obligations including induction over 4,751 loops. The installed
-run has 60,443 equations, 39,348 instruction changes, the same splits and
-loop count, and 135,031 obligations.
+check 132,789 obligations including induction over 4,751 loops. The installed
+run has 60,445 equations, 39,354 instruction changes, the same splits and
+loop count, and 132,971 obligations. Both Z3 and cvc5 checked every symbolic
+comparison for the raw and restored programs.
+
+The installed `main_part` vertex stage has ten more exact programs. Its pixel
+counts are identical. In `main_asset`, 183 raw programs match after packing,
+114 have ordered proofs and 159 are conditional. With restoration, 184
+match after packing and 272 have ordered proofs.
 
 For the project reference, the original compressed file was unavailable.
 The cache-level check uses a repack of the retained original bytes with
@@ -157,12 +163,21 @@ uv run sm-shaders prove output -m main_part --fp32
 
 ## Exercise the fixtures
 
-The project run checked **4,213 shaders** separately for raw FXC and
-restored order on an RTX 5090 and Microsoft WARP. Each build on each
-device matched 14,507,351,063 of 14,507,351,063 values bit for bit over
-8,496,112 cases. The native harness first ran the original against itself.
-We matched the SHA-256 of both tested binaries to the original and the
-verified compiler output in the cache build.
+For each corpus we tested raw FXC and restored order separately on an RTX
+5090 and Microsoft WARP. Each of the four runs per corpus produced these
+counts with the standard synthetic fixtures.
+
+| Corpus | Shaders | Cases per build and device | Values compared | Bit differences |
+| --- | ---: | ---: | ---: | ---: |
+| Project | 4,213 | 8,496,112 | 14,507,351,063 | 0 |
+| Installed release | 4,232 | 8,573,993 | 14,508,912,782 | 0 |
+
+We used seed `0x534D5F5348415245`, 4,099 vertices per vertex shader and
+1,024 cases per pixel or compute shader. The native harness first ran the
+original against itself. We matched both tested hashes to the original
+and verified compiler output in the cache build. These checks cover
+specific inputs and pipeline settings. The SSA proofs cover the stated
+model for all inputs.
 
 On WARP the 447 deliberate edits across 80 modules changed 1,274,329
 values. None passed translation validation. The checker produced 337
@@ -173,6 +188,14 @@ differences in 7,128 operand swaps, including signed zeros and NaN payloads.
 The RTX 5090 produced none in that sample. See the [device probe
 discussion](TRANSLATION-VALIDATION.md#test-the-assumptions-on-real-devices)
 for why raw conditional proofs still carry assumptions.
+
+A separate [glass stress test](TRANSLATION-VALIDATION.md#a-counterexample-on-a-game-shader)
+caught a signed-zero difference on WARP in ten pixel shaders across
+`main_part`, `main_asset` and `main_character`. It changes the frame sampler
+to point filtering and supplies negative zero or a negative subnormal as
+the alpha input. Restoring just the final `max` eliminated all 160 differences
+per corpus. The fully restored shaders matched as well. The other 317
+transparent glass variants matched with either sampler.
 
 The native harness includes vertex, pixel and compute entry points. The
 baseline runs against itself first. Failures save the input and outputs for
