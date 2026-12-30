@@ -34,7 +34,7 @@ bool SphereIntersectsCluster(float4 sphere, ClusterBounds bounds)
 
 // Thread-private scratch. The header packs four bytes of active words.
 // Reuse those eight words for each family and clear just the ones we wrote.
-static uint familyMasks[MASK_WORDS] = {0, 0, 0, 0, 0, 0, 0, 0};
+static uint familyMasks[MASK_WORDS];
 
 void AddMaskBit(inout uint header, uint firstBit, uint id)
 {
@@ -62,9 +62,10 @@ void CullSpot(ClusterBounds bounds, uint record, uint id, inout uint header)
     if (!SphereIntersectsCluster(sphere, bounds)) return;
 
     float3 offset = bounds.center - sphere.xyz;
-    float projection = dot(offset, cb_arrCullData[record + 2].xyz);
-    float distanceSq = dot(offset, offset) - projection * projection;
-    float perpendicular = sqrt(max(0.01, distanceSq));
+    float3 axis = cb_arrCullData[record + 2].xyz;
+    float distanceSq = dot(offset, offset);
+    float projection = dot(offset, axis);
+    float perpendicular = sqrt(max(0.01, distanceSq - projection * projection));
     float2 scale = cb_arrCullData[record + 3].xy;
     if (scale.x * perpendicular - scale.y * projection < bounds.radius)
         AddMaskBit(header, 16, id);
@@ -92,14 +93,16 @@ void CullProbe(ClusterBounds bounds, uint record, uint id, inout uint header)
         AddMaskBit(header, 24, id);
 }
 
-ClusterBounds BuildClusterBounds(uint depthSlice, uint2 cell)
+float2 SliceDepths(uint depthSlice)
 {
     float2 depthIndices = float2(depthSlice, depthSlice + 1u);
     float2 depth = cb_cluster.vRcpVoxelDims.zz * depthIndices;
-    depth *= depth;
-    depth = depth * cb_cluster.fClusterRange + cb_cluster.fClusterNear;
+    return depth * depth * cb_cluster.fClusterRange + cb_cluster.fClusterNear;
+}
 
-    float4 corners = float4(cell, cell + 1u);
+ClusterBounds BuildClusterBounds(float2 depth, uint2 cell)
+{
+    float4 corners = float4(float2(cell), float2(cell + 1u));
     corners *= cb_cluster.vRcpVoxelDims.xyxy;
     corners = corners * float4(1.0, -1.0, 1.0, -1.0)
         + float4(0.0, 1.0, 0.0, 1.0);
@@ -117,8 +120,8 @@ ClusterBounds BuildClusterBounds(uint depthSlice, uint2 cell)
     float2 farMaximum = max(farCorners.xy, farCorners.zw);
     float4 nearCorners = corners * depth.x;
     float2 nearMinimum = min(nearCorners.xy, nearCorners.zw);
-    float2 nearMaximum = max(nearCorners.xy, nearCorners.zw);
     minimumXY = min(nearMinimum, farMinimum);
+    float2 nearMaximum = max(nearCorners.xy, nearCorners.zw);
     maximumXY = max(farMaximum, nearMaximum);
 #endif
 
@@ -138,42 +141,61 @@ uint2 LightRange(uint2 ranges, uint family)
     return (ranges >> (family * 8)) & 255u;
 }
 
-uint CullCluster(ClusterBounds bounds, uint2 ranges, uint base)
+struct LightRanges
+{
+    uint2 ambient;
+    uint2 points;
+    uint2 spots;
+    uint2 probes;
+};
+
+LightRanges UnpackLightRanges(uint2 ranges)
+{
+    LightRanges lights;
+    lights.ambient = LightRange(ranges, 0);
+    lights.points = LightRange(ranges, 1);
+    lights.spots = LightRange(ranges, 2);
+    lights.probes = LightRange(ranges, 3);
+    return lights;
+}
+
+uint CullCluster(ClusterBounds bounds, LightRanges lights, uint4 firstWord)
 {
     uint header = 0;
 
-    uint2 ambient = LightRange(ranges, 0);
+    uint2 ambient = lights.ambient;
     for (uint ambientId = ambient.x; ambientId < ambient.y; ++ambientId)
     {
         if (SphereIntersectsCluster(cb_arrCullData[ambientId], bounds))
             AddMaskBit(header, 0, ambientId);
     }
-    FlushMasks(base + 1, header, true);
+    FlushMasks(firstWord.x, header, true);
 
-    uint2 points = LightRange(ranges, 1);
+    uint2 points = lights.points;
     uint record = cb_cluster.uAmbient + points.x;
-    for (uint pointId = points.x; pointId < points.y; ++pointId, ++record)
+    for (uint pointId = points.x; pointId < points.y; ++pointId)
     {
-        if (SphereIntersectsCluster(cb_arrCullData[record], bounds))
+        float4 sphere = cb_arrCullData[record++];
+        if (SphereIntersectsCluster(sphere, bounds))
             AddMaskBit(header, 8, pointId);
     }
-    FlushMasks(base + 9, ExtractByte(header, 1), true);
+    FlushMasks(firstWord.y, ExtractByte(header, 1), true);
 
-    uint2 spots = LightRange(ranges, 2);
+    uint2 spots = lights.spots;
     record = cb_cluster.uAmbient_Point + spots.x * 4;
     for (uint spotId = spots.x; spotId < spots.y; ++spotId, record += 4)
     {
         CullSpot(bounds, record, spotId, header);
     }
-    FlushMasks(base + 17, ExtractByte(header, 2), true);
+    FlushMasks(firstWord.z, ExtractByte(header, 2), true);
 
-    uint2 probes = LightRange(ranges, 3);
+    uint2 probes = lights.probes;
     record = cb_cluster.uAmbient_Point_Spot + probes.x * 4;
-    for (uint probeId = probes.x; probeId < probes.y; ++probeId, record += 4)
+    for (uint probeId = probes.x; probeId < probes.y; record += 4, ++probeId)
     {
         CullProbe(bounds, record, probeId, header);
     }
-    FlushMasks(base + 25, ExtractByte(header, 3), false);
+    FlushMasks(firstWord.w, ExtractByte(header, 3), false);
     return header;
 }
 
@@ -183,15 +205,21 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     uint slice = groupId.x;
     uint voxel = slice * (GROUP_SIZE_X * GROUP_SIZE_Y)
         + threadId.y * GROUP_SIZE_X + threadId.x;
-    uint base = voxel * CLUSTER_RECORD_WORDS;
 
+    bool odd = (slice & 1u) != 0;
     uint4 pair = cb_arrRanges[slice >> 1];
-    uint2 ranges = slice & 1u ? pair.zw : pair.xy;
+    uint2 ranges = odd ? pair.zw : pair.xy;
+    uint base = voxel * CLUSTER_RECORD_WORDS;
     uint header = 0;
     if (ranges.y != 0)
     {
-        ClusterBounds bounds = BuildClusterBounds(slice, threadId.xy);
-        header = CullCluster(bounds, ranges, base);
+        // One header followed by eight mask words per light family.
+        uint4 firstWord = base + uint4(1, 9, 17, 25);
+        familyMasks = (uint[MASK_WORDS])0;
+        float2 depth = SliceDepths(slice);
+        LightRanges lights = UnpackLightRanges(ranges);
+        ClusterBounds bounds = BuildClusterBounds(depth, threadId.xy);
+        header = CullCluster(bounds, lights, firstWord);
     }
     sbLightIds[base] = header;
 }
