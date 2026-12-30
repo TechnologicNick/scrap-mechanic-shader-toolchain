@@ -187,6 +187,7 @@ def export_library(
             "viewer": str(output / "index.html"),
             "report": str(output / "proofs.json"),
             "statuses": proofs["statuses"],
+            "cross_checked": proofs["cross_checked"],
             "unresolved": proofs["unresolved"],
         } if viewer else {}),
     }

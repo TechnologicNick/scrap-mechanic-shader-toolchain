@@ -1,0 +1,166 @@
+"""Reproduce the claim from the captured FXC input and both byte streams.
+
+A bundle is a reproducible experiment, not a signature. The optional corpus
+binds its original shader and descriptor to an independent local copy.
+Neither saved SMT commands nor saved proof terms are executed.
+"""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import json
+import re
+import zlib
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+from ..hlsl import resolve_local_includes
+from ..reconstruct import ToolchainError
+from .batch import DEFAULT_WORKERS, SHADER_FIELDS, Source, comparisons, summarize
+from .solver import SUCCESS
+
+
+def _digest(row: dict, key: str, data: bytes) -> None:
+    if hashlib.sha256(data).hexdigest() != row.get(key + "_sha256"):
+        raise ToolchainError(f"{row['selector']}: {key} SHA-256 mismatch")
+
+
+def _unpack(data: dict, row: dict) -> tuple[bytes, bytes, bytes, bytes]:
+    if data["record"] != row:
+        raise ToolchainError(f"{row['selector']}: result differs from the report")
+    return (
+        data["input"].encode(), base64.b64decode(data["original"]["binary"], validate=True),
+        base64.b64decode(data["rebuilt"]["binary"], validate=True), data["query"].encode(),
+    )
+
+
+def _viewer(root: Path, row: dict, entry: dict) -> tuple[bytes, bytes, bytes, bytes]:
+    """Read the inert payload and check it still describes the on-disk export."""
+    key = row["selector"][10:]
+    script = (root / "_reader" / "diff" / f"{key}.js").read_text(encoding="utf-8").strip()
+    if not script.startswith("loadShaderDiff(") or not script.endswith(");"):
+        raise ToolchainError(f"{key}: invalid viewer payload")
+    envelope = json.loads(script[len("loadShaderDiff("):-2])
+    if envelope["id"] != key:
+        raise ToolchainError(f"{key}: wrong viewer payload")
+    data = json.loads(gzip.decompress(base64.b64decode(envelope["gzip"], validate=True)))
+    file = (root / entry["source"]).resolve()
+    if not file.is_relative_to(root) or file.suffix.lower() != ".hlsl":
+        raise ToolchainError(f"{key}: invalid library path")
+    expanded = resolve_local_includes(file.read_text(encoding="utf-8"), file, root)
+    if expanded != data["input"]:
+        raise ToolchainError(f"{key}: the exported HLSL changed after validation")
+    if any(entry.get(k) != row.get(k) for k in SHADER_FIELDS):
+        raise ToolchainError(f"{key}: the library shader descriptor changed")
+    return _unpack(data, row)
+
+
+def _directory(root: Path, row: dict) -> tuple[bytes, bytes, bytes, bytes]:
+    if json.loads((root / "result.json").read_bytes()) != row:
+        raise ToolchainError(f"{row['selector']}: result differs from the report")
+    if "proof_sha256" in row:
+        _digest(row, "proof", (root / "z3.proof").read_bytes())
+    query = root / "query.smt2"
+    return (
+        (root / "input.hlsl").read_bytes(), (root / "original.dxbc").read_bytes(),
+        (root / "rebuilt.dxbc").read_bytes(), query.read_bytes() if query.exists() else b"",
+    )
+
+
+def _index(rows: list[dict]) -> dict[str, dict]:
+    by_key = {row["selector"]: row for row in rows}
+    if not by_key or len(by_key) != len(rows) or not all(
+        re.fullmatch(r"SM_SHADER_[0-9A-F]{16}", key) for key in by_key
+    ):
+        raise ToolchainError("missing, invalid or duplicate replay selector")
+    return by_key
+
+
+def _load(root: Path) -> tuple[dict[str, dict], Callable[[dict], tuple[bytes, bytes, bytes, bytes]]]:
+    if root.is_file() and root.name in {"report.json", "proofs.json", "result.json"}:
+        root = root.parent
+    if root.is_file():
+        bundle = json.loads(root.read_bytes())
+        return _index([bundle["record"]]), lambda row: _unpack(bundle, row)
+    if (root / "result.json").is_file():
+        row = json.loads((root / "result.json").read_bytes())
+        return _index([row]), lambda row: _directory(root, row)
+    viewer = (root / "proofs.json").is_file()
+    report = json.loads((root / ("proofs.json" if viewer else "report.json")).read_bytes())
+    rows = _index(report["shaders"])
+    if report["format_version"] != 1 or report["summary"]["variants"] != len(rows):
+        raise ToolchainError("invalid proof report version or variant count")
+    if viewer:
+        index = _index(json.loads((root / "index.json").read_bytes())["shaders"])
+        if index.keys() != rows.keys():
+            raise ToolchainError("library selectors differ from proof report")
+        return rows, lambda row: _viewer(root, row, index[row["selector"]])
+    return rows, lambda row: _directory(root / row["selector"][10:], row)
+
+
+def replay(
+    root: Path, *, corpus: Path | None = None, selector: str | None = None,
+    jobs: int | None = None, timeout_ms: int = 10000, cross_check: bool = False,
+    progress: Callable[[int, int], None] | None = None,
+) -> dict:
+    """Rebuild the archived HLSL and require byte-for-byte identical queries."""
+    try:
+        rows, load = _load(root.resolve())
+        if selector:
+            key = "SM_SHADER_" + selector.upper().removeprefix("SM_SHADER_")
+            if key not in rows:
+                raise ToolchainError(f"selector missing from evidence: {key}")
+            rows = {key: rows[key]}
+        if corpus:
+            corpus = corpus.resolve()
+            originals = _index(json.loads((corpus / "manifest.json").read_bytes())["shaders"])
+        modes = {row["ordered_only"] for row in rows.values()}
+        if len(modes) != 1 or type(next(iter(modes))) is not bool:
+            raise ToolchainError("inconsistent validation modes")
+
+        def sources() -> Iterator[Source]:
+            for key, row in rows.items():
+                if row["status"] not in SUCCESS:
+                    raise ToolchainError(f"{key}: no successful equivalence claim to replay")
+                source, before, after, query = load(row)
+                _digest(row, "source", source)
+                _digest(row, "original", before)
+                _digest(row, "rebuilt", after)
+                if query or "query_sha256" in row:
+                    _digest(row, "query", query)
+                shader = {k: row[k] for k in SHADER_FIELDS if k in row}
+                item = Source(shader, before, source.decode("utf-8"))
+                if corpus and (
+                    key not in originals or item != Source.read(corpus, originals[key], item.hlsl)
+                ):
+                    raise ToolchainError(f"{key}: original shader differs from the reference corpus")
+                yield item
+
+        fresh = []
+        for comparison in comparisons(
+            sources(), jobs=min(len(rows), DEFAULT_WORKERS if jobs is None else jobs),
+            ordered_only=modes.pop(), timeout_ms=timeout_ms, cross_check=cross_check,
+        ):
+            actual = comparison.evidence.record
+            saved = rows[actual["selector"]]
+            # Solver versions and proof trees may differ. The exact compiled
+            # program, generated formula and every stated condition must match.
+            variable = {"solver", "proof_rule", "proof_sha256", "cross_check"}
+            changed = sorted(
+                k for k in (actual.keys() | saved.keys()) - variable if actual.get(k) != saved.get(k)
+            )
+            if changed:
+                raise ToolchainError(
+                    f"{saved['selector']}: replay differs in {', '.join(changed)}. "
+                    + actual.get("reason", "Regenerate the evidence if the toolchain changed.")
+                )
+            fresh.append(actual)
+            if progress:
+                progress(len(fresh), len(rows))
+        summary = summarize(fresh)
+        summary.update({"source": "replay", "matched_corpus": corpus is not None})
+        return {"format_version": 1, "summary": summary, "shaders": fresh}
+    except (AttributeError, TypeError, KeyError, EOFError, zlib.error) as error:
+        raise ToolchainError(f"invalid replay evidence: {error}") from error

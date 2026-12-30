@@ -167,6 +167,17 @@ def build_parser() -> argparse.ArgumentParser:
     prove.add_argument(
         "--proof-tree", action="store_true", help="also save full Z3 refutations under --evidence",
     )
+    replay_parser = commands.add_parser(
+        "replay", help="recompile and re-prove a saved evidence directory, library or viewer download",
+    )
+    replay_parser.add_argument("evidence", type=Path)
+    replay_parser.add_argument(
+        "--corpus", type=Path, help="check the original bytes and shader identity against this corpus",
+    )
+    replay_parser.add_argument("--selector", help="full SM_SHADER_ selector or 16-digit hex ID")
+    replay_parser.add_argument("-j", "--jobs", type=int, help="compiler and solver processes (up to 8 by default)")
+    replay_parser.add_argument("--timeout-ms", type=int, default=10000, help="per solver check")
+    replay_parser.add_argument("--cvc5", action="store_true", help="also check a new cvc5 refutation")
     fuzz_parser = commands.add_parser(
         "gpu-fuzz", help="differentially fuzz exact and semantic shaders on D3D11"
     )
@@ -284,22 +295,29 @@ def main() -> int:
             )
             print(json.dumps(summary, indent=2, sort_keys=True))
             return 0
-        if args.command == "prove":
+        if args.command in ("prove", "replay"):
             from .proof.batch import prove_corpus
 
             def progress(done: int, total: int) -> None:
                 if total > 1 and (done % 100 == 0 or done == total):
                     print(f"checked {done}/{total}", file=sys.stderr)
 
-            result = prove_corpus(
-                args.corpus, modules=args.module, stage=args.stage, selector=args.selector,
-                required_defines=args.define, excluded_defines=args.without,
-                library=args.library, shared=args.shared, jobs=args.jobs, timeout_ms=args.timeout_ms,
-                ordered_only=args.ordered_only, keep_proof=args.proof_tree, report=args.report,
-                evidence=args.evidence, progress=progress, cross_check=args.cvc5,
-            )
+            if args.command == "replay":
+                from .proof.replay import replay
+                result = replay(
+                    args.evidence, corpus=args.corpus, selector=args.selector, jobs=args.jobs,
+                    timeout_ms=args.timeout_ms, cross_check=args.cvc5, progress=progress,
+                )
+            else:
+                result = prove_corpus(
+                    args.corpus, modules=args.module, stage=args.stage, selector=args.selector,
+                    required_defines=args.define, excluded_defines=args.without,
+                    library=args.library, shared=args.shared, jobs=args.jobs, timeout_ms=args.timeout_ms,
+                    ordered_only=args.ordered_only, keep_proof=args.proof_tree, report=args.report,
+                    evidence=args.evidence, progress=progress, cross_check=args.cvc5,
+                )
             summary = result["summary"]
-            if summary["variants"] == 1:
+            if summary["variants"] == 1 and args.command == "prove":
                 display = result["shaders"][0]
             else:
                 display = {k: v for k, v in summary.items() if k != "by_module"}

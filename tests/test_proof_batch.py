@@ -1,5 +1,7 @@
 """End-to-end source selection, proof replay and failure reporting."""
 
+import base64
+import gzip
 import hashlib
 import json
 import sys
@@ -12,6 +14,7 @@ from shader_toolchain.export import export_library
 from shader_toolchain.hlsl import hlsl_token_sha256, render_shared_module
 from shader_toolchain.materialize import expand_semantic_records
 from shader_toolchain.proof.batch import prove_corpus
+from shader_toolchain.proof.replay import replay
 from shader_toolchain.reconstruct import ToolchainError
 from shader_toolchain.sbc import D3DCompiler
 
@@ -72,10 +75,67 @@ def test_recompile_both_variants_and_replay_saved_evidence(demo, tmp_path):
     solver = z3.Solver()
     solver.from_file(str(entry / "query.smt2"))
     assert solver.check() == z3.unsat
+    replayed = replay(dest, jobs=2, corpus=demo)
+    assert replayed["summary"]["matched_corpus"]
+    assert replayed["summary"]["statuses"] == result["summary"]["statuses"]
     with pytest.raises(ToolchainError, match="already exists"):
         prove_corpus(demo, evidence=dest)
     with pytest.raises(ToolchainError, match="already exists"):
         prove_corpus(demo, report=report)
+
+
+def test_replay_viewer_download_and_stale_source(demo, tmp_path, monkeypatch, capsys):
+    dest = tmp_path / "viewer"
+    export_library(demo, dest, viewer=True)
+    rows = replay(dest, jobs=1)["shaders"]
+    key = rows[1]["selector"][10:]
+    script = (dest / "_reader/diff" / f"{key}.js").read_text()
+    payload = json.loads(script.removeprefix("loadShaderDiff(").removesuffix(");\n"))
+    data = json.loads(gzip.decompress(base64.b64decode(payload["gzip"])))
+    for field in ("original", "rebuilt"):
+        data[field] = {"binary": data[field]["binary"]}
+    download = tmp_path / "snapshot.json"
+    download.write_text(json.dumps(data))
+    monkeypatch.setattr(sys, "argv", ["sm-shaders", "replay", str(download), "--corpus", str(demo)])
+    assert main() == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["matched_corpus"] and result["statuses"] == {"conditional": 1}
+    entry = json.loads((dest / "index.json").read_bytes())["shaders"][0]
+    edited = dest / entry["source"]
+    edited.write_text(edited.read_text() + "\n// changed\n")
+    with pytest.raises(ToolchainError, match="changed after validation"):
+        replay(dest, jobs=1)
+
+
+@pytest.mark.parametrize("filename,field", [
+    ("input.hlsl", "source"), ("original.dxbc", "original"), ("rebuilt.dxbc", "rebuilt"),
+    ("query.smt2", "query"), ("z3.proof", "proof"),
+])
+def test_replay_rejects_modified_artifacts(demo, tmp_path, filename, field):
+    dest = tmp_path / "evidence"
+    prove_corpus(demo, evidence=dest, selector="000000000000000b", keep_proof=True)
+    entry = dest / "000000000000000B"
+    (entry / filename).write_bytes(b"edited")
+    with pytest.raises(ToolchainError, match=field + " SHA-256 mismatch"):
+        replay(entry)
+
+
+def test_replay_regenerates_claims_even_if_all_saved_hashes_agree(demo, tmp_path):
+    dest = tmp_path / "evidence"
+    prove_corpus(demo, evidence=dest, selector="000000000000000b")
+    entry = dest / "000000000000000B"
+    record = entry / "result.json"
+    row = json.loads(record.read_bytes())
+    forged = b"(assert false)\n(check-sat)\n"
+    (entry / "query.smt2").write_bytes(forged)
+    row.update(query_sha256=hashlib.sha256(forged).hexdigest(), assumptions=[], status="proved")
+    record.write_text(json.dumps(row))
+    with pytest.raises(ToolchainError, match="replay differs in assumptions, query_sha256, status"):
+        replay(entry)
+    row["source_name"] = "wrong"
+    record.write_text(json.dumps(row))
+    with pytest.raises(ToolchainError, match="reference corpus"):
+        replay(entry, corpus=demo)
 
 
 def test_cli_can_refuse_added_assumptions(demo, monkeypatch, capsys):

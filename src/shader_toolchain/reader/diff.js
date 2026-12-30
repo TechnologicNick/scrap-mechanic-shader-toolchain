@@ -375,6 +375,16 @@ function showEvidence() {
   }
   add("p", "This evidence describes the files when the library was exported. Recompile after editing.");
   $("downloads").replaceChildren();
+  if (rebuilt && ["dxbc-exact", "program-exact", "proved", "conditional"].includes(r.status)) {
+    const snapshot = {
+      record: r, input, query, original: {binary: original.binary}, rebuilt: {binary: rebuilt.binary},
+    };
+    downloadFile("Replay bundle", "evidence.json", JSON.stringify(snapshot));
+    const instructions = add("details", "");
+    add("summary", "Recompile and verify the replay bundle", instructions);
+    add("p", "Run from the toolchain directory with the downloaded file. Use --corpus to check the original shader against your own cache.", instructions);
+    add("pre", "uv run --extra cvc5 sm-shaders replay " + current.id + "-evidence.json --cvc5 --corpus output", instructions);
+  }
   if (query) downloadFile("SMT-LIB", "query.smt2", query);
   downloadFile("Result", "result.json", JSON.stringify(r, null, 2) + "\n");
   downloadFile("FXC input", "input.hlsl", input);

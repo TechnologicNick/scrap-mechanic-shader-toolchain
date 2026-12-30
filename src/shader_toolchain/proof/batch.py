@@ -25,6 +25,7 @@ from .crosscheck import require_cvc5
 from .solver import SUCCESS, Evidence, verify_bytecodes
 
 DEFAULT_WORKERS = min(8, os.cpu_count() or 1)
+SHADER_FIELDS = ("selector", "source_name", "stage", "entry_point", "defines", "bundle_index")
 
 
 @dataclass
@@ -44,8 +45,7 @@ class Source:
         bytecode = path.read_bytes()
         if hashlib.sha256(bytecode).hexdigest() != record["dxbc_sha256"]:
             raise ToolchainError(f"DXBC hash differs for {key}")
-        keys = ("selector", "source_name", "stage", "entry_point", "defines", "bundle_index")
-        return cls({k: record[k] for k in keys if k in record}, bytecode, hlsl)
+        return cls({k: record[k] for k in SHADER_FIELDS if k in record}, bytecode, hlsl)
 
 
 @dataclass
