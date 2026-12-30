@@ -397,6 +397,18 @@ entries report `solver_result: unsat` and `checked: false`. See the
 [cvc5 proof interfaces](https://cvc5.github.io/blog/2024/04/15/interfaces-for-understanding-cvc5.html)
 and [solver options](https://cvc5.github.io/docs/cvc5-1.5.0/options.html).
 
+On long conditional shaders the proof checker can spend most of its time
+substituting equalities. We let cvc5 treat a fresh constant and its first
+equality as a nullary definition. The separate ordered equation stays in the
+query. Two cvc5 parsers read the saved form and the proposed one. Both
+produce lists of assertions including the defining equalities. We require
+identical symbols, sorts and assertion trees in order, renaming only the
+parser's internal symbol IDs. A changed operand, missing equation or extra
+assumption fails this check. The report records the number of such bindings
+as `cross_check.verified_bindings`. The final refutation must discharge only
+assumptions present in the input. The saved SMT-LIB remains unchanged, so
+each swap premise can still be removed on its own.
+
 For a failed check, a SAT model pinpoints an obligation in the abstraction.
 If a solver times out, a verified closed assignment can still witness SAT.
 An unsuccessful search for a witness never establishes equivalence.
