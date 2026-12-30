@@ -32,22 +32,91 @@ _ZERO = "#x00000000"
 _ONES = "#xffffffff"
 
 
-def _mask(predicate: str) -> str:
-    return f"(ite {predicate} {_ONES} {_ZERO})"
+@dataclass(frozen=True, slots=True)
+class _Predicate:
+    atom: str
+    negated: bool = False
+
+    def inverse(self) -> _Predicate:
+        return _Predicate(self.atom, not self.negated)
+
+    def text(self) -> str:
+        return f"(not {self.atom})" if self.negated else self.atom
+
+    def select(self, yes: str, no: str) -> str:
+        if self.negated:
+            yes, no = no, yes
+        return f"(ite {self.atom} {yes} {no})"
+
+
+class _Masks:
+    """Keep the Bool and BV32 views of comparison results together.
+
+    Testing an arbitrary word for nonzero does NOT turn that word into a
+    mask. Only comparisons and closed operations on known masks guarantee
+    the exact bit pattern 0 or 0xffffffff. Keep both definitions in the
+    proof file so selects need no reasoning about individual bits.
+    """
+
+    def __init__(self, definitions: list[str]):
+        self.definitions = definitions
+        self.known: dict[str, _Predicate] = {}
+
+    def _test(self, word: str) -> _Predicate:
+        return self.known.get(word) or _Predicate(f"(distinct {word} {_ZERO})")
+
+    def _define(self, name: str, expression: str) -> _Predicate:
+        predicate = "p" + name[1:]
+        self.definitions.append(f"(define-fun {predicate} () Bool {expression})")
+        return _Predicate(predicate)
+
+    def _predicate(
+        self, name: str, op: str, a: tuple[str, ...], functions: dict[str, int],
+    ) -> _Predicate | None:
+        if op in ("ieq", "ine") and _ZERO in a:
+            test = self._test(a[1] if a[0] == _ZERO else a[0])
+            return test if op == "ine" else test.inverse()
+        if op in _COMPARISONS:
+            return self._define(name, f"({_COMPARISONS[op]} {a[0]} {a[1]})")
+        if op in ("eq", "ne", "ge", "lt"):
+            # Floating equality is symmetric but is not bit equality. NE
+            # complements EQ, whereas GE and LT both fail on unordered inputs.
+            func = "float_eq" if op in ("eq", "ne") else op
+            functions[func] = 2
+            test = self._define(name, f"(distinct (f_{func} {a[0]} {a[1]}) {_ZERO})")
+            return test.inverse() if op == "ne" else test
+        if op == "not" and a[0] in self.known:
+            return self.known[a[0]].inverse()
+        if op in ("and", "or") and a[0] in self.known and a[1] in self.known:
+            x, y = self.known[a[0]], self.known[a[1]]
+            if x.negated and y.negated:
+                other = "or" if op == "and" else "and"
+                return self._define(name, f"({other} {x.atom} {y.atom})").inverse()
+            return self._define(name, f"({op} {x.text()} {y.text()})")
+        return None
+
+    def expression(self, name: str, op: str, a: tuple[str, ...], functions: dict[str, int]) -> str:
+        if test := self._predicate(name, op, a, functions):
+            self.known[name] = test
+            return test.select(_ONES, _ZERO)
+        if op == "select":
+            return self._test(a[0]).select(a[1], a[2])
+        if op == "and":
+            if a[0] in self.known:
+                return self.known[a[0]].select(a[1], _ZERO)
+            if a[1] in self.known:
+                return self.known[a[1]].select(a[0], _ZERO)
+        return _expression(op, a, functions)
 
 
 def _expression(op: str, a: tuple[str, ...], functions: dict[str, int]) -> str:
     """Only total, exact word operations are reduced. Leave the rest opaque."""
     if op in _BINARY:
         return f"({_BINARY[op]} {a[0]} {a[1]})"
-    if op in _COMPARISONS:
-        return _mask(f"({_COMPARISONS[op]} {a[0]} {a[1]})")
     if op in _SHIFTS:
         return f"({_SHIFTS[op]} {a[0]} (bvand {a[1]} #x0000001f))"
     if op in _MINMAX:
         return f"(ite ({_MINMAX[op]} {a[0]} {a[1]}) {a[0]} {a[1]})"
-    if op == "select":
-        return f"(ite (= {a[0]} {_ZERO}) {a[2]} {a[1]})"
     if op == "fneg":
         return f"(bvxor {a[0]} #x80000000)"
     if op == "fabs":
@@ -63,16 +132,6 @@ def _expression(op: str, a: tuple[str, ...], functions: dict[str, int]) -> str:
         return f"((_ extract 63 32) (bvmul ((_ {ext} 32) {a[0]}) ((_ {ext} 32) {a[1]})))"
     if op == "urem":
         return f"(ite (= {a[1]} {_ZERO}) {_ONES} (bvurem {a[0]} {a[1]}))"
-    if op in ("eq", "ne"):
-        # A symmetric predicate on bit patterns, including both zeros and NaNs.
-        # Arguments have already been oriented. Bit equality is incorrect here.
-        functions["float_eq"] = 2
-        return _mask(f"({'=' if op == 'ne' else 'distinct'} (f_float_eq {a[0]} {a[1]}) {_ZERO})")
-    if op in ("lt", "ge"):
-        # Ordered comparisons both fail for unordered values. In particular
-        # never replace !(a < b) by a >= b.
-        functions[op] = 2
-        return _mask(f"(distinct (f_{op} {a[0]} {a[1]}) {_ZERO})")
     if functions.setdefault(op, len(a)) != len(a):
         raise Unsupported(f"inconsistent arity for {op}")
     return f"(f_{op} {' '.join(a)})"
@@ -101,6 +160,7 @@ class Encoding:
     def query(self, *, symmetry: bool = False, exclude: frozenset[str] = frozenset()) -> Query:
         p = self.problem
         definitions, claims = [], []
+        masks = _Masks(definitions)
         functions: dict[str, int] = {}
         names: dict[int, str] = {}
         laws = set()
@@ -121,7 +181,7 @@ class Encoding:
                 if op in _SYMMETRIC and self.ranks[operands[0]] > self.ranks[operands[1]]:
                     operands = (operands[1], operands[0], *operands[2:])
                 args = tuple(names[a] for a in operands)
-                raw = _expression(op, args, functions)
+                raw = masks.expression(f"v{i}", op, args, functions)
                 expression = raw
                 if symmetry and op.partition("_mp")[0] not in exclude and (other := swap(op, operands)):
                     # The rank merely chooses an orientation. The actual
