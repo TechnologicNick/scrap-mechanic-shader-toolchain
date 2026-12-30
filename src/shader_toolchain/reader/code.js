@@ -4,11 +4,14 @@
 // moved into the neighboring bindings file. Line numbers are one-based.
 function symbolsIn(lines, file) {
   const targets = new Map();
+  let buffer = false;
   lines.forEach((text, index) => {
+    if (/^cbuffer\s+/.test(text)) buffer = true;
+    if (/^}/.test(text)) buffer = false;
     const declaration = text.match(/^(?:struct|cbuffer)\s+(\w+)/)
       || text.match(/^(?:typedef\s+\w+|#define)\s+(\w+)/)
       || text.match(/^(?:(?:static|const|inline|precise|groupshared)\s+)*\w+(?:<[^>]+>)?\s+(\w+)\s*(?:\(|\[|=|:)/)
-      || text.match(/^\s+(?:\w+\s+|}\s*)(\w+)(?:\[\w+\])?\s*:\s*packoffset/);
+      || (buffer && text.match(/^\s+(?:\w+\s+|}\s*)(\w+)(?:\[\w+\])?\s*(?::\s*packoffset|;)/));
     if (declaration && !targets.has(declaration[1])) {
       targets.set(declaration[1], {file, line: index + 1});
     }

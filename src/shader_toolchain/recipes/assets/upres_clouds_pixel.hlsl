@@ -1,10 +1,10 @@
 // SM_BINDINGS_BEGIN
 cbuffer CB_SCALE : register(b0)
 {
-    float2 scale : packoffset(c0);
-    float2 pixelSize : packoffset(c0.z);
-    float2 resolution : packoffset(c1);
-    float2 _padding : packoffset(c1.z);
+    float2 scale;
+    float2 pixelSize;
+    float2 resolution;
+    float2 _padding;
 }
 
 SamplerState LinearClampClamp : register(s6);

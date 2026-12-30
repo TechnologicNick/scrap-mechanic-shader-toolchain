@@ -1,7 +1,7 @@
 // SM_BINDINGS_BEGIN
 cbuffer CB_VIEWPORT : register(b0)
 {
-    float4 viewportMixFactor : packoffset(c0);
+    float4 viewportMixFactor;
 }
 
 SamplerState guiSampler : register(s3);

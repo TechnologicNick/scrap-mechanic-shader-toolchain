@@ -6,7 +6,7 @@ cbuffer CB_PARAMS : register(b0)
         float fIndex;
         float fMipLevel;
         float2 padding;
-    } cb_param : packoffset(c0);
+    } cb_param;
 }
 
 #if defined(PS_OCTAHEDRAL)

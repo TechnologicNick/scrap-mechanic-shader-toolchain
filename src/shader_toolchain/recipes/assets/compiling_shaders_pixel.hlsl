@@ -8,7 +8,7 @@ cbuffer CB_PARAMS : register(b0)
         float _padding1;
         float _padding2;
         float4 color;
-    } parameters : packoffset(c0);
+    } parameters;
 }
 
 SamplerState LinearClampClamp : register(s6);

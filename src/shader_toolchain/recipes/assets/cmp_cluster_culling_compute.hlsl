@@ -3,8 +3,8 @@
 
 cbuffer ClusterCulling : register(b1)
 {
-    uint4 cb_arrRanges[90] : packoffset(c0);
-    float4 cb_arrCullData[3066] : packoffset(c90);
+    uint4 cb_arrRanges[90];
+    float4 cb_arrCullData[3066];
 }
 
 RWStructuredBuffer<uint> clusteredLightIds : register(u0);

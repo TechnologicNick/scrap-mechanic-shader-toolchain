@@ -1,8 +1,8 @@
 // SM_BINDINGS_BEGIN
 cbuffer CB_VIEWPORT : register(b0)
 {
-    float4 backgroundColor : packoffset(c0);
-    float arrayIndex : packoffset(c1);
+    float4 backgroundColor;
+    float arrayIndex;
 }
 
 SamplerState guiSampler : register(s3);

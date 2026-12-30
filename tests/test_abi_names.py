@@ -1,4 +1,4 @@
-from shader_toolchain.recipes.abi_names import ReflectedNames
+from shader_toolchain.recipes.abi_names import ReflectedNames, natural_layout
 from shader_toolchain.recipes.material_bindings import share_binding_layouts
 from shader_toolchain.sbc import D3DCompiler
 from shader_toolchain.slice_hlsl import slice_entry_point
@@ -33,7 +33,7 @@ SamplerState linearClamp_s : register(s1);
 Texture2D<float4> image : register(t0);
 """, names)
     assert recovered.index("struct Item") < recovered.index("struct Scene") < recovered.index("cbuffer")
-    assert "Item items[2];" in recovered and "Scene scene : packoffset(c0);" in recovered
+    assert "Item items[2];" in recovered and "Scene scene;" in recovered
     assert "linearClamp_s" not in recovered
     assert names.sampler("linearClamp_s", 4) == "linearClamp_s"
     source = (
@@ -49,7 +49,27 @@ Texture2D<float4> image : register(t0);
 def test_missing_or_ambiguous_names_leave_anonymous_types_intact():
     names = ReflectedNames()
     data = "cbuffer P\n{\n  struct { float4 a; } x : packoffset(c0);\n}"
-    assert names.buffer(data) == data
+    assert names.buffer(data) == data.replace(" : packoffset(c0)", "")
     for name in ("First", "Second"):
         names.collect(f"// cbuffer P\n// {{\n//   struct {name}\n//   {{\n//   }} x;\n// }}\n")
-    assert names.buffer(data) == data
+    assert names.buffer(data) == data.replace(" : packoffset(c0)", "")
+
+
+def test_restore_automatic_packing_only_after_an_exact_fxc_probe():
+    fields = "float4 a : packoffset(c0); float scale : packoffset(c1);"
+    source = "cbuffer P : register(b3) { " + fields + " }"
+    assert natural_layout(source) == "cbuffer P : register(b3) { float4 a; float scale; }"
+    # Even though the probe reads only a, the RDEF check must catch the
+    # different location of the following field.
+    sparse = source.replace("c1", "c4.y")
+    assert natural_layout(sparse) == sparse
+    incomplete = "cbuffer P { Unknown fields[3] : packoffset(c0); }"
+    assert natural_layout(incomplete) == incomplete
+
+
+def test_automatic_packing_recovers_the_order_of_literal_products():
+    c = D3DCompiler()
+    cb = "cbuffer P : register(b12) {float strength : packoffset(c0);}"
+    expr = "float main(): SV_Target { return 127.1 * strength; }"
+    original = c.compile(cb.replace(" : packoffset(c0)", "") + expr, "main", "ps_5_0", release=True)
+    assert c.compile(natural_layout(cb) + expr, "main", "ps_5_0", release=True) == original

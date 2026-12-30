@@ -151,6 +151,11 @@ assert.equal(lineDiff([],after).length, 5);
 const source = ['// <script>bad()</script>', 'float4 mainPS()', '{', '  return a < b && b > c;', '}'];
 const symbols = symbolsIn(source, 0);
 assert.deepEqual(symbols.get("mainPS"), {file:0, line:2});
+const globals = symbolsIn(["cbuffer Params", "{", "  float4 color;", "  Frame frames[5];", "}",
+  "void f()", "{", "  float local;", "}"], 1);
+assert.deepEqual(globals.get("color"), {file:1, line:3});
+assert.deepEqual(globals.get("frames"), {file:1, line:4});
+assert(!globals.has("local"));
 const {html} = renderLines(source, null, symbols, false);
 assert(!html.includes("<script>"));
 assert(html.includes("&lt;script&gt;"));

@@ -5,7 +5,7 @@ cbuffer CB_PARAMS : register(b0)
     {
         float blendFactor;
         float3 _padding;
-    } parameters : packoffset(c0);
+    } parameters;
 }
 
 SamplerState PointClampClamp : register(s1);

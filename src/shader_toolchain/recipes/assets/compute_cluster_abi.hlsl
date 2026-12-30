@@ -29,5 +29,5 @@ cbuffer Cluster : register(b0)
         float fShadowAtlasAspect;
         uint uSSMask;
         float3 _padding;
-    } cb_cluster : packoffset(c0);
+    } cb_cluster;
 }

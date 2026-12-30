@@ -199,8 +199,8 @@ def share_binding_layouts(
         if filename == "projection_abi.hlsl":
             # Some passes declare a shorter projection buffer at the same
             # slot. Leave it local, regardless of which pass was seen first.
-            if hlsl_tokens(match[0]) != hlsl_tokens(asset(filename)):
-                return match[0]
+            if hlsl_tokens(declaration) != hlsl_tokens(asset(filename)):
+                return declaration
             ensure_asset_include(staging, filename)
         else:
             write_recovered_cbuffer(staging, filename, declaration)

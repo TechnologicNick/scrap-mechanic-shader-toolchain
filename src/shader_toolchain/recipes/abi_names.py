@@ -8,9 +8,12 @@ same layout to describe a constant buffer and a structured resource.
 from __future__ import annotations
 
 import re
+import struct
 import textwrap
 from dataclasses import dataclass, field
+from functools import lru_cache
 
+from ..dxbc import parse
 from ..sbc import D3DCompiler
 
 
@@ -19,6 +22,39 @@ _RECORD = re.compile(r"^// +struct (\S+)\s*$")
 _INSTANCE = re.compile(r"^// +} +(\w+)")
 _SAMPLER = re.compile(r"^// (\w+)\s+sampler(?:_c)?\s+\S+\s+\S+\s+s(\d+)\b")
 _INLINE = re.compile(r"^([ \t]*)struct\s*\{([^{}]*)}\s+(\w+)", re.MULTILINE)
+_PLACEMENT = re.compile(r"[ \t]*:[ \t]*packoffset\(c\d+(?:\.[xyzw])?\)")
+_MEMBER = re.compile(r"(\w+)(\[\d+\])?\s*:\s*packoffset\(")
+
+
+@lru_cache(maxsize=256)
+def natural_layout(declaration: str) -> str:
+    """Omit redundant offsets only when FXC confirms the complete layout.
+
+    Explicit packoffset can change instruction operand order even if the
+    requested offsets are natural. Reading one field retains the entire
+    buffer in RDEF, including all unused fields and nested record layouts.
+    Compare the complete compiled probe to catch any packing differences.
+    """
+    field = _MEMBER.search(declaration)
+    if not field:
+        return declaration
+    candidate = _PLACEMENT.sub("", declaration)
+    value = field[1] + ("[0]" if field[2] else "")
+    probe = f"\nfloat readLayout() : SV_Target {{ return (float){value}; }}\n"
+    compiler = D3DCompiler()
+    try:
+        explicit, automatic = (
+            compiler.compile(source + probe, "readLayout", "ps_5_0", release=True)
+            for source in (declaration, candidate)
+        )
+    except RuntimeError:
+        # A type that cannot be cast to a scalar still has a safe layout.
+        return declaration
+    if explicit == automatic:
+        rdef = parse(explicit).chunks.get("RDEF", b"")
+        if len(rdef) >= 4 and struct.unpack_from("<I", rdef)[0] == 1:
+            return candidate
+    return declaration
 
 
 @dataclass
@@ -67,7 +103,7 @@ class ReflectedNames:
         return result
 
     def buffer(self, declaration: str) -> str:
-        """Hoist named records in dependency order, preserving packoffsets."""
+        """Hoist named records in dependency order, preserving the byte layout."""
         match = re.match(r"cbuffer\s+(\w+)", declaration)
         if not match:
             return declaration
@@ -88,7 +124,7 @@ class ReflectedNames:
         while True:
             result = _INLINE.sub(hoist, declaration)
             if result == declaration:
-                return "".join(definitions.values()) + result
+                return natural_layout("".join(definitions.values()) + result)
             declaration = result
 
     def sampler(self, name: str, slot: int) -> str:

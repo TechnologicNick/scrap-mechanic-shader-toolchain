@@ -28,5 +28,5 @@ cbuffer cb_hdr_settings : register(b9)
         float maximumDepthTarget3;
         float maximumDepthTarget4;
         float maximumDepthTarget5;
-    } hdr : packoffset(c0);
+    } hdr;
 }

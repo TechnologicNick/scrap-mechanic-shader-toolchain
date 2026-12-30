@@ -7,7 +7,7 @@ cbuffer CB_RECT : register(b0)
         float y;
         float width;
         float height;
-    } rectangle : packoffset(c0);
+    } rectangle;
 }
 
 Texture2D<float> inputDepth : register(t0);

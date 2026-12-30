@@ -7,7 +7,7 @@ cbuffer CB_PARAMS : register(b0)
     {
         float fIndex;
         float3 _padding;
-    } cb_param : packoffset(c0);
+    } cb_param;
 }
 
 SamplerState PointClampClamp : register(s1);

@@ -1,7 +1,7 @@
 // SM_BINDINGS_BEGIN
 cbuffer CB_COLOR : register(b0)
 {
-    float4 silhouetteColor : packoffset(c0);
+    float4 silhouetteColor;
 }
 
 SamplerState guiSampler : register(s3);

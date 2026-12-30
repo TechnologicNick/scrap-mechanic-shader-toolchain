@@ -15,7 +15,7 @@ cbuffer CB_INDEX : register(b0)
     {
         uint uIndex;
         float3 _vPadding;
-    } cb_index : packoffset(c0);
+    } cb_index;
 }
 
 Texture2D<float> depthTexture : register(t0);

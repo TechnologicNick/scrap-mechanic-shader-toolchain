@@ -5,10 +5,10 @@
 
 cbuffer cb : register(b0)
 {
-    uint4 Const0 : packoffset(c0);
-    uint4 Const1 : packoffset(c1);
-    uint4 Const2 : packoffset(c2);
-    uint4 Const3 : packoffset(c3);
+    uint4 Const0;
+    uint4 Const1;
+    uint4 Const2;
+    uint4 Const3;
 };
 
 #define A_GPU 1

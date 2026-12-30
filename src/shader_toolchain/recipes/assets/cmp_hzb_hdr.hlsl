@@ -18,7 +18,7 @@ cbuffer FeedbackProps : register(b2)
         float fCutoffScale;
         float2 _padding;
         float4x4 xClip;
-    } cb_arrSpot[255] : packoffset(c0);
+    } cb_arrSpot[255];
 }
 #endif
 

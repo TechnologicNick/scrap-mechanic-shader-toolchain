@@ -5,7 +5,7 @@ cbuffer CB_PARAMS : register(b0)
     {
         float fBlend;
         float3 _padding;
-    } cb_param : packoffset(c0);
+    } cb_param;
 }
 
 SamplerState PointWrapWrap : register(s0);

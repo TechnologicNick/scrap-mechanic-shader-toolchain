@@ -12,7 +12,7 @@ cbuffer CB_PARAMS : register(b0)
         float fMaxDepthRcp;
         float fDt;
         float2 _padding;
-    } cb_params : packoffset(c0);
+    } cb_params;
 }
 
 SamplerState PointClampClamp : register(s1);

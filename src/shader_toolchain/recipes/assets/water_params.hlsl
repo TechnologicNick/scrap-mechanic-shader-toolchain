@@ -12,5 +12,5 @@ cbuffer CB_WATER_PARAMS : register(b1)
         float tauDivPatchSize;
         float texelSize;
         float _padding;
-    } water : packoffset(c0);
+    } water;
 }

@@ -25,7 +25,7 @@ _RESOURCE = re.compile(
     r"\s*:\s*register\([stu]\d+\)\s*;"
 )
 _FIELD = re.compile(
-    r"(?:struct\s+)?\w+\s+(\w+)(?:\[\d+\])?\s*:\s*packoffset\(c\d+(?:\.\w+)?\)"
+    r"(?:struct\s+)?\w+\s+(\w+)(?:\[\d+\])?(\s*:\s*packoffset\(c\d+(?:\.\w+)?\))?"
 )
 _FUNCTION = re.compile(
     r"(?:\[numthreads\(\s*\w+\s*,\s*\w+\s*,\s*\w+\s*\)\]\s*)?\w+\s+(\w+)\s*\("
@@ -87,10 +87,12 @@ def _exports(declaration: str) -> frozenset[str]:
     # Anonymous nested struct members are scoped to their containing object.
     while "{" in fields:
         fields = re.sub(r"\{[^{}]*\}", "", fields)
+    explicit = None
     for field in fields.strip().removesuffix(";").split(";"):
         match = _FIELD.fullmatch(field.strip())
-        if not match:
+        if not match or (explicit is not None and bool(match[2]) != explicit):
             raise _Unsupported
+        explicit = bool(match[2])
         names.add(match[1])
     return frozenset(names)
 

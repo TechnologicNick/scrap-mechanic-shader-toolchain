@@ -1,8 +1,8 @@
 // SM_BINDINGS_BEGIN
 cbuffer cb : register(b0)
 {
-    float4 SMAA_RT_METRICS : packoffset(c0);
-    float4 cb_vSubsampleIndices : packoffset(c1);
+    float4 SMAA_RT_METRICS;
+    float4 cb_vSubsampleIndices;
 }
 
 #if VERTEX_SHADER
