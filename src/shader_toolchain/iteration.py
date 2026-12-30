@@ -193,11 +193,12 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
     selected = []
 
     def finish():
-        entry, failure_id, task = pending.popleft()
+        entry, specialized, failure_id, task = pending.popleft()
         row, metrics = task.result() if pool else task
         stats.update(metrics)
         if row["status"] in SUCCESS:
             store.write("result", entry, row)
+            store.write("specialized", specialized, row)
         store.write("failure", failure_id, row["status"] not in SUCCESS)
         results.append(row)
 
@@ -239,9 +240,21 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
                 owned = pool = ProcessPoolExecutor(max_workers=jobs)
             for row, src, entry, failure_id in missing:
                 src.hlsl = bodies.pop(row["selector"])
+                specialized = key(versions, options, src.shader, row["dxbc_sha256"],
+                                  digest(src.hlsl.encode()))
+                hit = store.read("specialized", specialized)
+                if hit is not None:
+                    # An inactive edit reached this module but left this FXC
+                    # input intact. Avoid shipping the whole source to a worker.
+                    store.write("result", entry, hit)
+                    if store.read("failure", failure_id):
+                        store.write("failure", failure_id, False)
+                    results.append(hit)
+                    stats["specialized_hits"] += 1
+                    continue
                 args = path, versions, src, options
                 task = pool.submit(_run, *args) if pool else _run(*args, store)
-                pending.append((entry, failure_id, task))
+                pending.append((entry, specialized, failure_id, task))
                 if len(pending) >= 3 * jobs:
                     finish()
         while pending:
