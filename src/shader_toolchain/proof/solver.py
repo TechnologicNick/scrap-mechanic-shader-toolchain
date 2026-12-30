@@ -12,6 +12,7 @@ from .. import dxbc
 from ..reflect import ShaderReflector
 from . import crosscheck
 from .control import execute
+from .diagnostic import diagnose
 from .premises import check_premises
 from .relation import Problem, relate
 from .smt import Encoding, Query
@@ -95,10 +96,11 @@ def _prune(encoding: Encoding, query: Query) -> Query:
     return smaller if _promising(smaller) else query
 
 
-def _countermodel(solver: z3.Solver, problem: Problem) -> dict:
+def _countermodel(solver: z3.Solver, encoding: Encoding, query: Query) -> dict:
     model = solver.model()
     mismatches = []
-    for goal, predicate in zip(problem.goals, solver.assertions()[-1].children(), strict=True):
+    goals = encoding.problem.goals
+    for goal, predicate in zip(goals, solver.assertions()[-1].children(), strict=True):
         if z3.is_true(model.eval(predicate, model_completion=True)):
             a, b = predicate.children()
             mismatches.append({
@@ -112,7 +114,10 @@ def _countermodel(solver: z3.Solver, problem: Problem) -> dict:
         str(key).removeprefix("$input_"): f"0x{model[key].as_long():08x}"
         for key in model if str(key).startswith("$input_")
     }
-    return {"mismatches": mismatches, "inputs": inputs}
+    return {
+        "mismatches": mismatches, "inputs": inputs,
+        "differences": diagnose(encoding, query.text, mismatches, model),
+    }
 
 
 def _discharge(
@@ -158,7 +163,7 @@ def _discharge(
         record.update({
             "status": "inconclusive",
             "reason": "A model of the abstraction violates an obligation.",
-            "countermodel": _countermodel(solver, problem),
+            "countermodel": _countermodel(solver, encoding, query),
         })
     else:
         reason = solver.reason_unknown()
@@ -170,6 +175,9 @@ def _discharge(
             if model:
                 # Satisfying one closed instance witnesses SAT for the full
                 # query. Its failure could never establish UNSAT.
+                model.details["differences"] = diagnose(
+                    encoding, model.smt2, model.details["mismatches"],
+                )
                 record.update({
                     "status": "inconclusive", "solver_result": "sat",
                     "general_check": reason, "countermodel": model.details,

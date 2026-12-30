@@ -523,11 +523,20 @@ def main() -> int:
             else:
                 display = {k: v for k, v in summary.items() if k != "by_module"}
                 if summary["unresolved"]:
+                    from .proof.diagnostic import difference_hint
                     from .proof.solver import SUCCESS
-                    display["unresolved_examples"] = [
-                        {k: r[k] for k in ("selector", "status", "reason", "abi_differences") if k in r}
-                        for r in result["shaders"] if r["status"] not in SUCCESS
-                    ][:8]
+                    examples = []
+                    for row in result["shaders"]:
+                        if row["status"] in SUCCESS:
+                            continue
+                        keys = ("selector", "status", "reason", "abi_differences")
+                        example = {k: row[k] for k in keys if k in row}
+                        if hint := difference_hint(row):
+                            example["difference"] = hint
+                        examples.append(example)
+                        if len(examples) == 8:
+                            break
+                    display["unresolved_examples"] = examples
             print(json.dumps(display, indent=2, sort_keys=True))
             return 2 if summary["unresolved"] else 0
         if args.command == "gpu-fuzz":

@@ -13,6 +13,7 @@ from .features import specialize_features
 from .hlsl import FEATURE_MARKER, SharedModule, _definition_preamble, semantic_module_variants
 from .slice_hlsl import slice_entry_point
 from .proof.batch import Source, _native, summarize
+from .proof.diagnostic import difference_hint
 from .proof.solver import SUCCESS, Evidence, verify_bytecodes
 from .reconstruct import ToolchainError
 from .sbc import PROFILES, variant_flags
@@ -406,6 +407,8 @@ def run(args):
                 for row in failures[:10]:
                     print(row["source_name"], row["selector"], row["status"],
                           row.get("reason", row.get("countermodel", "")), flush=True)
+                    if hint := difference_hint(row):
+                        print("  " + hint, flush=True)
                 if not args.watch:
                     return 2 if failures or summary.get("devices", {}).get("failed") else 0
             except (OSError, RuntimeError, ValueError) as error:

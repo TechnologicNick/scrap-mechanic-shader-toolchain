@@ -590,6 +590,21 @@ For a failed check, a SAT model pinpoints an obligation in the abstraction.
 If a solver times out, a verified closed assignment can still witness SAT.
 An unsuccessful search for a witness never establishes equivalence.
 
+For up to eight failed obligations, `countermodel.differences` follows a
+pair of unequal SSA words back toward their inputs. Each step uses the
+values of the saved SMT definitions under the same assignment. When both
+selects take the same arm, the trace follows only that arm. When several
+operands differ, the trace follows the first. The resulting pair is one
+debugging lead. Other differences may also contribute.
+
+The report includes the two operations, operand words, result words and,
+where available, the first DXBC instruction that produced each value.
+The positions are DWORD offsets within the program chunk. For instance,
+moving a minus sign from a ray direction to its sampling radius can produce
+different ordered `mad` inputs. These values come from the abstract model
+and may be impossible on an actual device. The diagnostic only runs after
+the solver has rejected the equivalence claim.
+
 ## Restoring operand order
 
 There are two distinct claims. The default result always describes a direct

@@ -6,6 +6,7 @@ import re
 import pytest
 import z3
 
+from shader_toolchain.proof.diagnostic import difference_hint
 from shader_toolchain.proof.solver import SUCCESS, verify_bytecodes
 from shader_toolchain import dxbc
 from shader_toolchain.proof.tokens import decode
@@ -58,6 +59,52 @@ def test_one_bit_in_a_literal_is_observable_and_a_model_is_available():
     assert result["countermodel"]["mismatches"] == [{
         "goal": "output SV_TARGET0.x", "original": "0x3f800000", "rebuilt": "0x3f800001",
     }]
+    difference, = result["countermodel"]["differences"]
+    assert difference["kind"] == "leaf"
+    assert (difference["left"]["name"], difference["right"]["name"]) == ("#x3f800000", "#x3f800001")
+
+
+@pytest.mark.parametrize(("a", "b", "kind", "ops"), [
+    ("min(v.x,v.y) + v.w", "min(v.y,v.x) + v.w", "order", ("min", "min")),
+    ("mad(-v.x,v.y,v.w)", "mad(-v.y,v.x,v.w)", "factor-signs", ("mad", "mad")),
+    ("v.y * v.z", "mad(v.y,v.z,0.0)", "operation", ("mul", "mad")),
+    ("v.x * 1.1 + v.w", "v.x * 1.3 + v.w", "operand", ("mul", "mul")),
+])
+def test_ordered_countermodel_points_to_real_definitions_and_operand_words(a, b, kind, ops):
+    left, right = (pixel(f"return {s};", "float") for s in (a, b))
+    evidence = verify_bytecodes(left, right, ordered_only=True)
+    record = evidence.record
+    assert record["status"] == "inconclusive"
+    difference, = record["countermodel"]["differences"]
+    assert difference["goal"] == "output SV_TARGET0.x" and difference["index"] == 0
+    assert difference["kind"] == kind
+    assert "original DWORD" in difference_hint(record) and "rebuilt DWORD" in difference_hint(record)
+    for node, op, side, binary in zip(
+        (difference["left"], difference["right"]), ops, ("original", "rebuilt"), (left, right), strict=True,
+    ):
+        assert node["op"] == op and node["side"] == side
+        assert node["offset"] in {i.offset for i in dxbc.parse(binary).instructions()}
+        assert f"; {side} DWORD {node['offset']}" in evidence.smt2
+        assert f"(define-fun {node['name']} " in evidence.smt2
+        assert all(re.fullmatch("0x[0-9a-f]{8}", a["word"]) for a in node["operands"])
+    assert difference["left"]["word"] != difference["right"]["word"]
+    if kind == "order":
+        assert difference["steps"] == 1
+        x, y = ([a["word"] for a in difference[s]["operands"]] for s in ("left", "right"))
+        assert x == y[::-1] and x != y
+        accepted = verify_bytecodes(left, right).record
+        assert accepted["status"] == "conditional" and not difference_hint(accepted)
+
+
+def test_diagnostic_follows_the_selected_arm_across_multiple_word_batches():
+    common = "if (v.x > 0) return v.w; float t = v.y;"
+    tail = "t = t * v.z + v.w;" * 90 + "return t;"
+    record = pair(common + "t += v.z;" + tail, common + "t *= v.z;" + tail, "float",
+                  ordered_only=True).record
+    assert record["ssa_values"] > 256
+    difference, = record["countermodel"]["differences"]
+    assert difference["steps"] >= 90
+    assert (difference["left"]["op"], difference["right"]["op"]) == ("add", "mul")
 
 
 def test_closed_countermodel_after_timeout_replays_every_assertion(monkeypatch):
@@ -79,6 +126,9 @@ def test_closed_countermodel_after_timeout_replays_every_assertion(monkeypatch):
     assert changed.record["witness_sha256"] == hashlib.sha256(changed.witness.encode()).hexdigest()
     assert changed.witness.split("; Is any output")[1] == changed.smt2.split("; Is any output")[1]
     assert changed.record["countermodel"]["mismatches"][0]["goal"] == "output SV_TARGET0.x"
+    difference, = changed.record["countermodel"]["differences"]
+    assert difference["left"]["op"] == "mul" and difference["right"]["op"] == "add"
+    assert difference["left"]["word"] == changed.record["countermodel"]["mismatches"][0]["original"]
     replay = z3.Solver()
     replay.from_string(changed.witness)
     assert replay.check() == z3.sat
