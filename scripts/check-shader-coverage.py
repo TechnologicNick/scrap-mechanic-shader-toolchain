@@ -164,7 +164,7 @@ LIGHT_PROBES = [
      "AnisotropicLobe(surface, halfVector, axes, specular) *", "4.0 *"),
     ("low cascade filter", "SM_SHADER_F6D3B2B31DD0506D", " * (1.0 / 7.0)", " * 0.0"),
     ("spot near filter", FILTERED_LIGHT,
-     "visibility = FilterShadowQuads(texel - base", "visibility = 0.0 * FilterShadowQuads(texel - base"),
+     "visibility = FilterShadowQuads(f, tap)", "visibility = 0.0 * FilterShadowQuads(f, tap)"),
     ("spot far filter", FILTERED_LIGHT,
      "visibility = tShadowAtlas.SampleCmpLevelZero(sShadowSamplerLinear, atlasUv, reference);",
      "visibility = 0.0;"),

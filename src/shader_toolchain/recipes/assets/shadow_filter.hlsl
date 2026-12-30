@@ -1,10 +1,19 @@
-// GatherCmp returns the bottom pair in xy and the top pair in wz. A 3x3
-// grid of these quads covers all four subpixel offsets of the shadow filter.
-float2 FilterEdgeRows(float4 quad, float2 weight)
-{
-    float4 weighted = quad.wzxy * weight.xyxy;
-    return weighted.xz + weighted.yw;
-}
+#if SM_DEFERRED_LIGHT && !PS_SHADOW_QUALITY_OFF
+#if PS_DIRECTIONAL_LIGHT
+#define SM_CLOUD_SHADOW 1
+#if !PS_TEMPORAL_AO_CASCADE
+#define SM_CASCADES 1
+#endif
+#endif
+#if !PS_SHADER_QUALITY_LOW
+#define SM_SPOT_FILTER 1
+#endif
+#elif (PS_SHADER_QUALITY_HIGH && (SM_GLASS_PASS || (PS_PERM_GFORWARD && PS_GLASS_OPAQUE))) || SM_WATER_SHADOWS
+#define SM_CLOUD_SHADOW 1
+#if SM_GLASS_PASS || SM_WATER_SHADOWS
+#define SM_CASCADES 1
+#endif
+#endif
 
 // Separate row weights preserve the multiply/add order on both sides of the texel.
 void AccumulateRows(inout float2 sum, float2 taps, float y)
@@ -13,34 +22,97 @@ void AccumulateRows(inout float2 sum, float2 taps, float y)
     sum.y += y * taps.y;
 }
 
-float FilterShadowQuads(float2 f,
-                        float4 nw, float4 n, float4 ne,
-                        float4 w,  float4 c, float4 e,
-                        float4 sw, float4 s, float4 se)
+#if SM_SPOT_FILTER || ((SM_CASCADES || VS_SHADOWS) && !PS_SHADER_QUALITY_LOW)
+// Both the spot atlas and the cascade array use the same 17-tap filter.
+// The caller fixes the texture type. FXC emits one gather per quad.
+struct ShadowTap
 {
-    float2 rows = float2(1.0 - f.y, f.y);
+    float3 uv;
+    float reference;
+    bool atlas;
+};
+
+float4 GatherShadowQuad(ShadowTap tap, int2 offset)
+{
+#if SM_SPOT_FILTER
+#if SM_CASCADES || VS_SHADOWS
+    if (tap.atlas)
+#endif
+        return tShadowAtlas.GatherCmp(sShadowSamplerLinear, tap.uv.xy, tap.reference, offset);
+#endif
+#if SM_CASCADES || VS_SHADOWS
+    return taCascades.GatherCmp(sShadowSamplerLinear, tap.uv, tap.reference, offset);
+#endif
+}
+
+// GatherCmp stores the bottom pair in xy and the top pair in wz.
+float2 FilterEdgeRows(float4 quad, float2 weight)
+{
+    float4 weighted = weight.xyxy * quad.wzxy;
+    return weighted.xz + weighted.yw;
+}
+
+// A 3x3 grid of quads covers all four subpixel offsets. Stream one
+// row at a time, keeping two pairs of sums in the original reduction order.
+float FilterShadowQuads(float2 f, ShadowTap tap)
+{
+    // North row. The outside taps get half the weight of the interior.
+    float4 nw = GatherShadowQuad(tap, int2(-2, -2));
+    float invY = 1.0 - f.y;
+    float invX = 1.0 - f.x;
+    float right = f.x * 0.5;
     float3 shoulder = float3(-0.5, -0.5, 0.5) * f.x + float3(0.5, 1.0, 0.5);
+    float2 west = nw.zy * shoulder.x;
+    float westInner = nw.y * shoulder.y;
 
-    // Keep the four partial sums separate to preserve the reduction order.
-    float2 outer = rows * FilterEdgeRows(n, shoulder.yz);
-    AccumulateRows(outer, (nw.zy * shoulder.x), f.y);
-    AccumulateRows(outer, (ne.wx * (f.x * 0.5)), f.y);
-    AccumulateRows(outer, (w.wx * (1.0 - f.x) + w.zy), f.y);
-    AccumulateRows(outer, (c.wy + c.zx), f.y);
-    AccumulateRows(outer, (e.zy * f.x + e.wx), f.y);
-    AccumulateRows(outer, (sw.zy * shoulder.x), f.y);
-    AccumulateRows(outer, FilterEdgeRows(s, shoulder.yz), f.y);
-    AccumulateRows(outer, (se.wx * (f.x * 0.5)), f.y);
+    float4 n = GatherShadowQuad(tap, int2(0, -2));
+    float2 north = FilterEdgeRows(n, shoulder.yz);
+    float2 outer;
+    outer.x = invY * west.x + invY * north.x;
+    outer.y = f.y * west.y + f.y * north.y;
 
+    float4 ne = GatherShadowQuad(tap, int2(2, -2));
+    AccumulateRows(outer, ne.wx * right, f.y);
+
+    // Middle row. Keep the lower edges for the next pair of inner sums.
+    float4 w = GatherShadowQuad(tap, int2(-2, 0));
+    AccumulateRows(outer, w.wx * invX + w.zy, f.y);
     float left = 0.5 - f.x * 0.5;
-    float2 inner = rows * float2(n.x + n.y, c.z + c.w);
-    AccumulateRows(inner, (float2(nw.x, w.w) * left + float2(nw.y, w.z) * shoulder.y), f.y);
-    AccumulateRows(inner, (float2(ne.x, e.w) * shoulder.z + float2(ne.y, e.z) * f.x * 0.5), f.y);
-    AccumulateRows(inner, (float2(w.x, sw.w) * left + float2(w.y, sw.z) * shoulder.y), f.y);
-    AccumulateRows(inner, float2(c.x + c.y, s.z + s.w), f.y);
-    AccumulateRows(inner, (float2(e.x, se.w) * shoulder.z + float2(e.y, se.z) * f.x * 0.5), f.y);
+    float nwEdge = nw.x * left + westInner;
+    float2 wEdge = w.wx * left + shoulder.y * w.zy;
+
+    float4 c = GatherShadowQuad(tap, int2(0, 0));
+    float2 middle = c.xw + c.yz;
+    AccumulateRows(outer, middle.yx, f.y);
+    float2 inner;
+    inner.x = invY * nwEdge + invY * (n.x + n.y);
+    inner.y = f.y * middle.y + f.y * wEdge.x;
+
+    float4 e = GatherShadowQuad(tap, int2(2, 0));
+    AccumulateRows(outer, e.zy * f.x + e.wx, f.y);
+    float neEdge = ne.x * shoulder.z + f.x * ne.y * 0.5;
+    inner.x += invY * neEdge;
+    float2 eEdge = e.wx * shoulder.z + f.x * e.zy * 0.5;
+    inner.y += f.y * eEdge.x;
+
+    // South row. Each quad completes the sum for its column.
+    float4 sw = GatherShadowQuad(tap, int2(-2, 2));
+    AccumulateRows(outer, shoulder.x * sw.zy, f.y);
+    inner.x += invY * wEdge.y;
+    inner.y += f.y * (sw.w * left + shoulder.y * sw.z);
+
+    float4 s = GatherShadowQuad(tap, int2(0, 2));
+    AccumulateRows(outer, FilterEdgeRows(s, shoulder.yz), f.y);
+    inner.x += invY * middle.x;
+    inner.y += f.y * (s.w + s.z);
+
+    float4 se = GatherShadowQuad(tap, int2(2, 2));
+    AccumulateRows(outer, se.wx * right, f.y);
+    inner.x += invY * eEdge.y;
+    inner.y += f.y * (se.w * shoulder.z + se.z * f.x * 0.5);
     return dot(float4(outer, inner), 1.0) * (1.0 / 17.0);
 }
+#endif
 
 // The seven-tap kernel returns the unnormalized sum. Light shafts
 // multiply by caustics before normalization. Surfaces divide in FilterCascade.
