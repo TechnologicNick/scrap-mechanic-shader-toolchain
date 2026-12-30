@@ -267,6 +267,34 @@ const check = traceGraph(`; original DWORD 2
   (distinct v11 v10) ; other
   (distinct v1 v11) ; mine`);
 assert.deepEqual(traceSite(check, "original/2").goals.map(v => v.label), ["mine"]);
+const rows = expressionRows(graph, data);
+assert.equal(rows.length, 1);
+const [[a,b]] = rows;
+assert.equal(a.id, b.id);
+assert.equal(a.text, "e1 = (f_mul $input_v0.y $input_v0.x)");
+assert.equal(b.text, "e1 = (f_mul $input_v0.x $input_v0.y)");
+assert.notEqual(a.key, b.key);
+assert.match(a.location, /mul /);
+assert.equal(a.name, goals[0].names[0]);
+assert.equal(b.name, goals[0].names[1]);
+const scheduled = traceGraph(`; original DWORD 2
+(declare-const $phi_a W)
+(define-fun v1 () W (bvneg $phi_a))
+(define-fun v2 () W (bvnot $phi_a))
+(define-fun v3 () W (bvor v1 v2))
+; rebuilt DWORD 2
+(declare-const $phi_b W)
+(define-fun v4 () W (bvnot $phi_a))
+(define-fun v5 () W (bvneg $phi_a))
+(define-fun v6 () W (bvneg $phi_b))
+(define-fun v7 () W (bvor v5 v4))
+(define-fun v8 () W (bvnot $phi_a))`);
+const paired = expressionRows(scheduled, data);
+assert.deepEqual(paired.map(([a,b]) => [a?.name,b?.name]), [
+  ["v1","v5"], ["v2","v4"], ["v3","v7"], [undefined,"v6"], [undefined,"v8"],
+]);
+assert.notEqual(paired[3][1].id, paired[0][0].id);
+assert.equal(paired[2][0].key, paired[2][1].key);
 """
     subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
 

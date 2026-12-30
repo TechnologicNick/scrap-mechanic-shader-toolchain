@@ -58,6 +58,64 @@ function traceSite(graph, key) {
   };
 }
 
+// Align by the *expressions* in the query, ignoring register numbers and
+// scheduling. Preserve all free word identities and operand positions. A
+// recorded symmetry equation lets us pair a swap AND display the raw order.
+// This is a navigation aid only. The proof also covers guards, joins, effects
+// and loop steps, which need not have an individual instruction to display.
+function expressionRows(graph, data) {
+  const ids = new Map(), refs = new Map(), raw = new Map();
+  for (const {names, equality} of graph.premises) {
+    const first = /^\(= (\([^()]*\)) /.exec(equality);
+    if (first) raw.set(names[1], first[1]);
+  }
+  const bySide = {original: [], rebuilt: []};
+  const locations = {};
+  for (const side of Object.keys(bySide)) {
+    locations[side] = new Map(data[side].offsets.map((offset, i) => [offset, i]));
+  }
+  const substitute = expr => expr.replace(/[^\s()]+/g, tok => refs.get(tok) || tok);
+  for (const [name, {expression, site}] of graph.values) {
+    if (name.startsWith("$")) continue;
+    const normalized = substitute(expression);
+    if (!ids.has(normalized)) ids.set(normalized, "e" + (ids.size + 1));
+    const id = ids.get(normalized);
+    refs.set(name, id);
+    if (!site) continue;
+    const {side, offset} = site;
+    const stream = data[side], i = locations[side].get(offset);
+    const end = stream.offsets[i + 1] ?? stream.chunks[stream.program][1] / 4;
+    const text = id + " = " + (raw.has(name) ? substitute(raw.get(name)) : normalized);
+    const instruction = stream.listing[i]?.[0].trim();
+    const location = name + " · DWORD " + offset + (instruction ? " · " + instruction : "");
+    bySide[side].push({name, line: offset, offset, end, id, key: text, text, location});
+  }
+  const order = lines => lines.sort((a, b) => a.offset - b.offset);
+  const pairs = order(bySide.original).map(line => [line, null]);
+  const right = order(bySide.rebuilt), used = new Set();
+  // Match exact operands first, then use the orientation in the SMT file.
+  // Consume each occurrence once, even when many lanes have the same value.
+  for (const field of ["key", "id"]) {
+    const candidates = new Map();
+    for (let i = right.length - 1; i >= 0; --i) {
+      const line = right[i];
+      if (used.has(line)) continue;
+      if (!candidates.has(line[field])) candidates.set(line[field], []);
+      candidates.get(line[field]).push(line);
+    }
+    for (const pair of pairs) {
+      if (pair[1]) continue;
+      const line = candidates.get(pair[0][field])?.pop();
+      if (line) {
+        pair[1] = line;
+        used.add(line);
+      }
+    }
+  }
+  for (const line of right) if (!used.has(line)) pairs.push([null, line]);
+  return pairs;
+}
+
 function traceElement(parent, tag, text = "", cls = "") {
   const element = document.createElement(tag);
   element.className = cls;
@@ -72,7 +130,7 @@ function traceChoice(parent, label) {
   return select;
 }
 
-function showTrace(op = "", site = "") {
+function showTrace(op = "", site = "", selected = "") {
   const graph = diffGraph;
   const panel = $("proofInfo");
   panel.replaceChildren();
@@ -206,5 +264,12 @@ function showTrace(op = "", site = "") {
   };
   find.oninput = populate;
   populate();
+  if (selected) {
+    const index = matches.findIndex(row => row.names[0] === selected);
+    if (index >= 0) {
+      list.selectedIndex = index;
+      display();
+    }
+  }
   kind.focus({preventScroll: true});
 }

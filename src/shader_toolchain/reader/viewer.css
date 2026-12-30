@@ -196,6 +196,10 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #searchSide { width: auto; height: 28px; padding: 0 4px }
 #hits { font-variant-numeric: tabular-nums; color: var(--soft); text-align: center }
 #diffSearch button { border: 1px solid #3b4655; padding: 2px 6px; font: 16px/21px var(--mono) }
+#ssaNotice {
+  border-bottom: 1px solid var(--edge); color: var(--soft); background: #19212c;
+  padding: 6px 12px; font-size: 12px; line-height: 1.45;
+}
 .diffRow > .hit { outline: 1px solid #ac8556; outline-offset: -1px; background-color: #efb25c22 }
 #diffHead { background: #15191f; border-bottom: 1px solid var(--edge); font-size: 12px }
 #diffHead > div { flex: 1; padding: 7px 18px; font-weight: 550 }
@@ -214,6 +218,9 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .diffRow:hover { background: #ffffff07 }
 .diffRow.focus { box-shadow: inset 3px 0 var(--gold); background: #ffffff0c }
 .diffRow code { flex: 1; min-width: 0; font: inherit }
+.expression { color: var(--blue) }
+.expression:hover { text-decoration: underline; text-underline-offset: 3px }
+.diffRow mark .expression { color: inherit }
 .gutter {
   color: #8492a2; user-select: none; font-size: .9em; min-width: 6.3em; text-align: right;
   position: relative; white-space: nowrap;

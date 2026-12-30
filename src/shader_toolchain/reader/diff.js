@@ -122,13 +122,24 @@ function changes(rows) {
   return starts;
 }
 
-function markedPair(left, right) {
-  const parts = s => s.match(/\s+|0x[\da-f]+|[+-]?\d+\.\d+(?:e[+-]?\d+)?|\w+|./gi) || [];
+function expressionHTML(text) {
+  // The only dynamic attribute here is an expression ID of our own making.
+  return escapeCode(text).replace(/\$\w+(?:\.\w+)?|#x[\da-f]+|\b(?:e\d+|f_[\w.]+)\b/g, token => {
+    if (token[0] === "#" || token[0] === "$") return '<span class="number">' + token + "</span>";
+    if (token[0] === "f") return '<span class="call">' + token + "</span>";
+    if (!diffGraph.locations.has(token)) return token;
+    return '<a class="expression" tabindex="-1" href="#' + current.id + '/diff/ssa/' + token
+      + '" data-expression="' + token + '" title="Go to ' + token + '">' + token + "</a>";
+  });
+}
+
+function markedPair(left, right, format = escapeCode) {
+  const parts = s => s.match(/\s+|#x[\da-f]+|\$\w+(?:\.\w+)?|0x[\da-f]+|[+-]?\d+\.\d+(?:e[+-]?\d+)?|\w+|./gi) || [];
   const output = ["", ""];
   // Escape every token. Reflected names and the ASCII in byte dumps are
   // shader data, even when they happen to contain markup.
   for (const {kind, text} of lineDiff(parts(left), parts(right), 200000)) {
-    const token = escapeCode(text);
+    const token = format(text);
     const html = kind && text.trim() ? "<mark>" + token + "</mark>" : token;
     if (kind !== "add") output[0] += html;
     if (kind !== "remove") output[1] += html;
@@ -140,11 +151,12 @@ function diffRow(pair, i, mode) {
   const [a, b] = pair;
   const changed = a?.key !== b?.key;
   const highlightAsm = mode === "asm" || mode === "hex";
-  const marked = changed && a && b ? markedPair(a.text, b.text) : null;
+  const format = mode === "ssa" ? expressionHTML : escapeCode;
+  const marked = changed && a && b ? markedPair(a.text, b.text, format) : null;
   const cells = pair.map((line, side) => {
     if (!line) return '<div class="blank"></div>';
     const html = marked ? marked[side] : highlightAsm
-      ? highlight(line.text, null, true, {}) : escapeCode(line.text);
+      ? highlight(line.text, null, true, {}) : format(line.text);
     const prefix = changed ? (side ? "+" : "−") : "";
     const css = changed ? (side ? "add" : "remove") : "";
     let number = prefix + line.line;
@@ -154,7 +166,9 @@ function diffRow(pair, i, mode) {
       number = '<a class="word" href="#' + current.id + '/diff/' + key + '" data-word="' + key
         + '" tabindex="-1" title="Link to ' + label + '">' + number + '</a>';
       if (diffGraph?.sites.has(key)) {
+        const name = /^[vp]\d+$/.test(line.name) ? ' data-name="' + line.name + '"' : "";
         number = '<button class="traceHere" data-site="' + key + '" tabindex="-1"'
+          + name
           + ' title="Trace SSA at ' + label + '" aria-label="Trace SSA at ' + label + '">↗</button>' + number;
       }
     }
@@ -191,6 +205,7 @@ function diffHTML(rows, mode, fold) {
 }
 
 let diffData, diffLines, starts, focusIndex, diffGraph;
+let foldExpressions = true, foldListings = false;
 const loadingDiffs = new Set();
 
 function diffError(message) {
@@ -198,9 +213,14 @@ function diffError(message) {
   $("status").textContent = "Comparison unavailable";
 }
 
+function diffPath() {
+  const mode = $("diffMode").value;
+  return mode === "asm" ? "/diff" : "/diff/" + mode;
+}
+
 function requestDiff(row) {
   setSearch(false);
-  $("diffBar").hidden = $("diffHead").hidden = $("verdict").hidden = true;
+  $("diffBar").hidden = $("diffHead").hidden = $("verdict").hidden = $("ssaNotice").hidden = true;
   $("diffCode").textContent = "Loading DXBC comparison…";
   $("status").textContent = "Checking the saved export";
   $("location").textContent = "";
@@ -261,9 +281,13 @@ function showDiff() {
   }
   $("diffBar").hidden = $("diffHead").hidden = false;
   $("trace").hidden = !diffData.query;
-  const count = v => (v.offsets.length - 1).toLocaleString("en-US");
-  $("before").textContent = "Original DXBC · " + count(original) + " instructions";
-  $("after").textContent = "Recompiled HLSL · " + count(rebuilt) + " instructions";
+  const {word, mode, expression} = hashState();
+  if (mode) $("diffMode").value = mode;
+  $("ssaMode").disabled = !diffGraph?.sites.size;
+  if ($("ssaMode").disabled && $("diffMode").value === "ssa") {
+    $("diffMode").value = "asm";
+    if (!word) history.replaceState(null, "", "#" + current.id + diffPath());
+  }
   const tags = new Set([...Object.keys(original.chunks), ...Object.keys(rebuilt.chunks)]);
   const chunk = $("chunk");
   const old = chunk.value;
@@ -271,14 +295,34 @@ function showDiff() {
   for (const tag of tags) chunk.add(new Option(tag + (record.changed_chunks.includes(tag) ? "  Δ" : ""), tag));
   if (tags.has(old)) chunk.value = old;
   renderDiff();
-  const {word} = hashState();
   if (word) jumpToWord(word.side, word.offset, false);
+  else if (expression && $("diffMode").value === "ssa") jumpToExpression(expression, false);
 }
 
 function renderDiff(keepFocus = false) {
   const mode = $("diffMode").value;
+  const ssa = mode === "ssa";
   $("chunk").hidden = mode !== "container";
-  diffLines = displayRows(diffData.original, diffData.rebuilt, mode, $("chunk").value);
+  $("ssaNotice").hidden = !ssa;
+  $("context").ariaPressed = String(ssa ? foldExpressions : foldListings);
+  if (ssa) {
+    diffLines = diffGraph.pairs ??= expressionRows(diffGraph, diffData);
+    if (!diffGraph.locations) {
+      diffGraph.locations = new Map();
+      diffLines.forEach(([a, b], i) => {
+        const id = (a || b).id;
+        if (!diffGraph.locations.has(id)) diffGraph.locations.set(id, i);
+      });
+    }
+  } else {
+    diffLines = displayRows(diffData.original, diffData.rebuilt, mode, $("chunk").value);
+  }
+  function count(stream, side) {
+    if (ssa) return diffLines.filter(pair => pair[side]).length.toLocaleString("en-US") + " definitions";
+    return (stream.offsets.length - 1).toLocaleString("en-US") + " instructions";
+  }
+  $("before").textContent = "Original DXBC · " + count(diffData.original, 0);
+  $("after").textContent = "Recompiled HLSL · " + count(diffData.rebuilt, 1);
   starts = changes(diffLines);
   focusIndex = keepFocus && focusIndex < starts.length ? focusIndex : -1;
   $("context").disabled = $("next").disabled = $("previous").disabled = !starts.length;
@@ -293,7 +337,8 @@ function renderDiff(keepFocus = false) {
     }
   }
   $("location").textContent = starts.length ? "−" + minus + "   +" + plus
-    : mode === "container" ? "Identical bytes" : mode === "reflection" ? "Identical listing" : "Identical program";
+    : ssa ? "Expressions aligned" : mode === "container" ? "Identical bytes"
+    : mode === "reflection" ? "Identical listing" : "Identical program";
   $("hunk").textContent = starts.length ? starts.length + (starts.length === 1 ? " change" : " changes") : "No changes";
   code.scrollTo(0, 0);
   if (focusIndex >= 0) gotoChange(0);
@@ -381,6 +426,17 @@ function gotoMatch(step) {
   const row = $("diffCode").querySelector(".focus");
   for (const column of cells) row.children[column].classList.add("hit");
   $("hits").textContent = (selectedMatch + 1) + " / " + count;
+}
+
+function jumpToExpression(id, remember = true) {
+  const index = diffGraph.locations.get(id);
+  if (index === undefined) return;
+  const hash = "#" + current.id + "/diff/ssa/" + id;
+  if (remember && location.hash !== hash) history.pushState(null, "", hash);
+  focusIndex = starts.findLastIndex(i => i <= index);
+  focusRow(index);
+  $("diffCode").focus({preventScroll: true});
+  $("hunk").textContent = "Value " + id;
 }
 
 function jumpToWord(side, offset, remember = true) {
@@ -582,14 +638,19 @@ function initDiff() {
   $("previous").onclick = () => gotoChange(-1);
   $("next").onclick = () => gotoChange(1);
   $("context").onclick = () => {
-    $("context").ariaPressed = String($("context").ariaPressed !== "true");
+    if ($("diffMode").value === "ssa") foldExpressions = !foldExpressions;
+    else foldListings = !foldListings;
     renderDiff(true);
   };
   $("unified").onclick = () => {
     $("unified").ariaPressed = String($("delta").classList.toggle("unified"));
     if (focusIndex >= 0) gotoChange(0);
   };
-  $("diffMode").onchange = $("chunk").onchange = () => renderDiff();
+  $("diffMode").onchange = () => {
+    history.replaceState(null, "", "#" + current.id + diffPath());
+    renderDiff();
+  };
+  $("chunk").onchange = () => renderDiff();
   $("findDiff").onclick = () => setSearch($("diffSearch").hidden);
   $("needle").oninput = $("searchSide").onchange = refreshMatches;
   $("needle").onkeydown = event => {
@@ -606,16 +667,17 @@ function initDiff() {
   };
   $("diffCode").onpointerdown = () => document.body.classList.remove("browsing");
   $("diffCode").onclick = e => {
-    const site = e.target.closest(".traceHere")?.dataset.site;
-    if (site) {
+    const trace = e.target.closest(".traceHere");
+    if (trace) {
       showEvidence();
-      showTrace("", site);
+      showTrace("", trace.dataset.site, trace.dataset.name);
       return;
     }
-    const word = e.target.closest(".word")?.dataset.word;
-    if (word && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+    const link = e.target.closest(".word, .expression");
+    if (link && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
       e.preventDefault();
-      const [side, offset] = word.split("/");
+      if (link.dataset.expression) return jumpToExpression(link.dataset.expression);
+      const [side, offset] = link.dataset.word.split("/");
       jumpToWord(side, Number(offset));
       return;
     }

@@ -442,6 +442,11 @@ function draw() {
 }
 
 function hashState() {
+  const view = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(ssa|hex|words|container|reflection)(?:\/(e\d+))?$/i);
+  if (view) return {
+    row: shaders.get(view[1].toUpperCase()), tab: DIFF,
+    mode: view[2].toLowerCase(), expression: view[3]?.toLowerCase(),
+  };
   const word = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(original|rebuilt)\/(\d+)$/i);
   if (word) {
     return {
@@ -452,7 +457,7 @@ function hashState() {
   const match = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})(?:\/(shared|diff))?(?:\/(\d+))?(?:\/L(\d+))?$/i);
   if (!match) return {};
   const row = shaders.get(match[1].toUpperCase());
-  if (match[2]?.toLowerCase() === "diff") return {row, tab: DIFF};
+  if (match[2]?.toLowerCase() === "diff") return {row, tab: DIFF, mode: "asm"};
   const offset = match[2] && row ? sharedTab(row) : 0;
   return {row, tab: offset + (Number(match[3]) || 0), line: Number(match[4]) || 0};
 }
@@ -465,7 +470,7 @@ function navigate(row, file = 0, line = 0, restore = false) {
   if (!row) return;
   if ($("evidence").open) $("evidence").close();
   const offset = sharedTab(row);
-  const path = file === DIFF ? "/diff" : file >= offset ? "/shared" + (file > offset ? "/" + (file - offset) : "")
+  const path = file === DIFF ? diffPath() : file >= offset ? "/shared" + (file > offset ? "/" + (file - offset) : "")
     : (file || line ? "/" + file : "");
   const hash = "#" + row.id + path + (line ? "/L" + line : "");
   if (!restore && hash !== location.hash) history.pushState(null, "", hash);

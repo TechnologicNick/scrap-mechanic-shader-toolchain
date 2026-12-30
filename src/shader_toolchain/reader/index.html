@@ -86,6 +86,7 @@
       <div id="diffBar" hidden>
         <select id="diffMode" aria-label="DXBC representation">
           <option value="asm">Instructions</option>
+          <option value="ssa" id="ssaMode">SSA expressions</option>
           <option value="hex">Hex literals</option>
           <option value="words">Token words</option>
           <option value="reflection">Reflection</option>
@@ -113,6 +114,10 @@
         <button id="findPrevious" aria-label="Previous match" title="Previous match (Shift+Enter)">↑</button>
         <button id="findNext" aria-label="Next match" title="Next match (Enter)">↓</button>
         <button id="findClose" aria-label="Close search" title="Close search (Escape)">×</button>
+      </div>
+      <div id="ssaNotice" hidden>
+        Live definitions paired by expression under the listed assumptions. Swaps keep their original order.
+        Unpaired values can still produce equal outputs. Select a DWORD to see the instruction.
       </div>
       <div id="diffHead" hidden><div id="before"></div><div id="after"></div></div>
       <div id="diffCode" tabindex="0" role="region" aria-label="Bytecode differences"></div>
