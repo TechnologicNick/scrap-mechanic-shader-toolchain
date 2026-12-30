@@ -9,6 +9,7 @@ struct DeferredSurface
     uint profileIndex;
     float linearDepth;
     float cameraRange;
+    float viewDistance;
     float3 viewPosition;
     float3 worldPosition;
     float3 viewDirection;
@@ -16,6 +17,8 @@ struct DeferredSurface
     float3 tangent;
     float materialVisibility;
     float sunVisibility;
+    float viewCosine;
+    float grazingSquared;
     float specularBias;
     float specularPower;
     float specularExponent;
@@ -50,7 +53,7 @@ float3 DecodeViewNormal(float2 encoded)
     float z = 1.0 - abs(oct.x) - abs(oct.y);
     float fold = saturate(-z);
     float2 correction = oct >= 0.0 ? -fold.xx : fold.xx;
-    return normalize(float3(correction + oct, z));
+    return normalize(float3(oct + correction, z));
 }
 
 #if PS_SHADER_QUALITY_HIGH
@@ -68,14 +71,17 @@ float3 DecodeTangent(float3 normal, float turn)
 
 void ResolveVisibility(inout DeferredSurface surface)
 {
-    bool foliage = surface.profile == 2 || surface.profile == 1;
     float visibility = 1.0;
 #if PS_TEMPORAL_AO_CASCADE
     float2 ao = tAo.Load(surface.pixel).xy;
-    if (foliage)
+#endif
+    bool foliage = surface.profile == 2 || surface.profile == 1;
+#if PS_TEMPORAL_AO_CASCADE
+    visibility = ao.x;
+    [branch] if (foliage)
         visibility = min(1.0, surface.material.z * ao.x + 0.5);
-    else
-        visibility = surface.profile == 5 ? min(1.0, 0.35 + ao.x) : ao.x;
+    else [branch] if (surface.profile == 5)
+        visibility = min(1.0, 0.35 + ao.x);
 #else
     [branch] if (foliage)
         visibility = min(1.0, 0.5 + surface.material.z);
@@ -104,16 +110,26 @@ void PrepareSpecular(inout DeferredSurface surface)
 {
     float specular = surface.material.x;
     float gloss = surface.material.y;
-    float glossSquared = gloss * gloss;
     bool metal = surface.profile == 6 || surface.profile == 7;
-    float scale = metal ? 2.4 : specular * 1.2 + 0.5;
-    float base = metal ? 0.5 : 1.0;
-    float grazing = 1.0 - abs(dot(surface.viewDirection, surface.normal));
-    float exponent = max(0.01, glossSquared * scale + 1.8);
-    surface.specularPower = pow(max(0.01, grazing * (base + gloss)), exponent);
-    surface.specularExponent = glossSquared * 750.0 + 35.0;
-    surface.specularBias = mad(glossSquared, -0.5, 1.0 - specular);
+    // Metal and terrain use a fixed grazing offset and exponent scale.
+    float2 curve = metal ? float2(0.5, 2.4) : float2(1.0, specular * 1.2 + 0.5);
+    // Only metal and hair store a tangent angle in the material texture.
+    // The terrain highlight uses the fixed up axis.
+    surface.tangent = float3(0, 1, 0);
+#if PS_SHADER_QUALITY_HIGH
+    [branch] if (surface.profile == 6 || surface.profile == 4)
+        surface.tangent = DecodeTangent(surface.normal, surface.material.z);
+#endif
+    float inverseSpecular = 1.0 - specular;
+    surface.viewCosine = dot(surface.viewDirection, surface.normal);
+    float grazing = 1.0 - abs(surface.viewCosine);
+    float glossSquared = gloss * gloss;
     surface.specularScale = dot(specular.xx, gloss.xx);
+    surface.specularExponent = glossSquared * 750.0 + 35.0;
+    float exponent = max(0.01, glossSquared * curve.y + 1.8);
+    surface.grazingSquared = grazing * grazing;
+    surface.specularPower = pow(max(0.01, grazing * (curve.x + gloss)), exponent);
+    surface.specularBias = mad(glossSquared, -0.5, inverseSpecular);
     surface.diffuseCompensation = 1.0 - max(0.0, specular - (1.0 - gloss));
 }
 
@@ -121,23 +137,21 @@ DeferredSurface ReadDeferredSurface(float2 uv)
 {
     DeferredSurface surface = (DeferredSurface)0;
     surface.pixel = int3((uint2)(uv * cb_vuViewportSize), 0);
-    surface.linearDepth = LinearDepth(tDepth.Load(surface.pixel).x);
-    surface.cameraRange = cb_vInverseCameraRange.x * surface.linearDepth;
+    float depth = tDepth.Load(surface.pixel).x;
     surface.albedo = tDif.Load(surface.pixel);
+    float2 encoded = tNor.Load(surface.pixel).xy;
     surface.material = tMat.Load(surface.pixel);
-    uint packed = (uint)(surface.material.w * 255.0 + 0.5);
-    surface.profile = packed & 7u;
-    surface.profileIndex = (packed >> 3) & 31u;
-    surface.normal = DecodeViewNormal(tNor.Load(surface.pixel).xy);
-    surface.tangent = float3(0, 1, 0);
-#if PS_SHADER_QUALITY_HIGH
-    if (surface.profile == 4 || surface.profile == 6)
-        surface.tangent = DecodeTangent(surface.normal, surface.material.z);
-#endif
+    surface.normal = DecodeViewNormal(encoded);
+    surface.linearDepth = LinearDepth(depth);
     surface.viewPosition = ReconstructViewPosition(uv, surface.linearDepth);
-    surface.viewDirection = normalize(-surface.viewPosition);
+    surface.viewDistance = length(surface.viewPosition);
     surface.worldPosition = mul(viewToWorld, float4(surface.viewPosition, 1)).xyz;
-    ResolveVisibility(surface);
+    surface.viewDirection = normalize(-surface.viewPosition);
+    surface.cameraRange = cb_vInverseCameraRange.x * surface.linearDepth;
+    uint packed = (uint)(surface.material.w * 255.0 + 0.5);
+    surface.profileIndex = (packed >> 3) & 31u;
+    surface.profile = packed & 7u;
     PrepareSpecular(surface);
+    ResolveVisibility(surface);
     return surface;
 }

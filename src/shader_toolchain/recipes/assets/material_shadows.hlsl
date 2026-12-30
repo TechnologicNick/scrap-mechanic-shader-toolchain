@@ -14,10 +14,11 @@ float CloudShadow(float3 world)
         float2 uv = (world.xy + scroll) * 9.2307695e-05;
         float density = tCloudMap.SampleLevel(LinearWrapWrap, uv, 0).x;
         float edge = 1.0 - min(1.0, (density - cb_clouds.fCloudShadowCoveragesInv) * 5.88235283);
-        float fade = 1.0 - saturate((0.3 - edge) * (1.0 / edge));
+        bool inside = edge < 0.3;
         float limit = 1.0 - cb_clouds.fCloudCoveragesInv * cb_clouds.fCloudCoveragesInv;
+        float fade = 1.0 - saturate((0.3 - edge) * (1.0 / edge));
         fade *= fade;
-        shadow = edge < 0.3 ? min(limit, 1.0 - fade * fade) : 0.0;
+        shadow = inside ? min(limit, 1.0 - fade * fade) : 0.0;
     }
     return shadow;
 }
@@ -39,7 +40,7 @@ float FilterSpot(float2 atlasUv, float reference, float depth)
     }
     else
     {
-        float2 texel = atlasUv * cb_cluster.vShadowAtlasDims + 0.5;
+        float2 texel = cb_cluster.vShadowAtlasDims * atlasUv + 0.5;
         float2 base = floor(texel);
         float2 f = texel - base;
         float2 uv = base * cb_cluster.vShadowAtlasPixelSize;

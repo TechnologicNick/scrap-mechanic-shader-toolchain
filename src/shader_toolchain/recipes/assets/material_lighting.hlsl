@@ -35,7 +35,7 @@ GlassLighting GlassSun(MaterialSurface surface, float3 position, float3 view, fl
 #else
         float transmission = min(visibility, abs(nDotL));
 #endif
-        sun.illumination = DirectionalColor(nDotL, distance, occlusion, visibility) * cb_fDirectionalLightIntensity;
+        sun.illumination = DirectionalColor(SunAngle(nDotL), distance, occlusion, visibility) * cb_fDirectionalLightIntensity;
         sun.transmitted = (cb_fDirectionalLightIntensity * visibility) * transmission;
         sun.highlight = GlassHighlight(surface, view, light, transmission);
     }

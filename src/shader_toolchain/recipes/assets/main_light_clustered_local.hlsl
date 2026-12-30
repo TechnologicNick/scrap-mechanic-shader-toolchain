@@ -4,9 +4,8 @@ struct LightAccumulation
     float3 additive;
 };
 
-void AmbientLights(MaterialCluster cluster, DeferredSurface surface, inout LightAccumulation lights)
+void AmbientLights(MaterialCluster cluster, DeferredSurface surface, float fade, inout LightAccumulation lights)
 {
-    float fade = 1.0 - saturate((1.0 / 0.15) * surface.cameraRange);
     uint words = cluster.header & 0xffu;
     while (words)
     {
@@ -20,8 +19,8 @@ void AmbientLights(MaterialCluster cluster, DeferredSurface surface, inout Light
             float facing = dot(normalize(offset), surface.normal) * 0.5 + 0.5;
             float radiusSquared = radius * radius;
             float falloff = (1.0 - radiusSquared * radiusSquared) * surface.materialVisibility;
-            float intensity = cb_arrAmbient[id].fIntensity * falloff * fade * facing;
             float3 color = cb_arrAmbient[id].vColor * surface.albedo.rgb;
+            float intensity = cb_arrAmbient[id].fIntensity * falloff * fade * facing;
             lights.maximum = max(lights.maximum, color * intensity);
         }
     }
@@ -36,24 +35,24 @@ float DiffuseWrap(float facing, float radius)
 }
 
 void AddLocalLight(DeferredSurface surface, float3 direction, float facing,
-                   float radius, float intensity, float visibility, uint packed,
+                   float diffuse, float intensity, float visibility, uint packed,
                    inout float3 maximum, inout float3 additive)
 {
-    float diffuse = DiffuseWrap(facing, radius);
-    float3 rgb = LightBytes(packed) / 255.0;
+    float3 rgb = ScaleLightBytes(packed, 1.0 / 255.0);
 #if PS_SHADER_QUALITY_HIGH
     LightSample light;
     light.direction = direction;
     light.facing = facing;
-    light.visibility = visibility;
+    light.occlusion = 1.0 - visibility;
     light.intensity = intensity;
     light.diffuse = diffuse;
-    light.rawColor = rgb * intensity;
     light.color = rgb * (intensity * diffuse);
+    light.rawColor = rgb * intensity;
     float3 color = ShadeProfileLight(surface, light);
 #else
     intensity *= diffuse;
-    float3 color = ShadeSimpleLight(surface, direction, intensity, rgb * intensity);
+    float3 radiance = rgb * intensity;
+    float3 color = ShadeSimpleLight(surface, SimpleAlignment(surface, direction), intensity, radiance);
 #endif
     BlendLocalLight(packed, color, maximum, additive);
 }
@@ -77,10 +76,11 @@ float3 PointLights(MaterialCluster cluster, DeferredSurface surface, inout float
             if (!(surface.profile == 0 && facing < -0.25))
             {
                 float radius = saturate(distance * cb_arrPoint[id].fRcpRadius);
+                float diffuse = DiffuseWrap(facing, radius);
                 float fade = 1.0 - pow(max(0.01, radius), cb_arrPoint[id].fFalloffFactor);
                 float intensity = cb_arrPoint[id].fIntensity * fade * surface.materialVisibility;
                 intensity = min(cb_arrPoint[id].fMaxIntensity, intensity);
-                AddLocalLight(surface, direction, facing, radius, intensity,
+                AddLocalLight(surface, direction, facing, diffuse, intensity,
                               surface.materialVisibility, cb_arrPoint[id].uColor, maximum, additive);
             }
         }
@@ -90,11 +90,12 @@ float3 PointLights(MaterialCluster cluster, DeferredSurface surface, inout float
 
 float SpotCookie(uint layer, float2 uv, float2 gradient, float cone)
 {
-    float3 coordinate = float3(uv + cb_cookies[layer].vScroll, layer);
+    float slice = layer;
+    float3 coordinate = float3(uv + cb_cookies[layer].vScroll, slice);
 #if PS_FLOW_COOKIE
     float phaseA = cb_cookies[layer].fFlowA;
     float phaseB = cb_cookies[layer].fFlowB;
-    if (phaseB != phaseA)
+    if (phaseA != phaseB)
     {
         float2 flow = taCookiesFlow.SampleGrad(LinearWrapWrap, coordinate, gradient.x, gradient.y);
         flow = flow * 2.0 - 1.0;
@@ -127,7 +128,7 @@ float SpotShadow(uint id, float2 uv, float4 projected, float facing,
 #if PS_SSS
     // Each light indexes its visibility channel from the upscaled shadow mask.
     float mask = screenShadows[cb_arrSpot[id].uSSSIndex];
-    visibility = min(lerp(mask, 1.0, cb_arrSpot[id].fSSSMask), visibility);
+    visibility = min(visibility, lerp(mask, 1.0, cb_arrSpot[id].fSSSMask));
 #endif
     return min(1.0, cb_arrSpot[id].shadowProps.fFade + visibility);
 }
@@ -142,9 +143,9 @@ float SpotVisibility(uint id, DeferredSurface surface, float3 neighbor,
     cone = saturate(cone * cb_arrSpot[id].fCutoffScale + cb_arrSpot[id].fCutoffOffset);
     if (cb_arrSpot[id].uColor & 0xf0u)
     {
-        uint cookie = (cb_arrSpot[id].uColor >> 4) & 15u;
         float4 clip = mul(cb_arrSpot[id].xClip, float4(neighbor, 1));
         float2 gradient = uv - ((clip.xy / clip.w) * 0.5 + 0.5);
+        uint cookie = (cb_arrSpot[id].uColor >> 4) & 15u;
         cone = SpotCookie(cookie - 1, uv, gradient, cone);
     }
 #if !PS_SHADOW_QUALITY_OFF
@@ -175,23 +176,26 @@ void ShadeSpot(uint id, DeferredSurface surface, float3 neighbor, float4 screenS
         float fade = 1.0 - pow(max(0.01, radius), cb_arrSpot[id].fFalloffFactor);
         float intensity = cb_arrSpot[id].fIntensity * fade * visibility;
         intensity = min(cb_arrSpot[id].fMaxIntensity, intensity);
-        AddLocalLight(surface, direction, facing, radius, intensity,
+        float diffuse = DiffuseWrap(facing, radius);
+        AddLocalLight(surface, direction, facing, diffuse, intensity,
                       visibility, cb_arrSpot[id].uColor, lights.maximum, lights.additive);
     }
 }
 
-void SpotLights(MaterialCluster cluster, DeferredSurface surface, inout LightAccumulation lights)
+void SpotLights(MaterialCluster cluster, DeferredSurface surface, float3 neighbor, inout LightAccumulation lights)
 {
-    float4 screenShadows = 1.0;
 #if PS_SSS
-    if (cluster.header & cb_cluster.uSSMask)
-        screenShadows = tSSS.Load(surface.pixel);
+    bool hasShadows = (cluster.header & cb_cluster.uSSMask) != 0;
+    float4 masks = tSSS.Load(surface.pixel);
 #endif
-    float3 world = surface.worldPosition;
-    float3 neighbor = ddx_coarse(world) + world + ddy_coarse(world);
     uint words = cluster.header & 0xff0000u;
     while (words)
     {
+        float4 screenShadows = 1.0;
+#if PS_SSS
+        [branch] if (hasShadows)
+            screenShadows = masks;
+#endif
         uint firstId;
         uint bits = TakeClusterWord(cluster, words, firstId);
         while (bits)

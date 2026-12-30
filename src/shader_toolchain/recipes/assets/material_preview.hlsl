@@ -44,10 +44,11 @@ float3 PreviewSolid(MaterialSurface surface, float3 view)
 {
     float3 light = PreviewLight();
     float nDotL = dot(surface.normal, light);
-    float3 illumination = DirectionalColor(nDotL, 1.0, 1.0, 1.0);
+    float angle = SunAngle(nDotL);
+    float3 illumination = DirectionalColor(angle, 1.0, 1.0, 1.0);
     float3 highlight = 0.0;
 #if PS_SHADER_QUALITY_LOW
-    float visibility = min(1.0, nDotL * 0.5 + 0.5);
+    float visibility = min(1.0, angle);
     highlight = illumination * SurfaceHighlight(surface, view, light, visibility);
 #endif
     float3 reflection = 0.0;

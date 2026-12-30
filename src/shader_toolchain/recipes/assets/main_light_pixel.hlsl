@@ -8,14 +8,17 @@ float3 mainPS(float4 position : SV_Position, float2 uv : UNSCALED_UV0) : SV_Targ
     lights.maximum = CameraLight(surface);
 #endif
 #if PS_DIRECTIONAL_LIGHT
-    lights.maximum = max(DirectionalLight(surface), lights.maximum);
+    lights.maximum = max(lights.maximum, DirectionalLight(surface));
 #endif
     if (surface.linearDepth < cb_cluster.fClusterMaxFarLights)
     {
+        float3 world = surface.worldPosition;
+        float3 neighbor = world + ddx_coarse(world) + ddy_coarse(world);
+        float fade = 1.0 - saturate((1.0 / 0.15) * surface.cameraRange);
         MaterialCluster cluster = FindClusterByUv(uv, surface.linearDepth);
-        AmbientLights(cluster, surface, lights);
+        AmbientLights(cluster, surface, fade, lights);
         lights.additive = PointLights(cluster, surface, lights.maximum);
-        SpotLights(cluster, surface, lights);
+        SpotLights(cluster, surface, neighbor, lights);
     }
     float3 lighting = saturate(lights.maximum) + lights.additive;
 #if PS_HORIZON_LIGHT

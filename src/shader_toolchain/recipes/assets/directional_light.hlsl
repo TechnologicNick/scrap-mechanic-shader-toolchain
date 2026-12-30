@@ -5,11 +5,12 @@ float SunResponse(float angle, float occlusion, float distance)
 {
     float fade = min(1.0, distance * 0.004);
     float nearFactor = 1.0 - fade;
+    float nearWeight = nearFactor * nearFactor;
     float ao = lerp(occlusion, 1.0, fade);
     float ao2 = ao * ao;
     float farCurve = 0.4 * (ao2 * ao2);
     float nearCurve = lerp(0.4, 0.6, ao2);
-    float knee = lerp(farCurve, nearCurve, nearFactor * nearFactor);
+    float knee = lerp(farCurve, nearCurve, nearWeight);
     float range = 1.0 - knee;
     float ramp = saturate(angle - knee) / range;
     // Deferred lighting scales by (1.2 - knee). Materials round (1 - knee)
@@ -21,13 +22,18 @@ float SunResponse(float angle, float occlusion, float distance)
 #endif
 }
 
-float3 DirectionalColor(float nDotL, float distance, float occlusion, float visibility)
+// Map the cosine to the vertical coordinate of the time-of-day texture.
+float SunAngle(float nDotL)
 {
-    float angle = nDotL * 0.5 + 0.5;
+    return nDotL * 0.5 + 0.5;
+}
+
+float3 DirectionalColor(float angle, float distance, float occlusion, float visibility)
+{
     float brightness = SunResponse(angle, occlusion, distance);
     float2 uv = float2(cb_fTimeOfDay, saturate(angle));
     float3 sunlight = tLightColorMap.SampleLevel(LinearWrapClamp, uv, 0).rgb;
-    float3 gradient = lerp(cb_vDirectionalShadowColor.rgb, sunlight, angle * visibility);
+    float3 gradient = lerp(cb_vDirectionalShadowColor.rgb, sunlight, visibility * angle);
     return gradient * (cb_fDirectionalLightMapMul * brightness);
 }
 #endif

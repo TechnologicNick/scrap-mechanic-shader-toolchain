@@ -47,7 +47,8 @@ def test_feature_program_replaces_mechanical_main_light_snippets(tmp_path: Path)
     assert "SunResponse(" not in low
     for directional in (high, medium):
         assert directional.count("float SunResponse(") == 1
-        assert "DirectionalColor(facing," in directional
+        assert "float angle = SunAngle(facing);" in directional
+        assert "DirectionalColor(angle," in directional
     assert "FilterSpot" in medium and "FilterSpot" not in low
     assert "CascadeVisibility(" in high and "CascadeVisibility(" not in medium
     assert "tSSS.Load" in medium and "taCookiesFlow.SampleGrad" in medium
