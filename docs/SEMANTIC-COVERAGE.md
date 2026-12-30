@@ -19,6 +19,61 @@ The two releases have 4,196 common shader keys, 36 added keys and 17 retired
 keys. A key can have a different define list even when the binary chunks
 agree. Use each release's own manifest and job table.
 
+## Validation results
+
+Both builds recompiled every entry point with **zero bytecode fallbacks**.
+The shared modules and standalone sources are two presentations of the
+same shaders. The test compiles both and compares the resulting FXC bytes.
+Every count below is a unique program in its own cache.
+
+| Corpus and compiler output | Identical DXBC | Identical program only | Ordered proof | Conditional proof | Identical DXBC after packing |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Project, raw FXC | 1,895 | 2 | 578 | 1,738 | 1,897 |
+| Project, restored order | 1,902 | 2 | 2,309 | 0 | 1,904 |
+| Installed, raw FXC | 0 | 1,907 | 592 | 1,733 | 1,907 |
+| Installed, restored order | 0 | 1,914 | 2,318 | 0 | 1,914 |
+
+The first four columns partition the shaders before packing. The last column
+compares the decompressed bytes in the rebuilt SBC to the original slot.
+The installed release orders its DXBC chunks differently from FXC. In both
+corpora, packing adds two empty legacy signature chunks to each of two
+minimum-precision FSR shaders. All 135 compute programs match the original
+instructions, and all 135 packed compute shaders are byte-identical.
+
+An ordered proof allows arbitrary deterministic operations on the same
+ordered operands, with the control, loop and resource model described in
+the [validation guide](TRANSLATION-VALIDATION.md). Raw FXC still requires
+floating-point operand symmetry in 25 modules. The optional
+`--restore-order` pass changes the compiled bytes and independently proves
+that result without the symmetry hypotheses. Keep the two claims separate.
+It preserves the HLSL and never replaces an instruction with game bytecode.
+
+| Project module | Programs | Packed FXC exact | Raw ordered proofs | Raw conditional proofs | Packed restored exact | Restored ordered proofs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `main_part` vertex | 891 | 828 | 63 | 0 | 828 | 63 |
+| `main_part` pixel | 921 | 174 | 205 | 542 | 176 | 745 |
+| `main_asset` | 447 | 181 | 102 | 164 | 182 | 265 |
+| `main_character` | 177 | 62 | 52 | 63 | 62 | 115 |
+| `main_particles` | 258 | 194 | 64 | 0 | 194 | 64 |
+| `main_light` | 296 | 0 | 0 | 296 | 0 | 296 |
+| `indirect_light` | 375 | 1 | 0 | 374 | 1 | 374 |
+| `indirect_cascade_upscale` | 163 | 1 | 0 | 162 | 1 | 162 |
+
+In both corpora 44 of 80 modules match every packed byte for every shader.
+The other 36 have at least one symbolic proof. In the project run, 60,469
+scalar equations document the raw FXC swaps. Restoring order changes 39,360
+instructions, with 91 vector splits across 34 shaders. The resulting proofs
+check 134,849 obligations including induction over 4,751 loops. The installed
+run has 60,443 equations, 39,348 instruction changes, the same splits and
+loop count, and 135,031 obligations.
+
+For the project reference, the original compressed file was unavailable.
+The cache-level check uses a repack of the retained original bytes with
+SHA-256 `c58bdecb5f34656e80fd71c7992d239d59fe96bbd1003ad52ea67e923c0d597e`.
+Its job and resource tables, descriptors and every extracted shader matched
+the retained project. The installed release was checked against its actual
+cache file.
+
 ## Reading the lifts
 
 * `main_part` shares material helpers with assets and characters. The
@@ -74,8 +129,21 @@ uv run --extra cvc5 sm-shaders prove output --require-all --cvc5 --fp32 `
   --report build\validation.json --timeout-ms 12000 -j 8
 ```
 
-For the library, use `export --viewer --fp32 --cvc5` and
-`replay --corpus output --require-all --cvc5`. The **Proof summary** table
+For both compiler outputs, run the following after the raw build.
+
+```powershell
+.\scripts\get-dxbc-writer.ps1
+uv run sm-shaders build output build\ordered.sbc --restore-order --jobs 8
+uv run --extra cvc5 sm-shaders export output build\checked --viewer --verify-shared `
+  --cvc5 --fp32 --restore-order --require-all --original-cache $original `
+  --rebuilt-cache build\semantic.sbc --restored-cache build\ordered.sbc -j 8
+node src/shader_toolchain/reader/check-library.js build/checked --restored --corpus output --require-all
+uv run --extra cvc5 sm-shaders replay build\checked --corpus output --require-all --cvc5 `
+  --original-cache $original --rebuilt-cache build\semantic.sbc --restored-cache build\ordered.sbc `
+  --timeout-ms 12000 -j 8 --report build\replay.json
+```
+
+The **Proof summary** table
 opens a filtered view of any per-module count. The report's
 `summary.by_module` contains the same breakdown.
 
@@ -88,6 +156,23 @@ uv run sm-shaders prove output -m main_part --fp32
 ```
 
 ## Exercise the fixtures
+
+The project run checked **4,213 shaders** separately for raw FXC and
+restored order on an RTX 5090 and Microsoft WARP. Each build on each
+device matched 14,507,351,063 of 14,507,351,063 values bit for bit over
+8,496,112 cases. The native harness first ran the original against itself.
+We matched the SHA-256 of both tested binaries to the original and the
+verified compiler output in the cache build.
+
+On WARP the 447 deliberate edits across 80 modules changed 1,274,329
+values. None passed translation validation. The checker produced 337
+countermodels, reported 91 interface changes and declined 19 unsupported
+comparisons. For those 19, the device result establishes the observed
+difference. In separate arithmetic probes, WARP produced 364 bit
+differences in 7,128 operand swaps, including signed zeros and NaN payloads.
+The RTX 5090 produced none in that sample. See the [device probe
+discussion](TRANSLATION-VALIDATION.md#test-the-assumptions-on-real-devices)
+for why raw conditional proofs still carry assumptions.
 
 The native harness includes vertex, pixel and compute entry points. The
 baseline runs against itself first. Failures save the input and outputs for
