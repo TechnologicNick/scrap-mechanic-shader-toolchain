@@ -7,7 +7,10 @@ name = "scrap-mechanic-shader-toolchain"
 version = "0.6.6"
 description = "Extract and reconstruct HLSL modules from Scrap Mechanic shaders.sbc"
 requires-python = ">=3.11"
-dependencies = ["tqdm>=4.67"]
+dependencies = [
+    "tqdm>=4.67",
+    "z3-solver>=4.13",
+]
 
 [dependency-groups]
 dev = ["pytest>=8.3"]

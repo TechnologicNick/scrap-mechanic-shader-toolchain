@@ -1,0 +1,181 @@
+"""Prove a single FXC translation or report precisely where validation stopped."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from functools import cache
+
+import z3
+
+from .. import dxbc
+from ..reflect import ShaderReflector
+from .control import execute
+from .relation import Problem, relate
+from .smt import Encoding, Query
+from .terms import Terms, output_lanes
+from .tokens import Unsupported, decode
+
+
+SUCCESS = frozenset({"dxbc-exact", "program-exact", "proved", "conditional"})
+_KNOWN_CHUNKS = {"RDEF", "ISGN", "OSGN", "ISG1", "OSG1", "SFI0", "STAT", "SHEX", "SHDR"}
+
+
+@dataclass
+class Evidence:
+    record: dict
+    smt2: str = ""
+    proof: str = ""
+
+
+@cache
+def _context() -> z3.Context:
+    # Each worker process has its own solver, including on Windows spawn.
+    return z3.Context(proof=True)
+
+
+def _solver(query: Query, timeout_ms: int) -> z3.Solver:
+    ctx = _context()
+    simplify = z3.With(z3.Tactic("simplify", ctx=ctx), bv_ite2id=True)
+    strategy = z3.Then(simplify, z3.Tactic("smt", ctx=ctx), ctx=ctx)
+    solver = strategy.solver()
+    solver.set(timeout=timeout_ms)
+    solver.from_string(query.text)
+    return solver
+
+
+def _choose_query(encoding: Encoding, ordered_only: bool) -> Query:
+    """Prefer fewer floating-point assumptions. A failed simplification is
+    just a hint to try another encoding, never a proof or a counterexample."""
+    if ordered_only:
+        return encoding.query()
+    candidate = encoding.query(symmetry=True)
+    if not candidate.laws:
+        return candidate
+    # Prefer ordered evaluation. In particular do not assume symmetric min
+    # or max if the other arithmetic symmetries suffice (signed zeros).
+    for excluded in dict.fromkeys((frozenset(candidate.laws), frozenset({"min", "max"}))):
+        if not excluded.intersection(candidate.laws):
+            continue
+        alternate = encoding.query(symmetry=True, exclude=excluded)
+        assertion = _solver(alternate, 1).assertions()[-1]
+        if z3.is_false(z3.simplify(assertion, bv_ite2id=True)):
+            return alternate
+    return candidate
+
+
+def _countermodel(solver: z3.Solver, problem: Problem) -> dict:
+    model = solver.model()
+    mismatches = []
+    for goal, predicate in zip(problem.goals, solver.assertions()[-1].children(), strict=True):
+        if z3.is_true(model.eval(predicate, model_completion=True)):
+            a, b = predicate.children()
+            mismatches.append({
+                "goal": goal.label,
+                "original": f"0x{model.eval(a, model_completion=True).as_long():08x}",
+                "rebuilt": f"0x{model.eval(b, model_completion=True).as_long():08x}",
+            })
+            if len(mismatches) == 8:
+                break
+    inputs = {
+        str(key).removeprefix("$input_"): f"0x{model[key].as_long():08x}"
+        for key in model if str(key).startswith("$input_")
+    }
+    return {"mismatches": mismatches, "inputs": inputs}
+
+
+def _discharge(
+    problem: Problem, record: dict, timeout_ms: int, ordered_only: bool, keep_proof: bool,
+) -> Evidence:
+    query = _choose_query(Encoding(problem), ordered_only)
+    assumptions = [*problem.assumptions, *(f"symmetric-{law}" for law in query.laws)]
+    smt2 = (
+        f"; Original DXBC SHA256 {record['original_sha256']}\n"
+        f"; Rebuilt DXBC SHA256 {record['rebuilt_sha256']}\n"
+        + query.standalone()
+    )
+    record.update({
+        "solver": f"Z3 {z3.get_version_string()}",
+        "logic": "QF_UFBV",
+        "query_sha256": hashlib.sha256(smt2.encode()).hexdigest(),
+        "assumptions": assumptions,
+        "obligations": len(problem.goals),
+        "invariants": sum(g.label.endswith(" step") for g in problem.goals),
+        "ssa_values": query.nodes,
+        "loops": problem.loops,
+        "output_lanes": problem.outputs,
+        "quad_calls": problem.quad_calls,
+        "memory_events": problem.memory_events,
+    })
+    solver = _solver(query, timeout_ms)
+    result = solver.check()
+    record["solver_result"] = str(result)
+    proof = ""
+    if result == z3.unsat:
+        # Demand a proof term concluding false, including for goals solved
+        # entirely by simplification. Only serialize the large tree on demand.
+        tree = solver.proof()
+        if not tree.num_args() or not z3.is_false(tree.arg(tree.num_args() - 1)):
+            raise RuntimeError("Z3 did not supply a refutation")
+        record["proof_rule"] = str(tree.decl())
+        if keep_proof:
+            proof = tree.sexpr() + "\n"
+        record["status"] = "conditional" if assumptions else "proved"
+    elif result == z3.sat:
+        record.update({
+            "status": "inconclusive",
+            "reason": "A model of the abstraction violates an obligation.",
+            "countermodel": _countermodel(solver, problem),
+        })
+    else:
+        record.update({"status": "unknown", "reason": solver.reason_unknown()})
+    return Evidence(record, smt2, proof)
+
+
+def verify_bytecodes(
+    original: bytes, rebuilt: bytes, *, reflector: ShaderReflector | None = None,
+    timeout_ms: int = 5000, ordered_only: bool = False, keep_proof: bool = False,
+) -> Evidence:
+    """Compare actual DXBC, including the register ABI, before proving the math.
+
+    'proved' is universal in the shared deterministic instruction model.
+    'conditional' lists extra assumptions. SAT in the overapproximation is
+    not necessarily a device counterexample.
+    """
+    if timeout_ms < 1:
+        raise ValueError("solver timeout must be positive")
+    record = {
+        "original_sha256": hashlib.sha256(original).hexdigest(),
+        "rebuilt_sha256": hashlib.sha256(rebuilt).hexdigest(),
+        "assumptions": [],
+    }
+    try:
+        a, b = dxbc.parse(original), dxbc.parse(rebuilt)
+        record.update(dxbc.binary_comparison(original, rebuilt))
+        reflector = reflector or ShaderReflector()
+        differences = reflector.runtime_differences(original, rebuilt)
+        if a.chunks.get("SFI0") != b.chunks.get("SFI0"):
+            differences.append("feature flags")
+        if differences:
+            record.update({"status": "interface-changed", "abi_differences": differences})
+            return Evidence(record)
+        if record["dxbc_exact"]:
+            return Evidence({**record, "status": "dxbc-exact"})
+        if extra := (a.chunks.keys() | b.chunks.keys()) - _KNOWN_CHUNKS:
+            raise Unsupported(f"unmodeled chunks: {sorted(extra)}")
+        if record["program_exact"]:
+            return Evidence({**record, "status": "program-exact"})
+
+        left, right = decode(a), decode(b)
+        if left.declarations != right.declarations:
+            raise Unsupported("external program declarations differ")
+        labels = output_lanes(reflector.abi(original, include_bindings=True)["outputs"])
+        terms = Terms()
+        before = execute(terms, left, "original", labels)
+        after = execute(terms, right, "rebuilt", labels)
+        problem = relate(terms, before, after, labels)
+        if ordered_only and problem.assumptions:
+            raise Unsupported("event order requires " + ", ".join(problem.assumptions))
+        return _discharge(problem, record, timeout_ms, ordered_only, keep_proof)
+    except Unsupported as error:
+        return Evidence({**record, "status": "unsupported", "reason": str(error)})

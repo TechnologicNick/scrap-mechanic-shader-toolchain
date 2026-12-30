@@ -119,8 +119,10 @@ class Machine:
     def vector(self, a: Operand, size: int) -> tuple[int, ...]:
         return tuple(self.read(a, i) for i in range(size))
 
-    def event(self, kind: str, *args: int, slot: str = "") -> None:
-        self.trace.events.append(Event(self.scope, kind, self.guard, args, slot))
+    def event(
+        self, kind: str, *args: int, slot: str = "", response: tuple[int, ...] = (),
+    ) -> None:
+        self.trace.events.append(Event(self.scope, kind, self.guard, args, slot, response))
 
     def memory(self, op: Op) -> None:
         if op.name == "sync":
@@ -155,10 +157,14 @@ class Machine:
         self._sites[key] += 1
         return f"{key}_site{self._sites[key]}"
 
-    def _quad(self, kind: str, args: tuple[int, ...]) -> str:
+    def _quad(self, kind: str, args: tuple[int, ...], components: dict[int, int]) -> dict[int, int]:
         key = self._site(kind)
         self.trace.quads[key] = Event(self.scope, kind, self.guard, args)
-        return f"$quad_{key}"
+        words = {
+            c: self.t.app(f"$quad_{self.side}_{key}_{c}") for c in sorted(set(components.values()))
+        }
+        self.trace.replies[key] = words
+        return {lane: words[c] for lane, c in components.items()}
 
     def texture(self, op: Op) -> dict[int, int]:
         dest, coord, *rest = op.args
@@ -193,15 +199,15 @@ class Machine:
         slot = _resource(resource)
         components = {lane: _lane(resource, lane) for lane in dest.lanes}
         if resource.bank in ("u", "g") and op.name == "ld_structured":
-            mask = "".join("xyzw"[i] for i in sorted(set(components.values())))
-            self.event(f"{mode}_{mask}", *args, slot=slot)
-            function = "$response_" + self._site(slot)
-            args = ()
+            stem = f"$response_{self.side}_" + self._site(slot)
+            words = {c: self.t.app(f"{stem}_{c}") for c in sorted(set(components.values()))}
+            mask = "".join("xyzw"[c] for c in words)
+            self.event(f"{mode}_{mask}", *args, slot=slot, response=tuple(words.values()))
+            return {lane: words[c] for lane, c in components.items()}
         elif resource.bank == "t":
             function = f"{mode}_{slot}"
             if op.name in _IMPLICIT_LOD:
-                function = self._quad(function, args)
-                args = ()
+                return self._quad(function, args, components)
         else:
             raise Unsupported(f"texture source {slot}")
         return {lane: self.t.app(f"{function}_{c}", *args) for lane, c in components.items()}
@@ -221,7 +227,7 @@ class Machine:
                 yes, no = no, yes
             return self.t.app("select", test, yes, no)
         if name.startswith("deriv_"):
-            return self.t.app(self._quad(name, args))
+            return self._quad(name, args, {0: 0})[0]
         if any(a.precision for a in op.args):
             # The implementation can perform minimum-precision arithmetic at
             # different widths. Preserve the precision contract on the operator.

@@ -1,0 +1,169 @@
+"""Positive and adversarial examples run through real FXC and the SMT checker."""
+
+import hashlib
+
+import pytest
+import z3
+
+from shader_toolchain.proof.solver import SUCCESS, verify_bytecodes
+from shader_toolchain.sbc import D3DCompiler
+
+
+def pixel(body, kind="uint", *, prefix=""):
+    return D3DCompiler().compile(
+        f"{prefix}\n{kind} main(nointerpolation {kind}4 v:TEXCOORD0): SV_Target {{{body}}}",
+        "main", "ps_5_0", skip_optimization=True,
+    )
+
+
+def pair(a, b, kind="uint", **kwargs):
+    return verify_bytecodes(pixel(a, kind), pixel(b, kind), **kwargs)
+
+
+def test_distinguish_full_dxbc_from_identical_program_and_different_interface():
+    c = D3DCompiler()
+    src = "cbuffer P {float4 a;};float4 main(float x:TEXCOORD):SV_Target {return a*x;}"
+    first, second, renamed_input = [
+        c.compile(source, "main", "ps_5_0")
+        for source in (src, src.replace(" P ", " Q "), src.replace("TEXCOORD", "COLOR"))
+    ]
+    assert verify_bytecodes(first, first).record["status"] == "dxbc-exact"
+    assert verify_bytecodes(first, second).record["status"] == "program-exact"
+    changed = verify_bytecodes(first, renamed_input).record
+    assert changed["program_exact"]
+    assert changed["status"] == "interface-changed"
+
+
+def test_replay_an_integer_identity_with_all_32_bits_free():
+    a, b = pixel("return v.x+v.x;"), pixel("return v.x<<1;")
+    evidence = verify_bytecodes(a, b, keep_proof=True)
+    record = evidence.record
+    assert record["status"] == "proved" and not record["program_exact"]
+    assert record["solver_result"] == "unsat" and record["assumptions"] == []
+    assert evidence.proof and record["proof_rule"]
+    assert record["query_sha256"] == hashlib.sha256(evidence.smt2.encode()).hexdigest()
+    assert all(hashlib.sha256(code).hexdigest() in evidence.smt2 for code in (a, b))
+    replay = z3.Solver()
+    replay.from_string(evidence.smt2)
+    assert replay.check() == z3.unsat
+
+
+def test_one_bit_in_a_literal_is_observable_and_a_model_is_available():
+    a, b = "return asfloat(0x3f800000u);", "return asfloat(0x3f800001u);"
+    result = pair(a, b, "float").record
+    assert result["status"] == "inconclusive" and result["solver_result"] == "sat"
+    assert result["countermodel"]["mismatches"] == [{
+        "goal": "output SV_TARGET0.x", "original": "0x3f800000", "rebuilt": "0x3f800001",
+    }]
+
+
+@pytest.mark.parametrize("op", ["min", "max", "mul", "add", "mad", "dp2"])
+def test_swapping_float_operands_requires_the_corresponding_law(op):
+    expr = {
+        "mul": "v.x * v.y", "add": "v.x + v.y", "mad": "mad(v.x, v.y, v.z)",
+        "dp2": "dot(v.xy, v.zw)",
+    }.get(op, f"{op}(v.x, v.y)")
+    flip = expr.translate(str.maketrans("xy", "yx"))
+    if op == "dp2":
+        flip = "dot(v.zw, v.xy)"
+    elif op == "max":
+        flip = "max(v.y, v.x)"
+    a, b = [pixel(f"return {s};", "float") for s in (expr, flip)]
+    strict = verify_bytecodes(a, b, ordered_only=True).record
+    assert strict["status"] not in SUCCESS
+    result = verify_bytecodes(a, b).record
+    assert result["status"] == "conditional" and result["assumptions"] == [f"symmetric-{op}"]
+
+
+@pytest.mark.parametrize("left,right", [
+    ("(v.x+v.y)+v.z", "v.x+(v.y+v.z)"),
+    ("v.x < v.y ? v.y : v.x", "v.x >= v.y ? v.x : v.y"),
+    ("v.x/v.y", "v.y/v.x"),
+    ("dot(v.xy, v.zw)", "dot(v.xy, v.wz)"),
+    ("asfloat(asuint(v.x) & asuint(v.y))", "asuint(v.x) ? v.y : 0.0"),
+])
+def test_no_reassociation_nan_complements_or_truthy_word_shortcuts(left, right):
+    assert pair(f"return {left};", f"return {right};", "float").record["status"] not in SUCCESS
+
+
+def test_validate_a_recurrence_and_check_every_header_lane():
+    a = "uint x=1; [loop] for(uint i=0;i<v.x;i++) x=x+i; return x;"
+    result = pair(a, a.replace("x+i", "i+x"))
+    assert result.record["status"] == "proved"
+    assert result.record["loops"] == 1 and result.record["invariants"] >= 2
+    assert " base\n" in result.smt2 and " step\n" in result.smt2
+    for changed in (
+        a.replace("x=1", "x=2"), a.replace("i<v.x", "i<=v.x"), a.replace("x+i", "i-x"),
+    ):
+        assert pair(a, changed).record["status"] not in SUCCESS
+
+
+def test_bad_proposal_cannot_become_a_proof(monkeypatch):
+    from shader_toolchain.proof import relation
+
+    monkeypatch.setattr(relation, "_numbers", lambda t, *args: [0] * len(t.nodes))
+    a = "uint x=1; [loop] for(uint i=0;i<v.x;i++) x=x+i; return x;"
+    result = pair(a, a.replace("x+i", "x-i")).record
+    assert result["status"] not in SUCCESS
+    assert result["solver_result"] == "sat"
+
+
+def test_a_mismatch_delayed_until_the_fourth_iteration_is_rejected():
+    src = "uint4 r=0; [loop] for(uint i=0;i<v.x;i++) r=uint4(r.yzw,v.y+1); return r.x;"
+    result = pair(src, src.replace("v.y+1", "v.y+2")).record
+    assert result["loops"] == 1 and result["status"] not in SUCCESS
+
+
+@pytest.mark.parametrize("change", ["test", "break", "update", "continue"])
+def test_nested_loop_with_early_control_flow(change):
+    source = """
+    uint x = v.z;
+    [loop] for (uint i=0; i<v.x; ++i) {
+        [loop] for (uint j=0; j<v.y; ++j) {
+            if (j == 9) break;
+            if (j == 4) continue;
+            x += i+j;
+        }
+    }
+    return x;
+    """
+    before, after = {
+        "test": ("i<v.x", "i<=v.x"), "break": ("9", "8"),
+        "continue": ("4", "3"), "update": ("i+j", "i-j"),
+    }[change]
+    assert pair(source, source.replace(before, after)).record["status"] not in SUCCESS
+
+
+def test_discard_is_checked_even_if_color_is_the_same():
+    a = "if (v.x == 0) discard; return v.y;"
+    assert pair(a, a.replace("==", "!=")).record["status"] not in SUCCESS
+
+
+def test_texture_mip_sample_offset_and_derivatives_are_observable():
+    prefix = "Texture2D<float4> tex : register(t0); SamplerState s : register(s1);"
+    for src, change in (
+        ("return tex.Load(int3(v.xy,v.z)).x;", ("v.z", "1 + v.z")),
+        ("return tex.Sample(s,v.xy,int2(-1,1)).x;", ("-1,1", "-1,2")),
+        ("return ddx_coarse(v.x);", ("ddx", "ddy")),
+        ("return tex.SampleBias(s,v.xy,v.z).x;", ("v.z", "v.z*2")),
+    ):
+        a, b = [pixel(s, "float", prefix=prefix) for s in (src, src.replace(*change))]
+        assert verify_bytecodes(a, b).record["status"] not in SUCCESS
+
+
+def test_memory_addresses_values_barriers_and_activation_are_observable():
+    src = """
+    groupshared uint mem[8]; RWStructuredBuffer<uint> dst : register(u0);
+    [numthreads(8,1,1)] void main(uint i:SV_GroupIndex) {
+        mem[i]=i; GroupMemoryBarrierWithGroupSync();
+        if (i<5) InterlockedAdd(dst[i], mem[7-i]);
+    }
+    """
+    c = D3DCompiler()
+    a = c.compile(src, "main", "cs_5_0")
+    for edit in [
+        ("7-i", "6-i"), ("i<5", "i<6"), ("dst[i]", "dst[i+1]"),
+        ("GroupMemoryBarrierWithGroupSync();", ""), ("mem[i]=i", "mem[i]=i+1"),
+    ]:
+        b = c.compile(src.replace(*edit), "main", "cs_5_0")
+        assert verify_bytecodes(a, b).record["status"] not in SUCCESS

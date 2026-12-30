@@ -108,6 +108,10 @@ class _Executor(Machine):
         self.trace.loops += 1
         self.scope += (index,)
         self.event("enter")
+        # Materialize undefined incoming values in the pre-header too. All
+        # initial expressions must precede every phi for this loop in the DAG.
+        for lane in sorted(writes):
+            self.values[lane] = self.previous(self.values, lane)
         header = {
             lane: self.t.app(f"$phi_{self.side}_{index}_{lane}") for lane in sorted(writes)
         }

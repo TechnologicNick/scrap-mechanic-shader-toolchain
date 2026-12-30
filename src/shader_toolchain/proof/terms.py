@@ -64,6 +64,7 @@ class Event:
     guard: int
     args: tuple[int, ...] = ()
     slot: str = ""
+    response: tuple[int, ...] = ()
 
 
 @dataclass(slots=True)
@@ -71,6 +72,7 @@ class Execution:
     carries: dict[int, Carry] = field(default_factory=dict)
     events: list[Event] = field(default_factory=list)
     quads: dict[str, Event] = field(default_factory=dict)
+    replies: dict[str, dict[int, int]] = field(default_factory=dict)
     outputs: dict[str, int] = field(default_factory=dict)
     loops: int = 0
 
