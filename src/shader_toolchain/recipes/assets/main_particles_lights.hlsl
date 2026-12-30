@@ -6,21 +6,6 @@ struct ParticleLights
     float3 direction;
 };
 
-// The high three bytes store RGB. Bit zero selects independent addition
-// instead of the channel-wise maximum used for ambient illumination.
-float3 LightBytes(uint packed)
-{
-    return float3(packed >> 24, (packed >> 16) & 255, (packed >> 8) & 255);
-}
-
-void BlendParticleLight(uint packed, float3 color, inout float3 strongest, inout float3 additive)
-{
-    if (packed & 1u)
-        additive += max(color, 0.0);
-    else
-        strongest = max(strongest, color);
-}
-
 // Point lights start the additive sum. Spotlights continue it below.
 float3 ParticlePointLights(MaterialCluster cluster, float3 view, float3 normal,
                            float wrap, inout ParticleLights lights)
@@ -39,7 +24,7 @@ float3 ParticlePointLights(MaterialCluster cluster, float3 view, float3 normal,
             float facing = saturate(dot(direction, normal) * 0.75 + wrap);
             uint packed = cb_arrPoint[id].uColor;
             float3 color = LightBytes(packed) * intensity * facing / 255.0;
-            BlendParticleLight(packed, color, lights.strongest, additive);
+            BlendLocalLight(packed, color, lights.strongest, additive);
             lights.direction += direction * intensity * facing;
         }
     }
@@ -86,7 +71,7 @@ void ParticleSpotLights(MaterialCluster cluster, float3 view, float3 normal,
 #endif
             float intensity = min(cb_arrSpot[id].fMaxIntensity, fade * cb_arrSpot[id].fIntensity * cone);
             float3 color = rgb * intensity * facing;
-            BlendParticleLight(packed, color, lights.strongest, lights.additive);
+            BlendLocalLight(packed, color, lights.strongest, lights.additive);
             lights.direction += direction * intensity * facing;
         }
     }

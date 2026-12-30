@@ -25,6 +25,15 @@ struct GlassLighting
     float transmitted;
 };
 
+float GlassHighlight(MaterialSurface surface, float3 view, float3 light, float intensity)
+{
+    float3 halfVector = normalize(light + view);
+    float alignment = abs(dot(halfVector, surface.normal) * 0.5 + 0.5);
+    float exponent = surface.gloss * surface.gloss * 750.0 + 35.0;
+    float scale = dot(surface.specular.xx, surface.gloss.xx);
+    return saturate(pow(alignment, exponent) * intensity * scale);
+}
+
 GlassLighting GlassSun(MaterialSurface surface, float3 position, float3 view, float3 light,
                        float distance, float occlusion, float visibility)
 {
@@ -46,11 +55,7 @@ GlassLighting GlassSun(MaterialSurface surface, float3 position, float3 view, fl
 #endif
         sun.illumination = DirectionalColor(nDotL, distance, occlusion, visibility) * cb_fDirectionalLightIntensity;
         sun.transmitted = (cb_fDirectionalLightIntensity * visibility) * transmission;
-        float3 halfVector = normalize(light + view);
-        float highlight = dot(halfVector, surface.normal) * 0.5 + 0.5;
-        float exponent = surface.gloss * surface.gloss * 750.0 + 35.0;
-        float scale = dot(surface.specular.xx, surface.gloss.xx);
-        sun.highlight = saturate(pow(abs(highlight), exponent) * transmission * scale);
+        sun.highlight = GlassHighlight(surface, view, light, transmission);
     }
     return sun;
 }

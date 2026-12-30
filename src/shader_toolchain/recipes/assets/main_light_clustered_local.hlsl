@@ -27,8 +27,7 @@ void AmbientLights(MaterialCluster cluster, DeferredSurface surface, inout Light
     }
 }
 
-// Point and spot lights share a soft diffuse wrap near the source. RGB is
-// stored in the upper three bytes. The low byte contains flags and cookie ID.
+// Point and spot lights share a soft diffuse wrap near the source.
 float DiffuseWrap(float facing, float radius)
 {
     float ramp = max(0.0, radius - 0.1) * 1.11111116;
@@ -38,10 +37,10 @@ float DiffuseWrap(float facing, float radius)
 
 void AddLocalLight(DeferredSurface surface, float3 direction, float facing,
                    float radius, float intensity, float visibility, uint packed,
-                   inout LightAccumulation lights)
+                   inout float3 maximum, inout float3 additive)
 {
     float diffuse = DiffuseWrap(facing, radius);
-    float3 rgb = float3(packed >> 24, (packed >> 16) & 255, (packed >> 8) & 255) / 255.0;
+    float3 rgb = LightBytes(packed) / 255.0;
 #if PS_SHADER_QUALITY_HIGH
     LightSample light;
     light.direction = direction;
@@ -56,14 +55,13 @@ void AddLocalLight(DeferredSurface surface, float3 direction, float facing,
     intensity *= diffuse;
     float3 color = ShadeSimpleLight(surface, direction, intensity, rgb * intensity);
 #endif
-    if (packed & 1u)
-        lights.additive += max(0.0, color);
-    else
-        lights.maximum = max(lights.maximum, color);
+    BlendLocalLight(packed, color, maximum, additive);
 }
 
-void PointLights(MaterialCluster cluster, DeferredSurface surface, inout LightAccumulation lights)
+// Point lights start the additive sum. Spotlights continue it below.
+float3 PointLights(MaterialCluster cluster, DeferredSurface surface, inout float3 maximum)
 {
+    float3 additive = 0.0;
     uint words = cluster.header & 0xff00u;
     while (words)
     {
@@ -83,10 +81,11 @@ void PointLights(MaterialCluster cluster, DeferredSurface surface, inout LightAc
                 float intensity = cb_arrPoint[id].fIntensity * fade * surface.materialVisibility;
                 intensity = min(cb_arrPoint[id].fMaxIntensity, intensity);
                 AddLocalLight(surface, direction, facing, radius, intensity,
-                              surface.materialVisibility, cb_arrPoint[id].uColor, lights);
+                              surface.materialVisibility, cb_arrPoint[id].uColor, maximum, additive);
             }
         }
     }
+    return additive;
 }
 
 float SpotCookie(uint layer, float2 uv, float2 gradient, float cone)
@@ -177,7 +176,7 @@ void ShadeSpot(uint id, DeferredSurface surface, float3 neighbor, float4 screenS
         float intensity = cb_arrSpot[id].fIntensity * fade * visibility;
         intensity = min(cb_arrSpot[id].fMaxIntensity, intensity);
         AddLocalLight(surface, direction, facing, radius, intensity,
-                      visibility, cb_arrSpot[id].uColor, lights);
+                      visibility, cb_arrSpot[id].uColor, lights.maximum, lights.additive);
     }
 }
 

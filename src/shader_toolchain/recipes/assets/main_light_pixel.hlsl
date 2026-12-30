@@ -14,7 +14,7 @@ float3 mainPS(float4 position : SV_Position, float2 uv : UNSCALED_UV0) : SV_Targ
     {
         MaterialCluster cluster = FindClusterByUv(uv, surface.linearDepth);
         AmbientLights(cluster, surface, lights);
-        PointLights(cluster, surface, lights);
+        lights.additive = PointLights(cluster, surface, lights.maximum);
         SpotLights(cluster, surface, lights);
     }
     float3 lighting = saturate(lights.maximum) + lights.additive;

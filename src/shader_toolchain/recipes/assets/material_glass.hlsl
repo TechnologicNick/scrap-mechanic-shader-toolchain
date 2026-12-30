@@ -127,7 +127,6 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
 #if SM_CLUSTERED
     LocalLighting lights = (LocalLighting)0;
     lights.strongest = sun.illumination;
-    lights.additive = 0.0;
     lights.transmitted = sun.transmitted;
     lights.highlight = sun.highlight;
     lights = ClusterLights(input, surface, view, -input.viewPosition.z, lights);

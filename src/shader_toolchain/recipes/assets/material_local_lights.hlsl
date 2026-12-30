@@ -10,7 +10,7 @@ struct LocalLighting
 #endif
 };
 
-void AccumulateLight(MaterialSurface surface, float3 view, float3 direction,
+float3 LocalLightColor(MaterialSurface surface, float3 view, float3 direction,
                      float intensity, uint packed, inout LocalLighting lights)
 {
     float facing = dot(direction, surface.normal);
@@ -22,25 +22,17 @@ void AccumulateLight(MaterialSurface surface, float3 view, float3 direction,
     float diffuse = abs(facing);
 #endif
 #if !PS_WATER
-    float3 halfVector = normalize(direction + view);
-    float alignment = abs(dot(halfVector, surface.normal) * 0.5 + 0.5);
-    float exponent = surface.gloss * surface.gloss * 750.0 + 35.0;
-    float scale = dot(surface.specular.xx, surface.gloss.xx);
-    float peak = saturate(pow(alignment, exponent) * intensity * scale);
+    float peak = GlassHighlight(surface, view, direction, intensity);
     lights.highlight = max(peak, lights.highlight);
     lights.transmitted = max(intensity * diffuse, lights.transmitted);
 #endif
-    float3 rgb = float3(packed >> 24, (packed >> 16) & 255, (packed >> 8) & 255);
-    float3 color = (rgb * diffuse) * intensity / 255.0;
-    if (packed & 1u)
-        lights.additive += max(0.0, color);
-    else
-        lights.strongest = max(lights.strongest, color);
+    return (LightBytes(packed) * diffuse) * intensity / 255.0;
 }
 
-void PointLights(MaterialCluster cluster, MaterialSurface surface,
-                 float3 viewPosition, float3 view, inout LocalLighting lights)
+float3 PointLights(MaterialCluster cluster, MaterialSurface surface,
+                   float3 viewPosition, float3 view, inout LocalLighting lights)
 {
+    float3 additive = 0.0;
     uint words = cluster.header & 0xff00u;
     while (words)
     {
@@ -51,9 +43,12 @@ void PointLights(MaterialCluster cluster, MaterialSurface surface,
             uint id = word * 32 + TakeBit(bits) - 256;
             float3 direction;
             float intensity = PointIntensity(id, viewPosition, direction);
-            AccumulateLight(surface, view, direction, intensity, cb_arrPoint[id].uColor, lights);
+            uint packed = cb_arrPoint[id].uColor;
+            float3 color = LocalLightColor(surface, view, direction, intensity, packed, lights);
+            BlendLocalLight(packed, color, lights.strongest, additive);
         }
     }
+    return additive;
 }
 
 float2 CookieUv(uint id, float3 position)
@@ -98,7 +93,8 @@ void SpotLights(MaterialCluster cluster, MaterialSurface surface,
                         float fade = 1.0 - pow(max(0.01, radius), cb_arrSpot[id].fFalloffFactor);
                         float intensity = cb_arrSpot[id].fIntensity * fade * cone;
                         intensity = min(cb_arrSpot[id].fMaxIntensity, intensity);
-                        AccumulateLight(surface, view, direction, intensity, packed, lights);
+                        float3 color = LocalLightColor(surface, view, direction, intensity, packed, lights);
+                        BlendLocalLight(packed, color, lights.strongest, lights.additive);
                     }
                 }
             }
@@ -115,7 +111,7 @@ LocalLighting ClusterLights(MaterialVaryings input, MaterialSurface surface,
 #if PS_WATER
         AmbientLights(cluster, input.viewPosition, surface.normal, depth, lights.strongest);
 #endif
-        PointLights(cluster, surface, input.viewPosition, view, lights);
+        lights.additive = PointLights(cluster, surface, input.viewPosition, view, lights);
         SpotLights(cluster, surface, input.viewPosition, view, lights);
 #if PS_REFLECTION_MULTI
         lights.reflection = SampleMaterialProbes(cluster, input.viewPosition,

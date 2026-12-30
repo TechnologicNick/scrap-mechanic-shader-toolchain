@@ -73,6 +73,23 @@ void AmbientLights(MaterialCluster cluster, float3 viewPosition, float3 normal,
 }
 #endif
 
+#if SM_DEFERRED_LIGHT || SM_CLUSTERED || VS_CLUSTER_LIGHT
+// The upper three bytes store RGB. Bit zero selects independent addition
+// instead of the channel-wise maximum used for ambient illumination.
+float3 LightBytes(uint packed)
+{
+    return float3(packed >> 24, (packed >> 16) & 255, (packed >> 8) & 255);
+}
+
+void BlendLocalLight(uint packed, float3 color, inout float3 strongest, inout float3 additive)
+{
+    if (packed & 1u)
+        additive += max(color, 0.0);
+    else
+        strongest = max(strongest, color);
+}
+#endif
+
 #if SM_CLUSTERED || VS_CLUSTER_LIGHT
 float PointIntensity(uint id, float3 viewPosition, out float3 direction)
 {
