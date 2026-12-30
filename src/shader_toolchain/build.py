@@ -13,7 +13,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable
 
+from .cache_artifacts import CacheImage, verify_packing
 from .compare import compare_bytecodes, normalized_assembly
+from .dxbc import parse
 from .hlsl import (
     hlsl_token_sha256,
     load_semantic_records,
@@ -22,7 +24,7 @@ from .hlsl import (
 from .library import SharedLibrary, open_library
 from .reconstruct import ToolchainError, verify_output
 from .reflect import ShaderReflector
-from .sbc import D3DCompiler, PROFILES, lz4_compress_literals, parse_cache, parse_payload
+from .sbc import D3DCompiler, PROFILES, lz4_compress_literals
 
 
 DIAGNOSTIC = re.compile(r"\b((?:error|warning) X\d+:.*)")
@@ -118,8 +120,8 @@ def serialize_payload(manifest: dict[str, Any], bundle: bytes) -> bytes:
 
     output.extend(struct.pack("<Q", len(bundle)))
     output.extend(bundle)
-    for index in range(len(shaders)):
-        output.extend(struct.pack("<H", index))
+    for index, shader in enumerate(shaders):
+        output.extend(struct.pack("<H", shader.get("bundle_index", index)))
     output.extend(bytes(shader["stage_value"] for shader in shaders))
     for shader in shaders:
         output.extend(struct.pack("<H", len(shader["resource_id_indices"])))
@@ -142,6 +144,36 @@ def serialize_cache(payload: bytes, shader_cache_version: int = 1) -> bytes:
         + struct.pack("<I", shader_cache_version)
         + compressed
     )
+
+
+def _pack(
+    compiler: D3DCompiler, shaders: list[dict], compiled: list[bytes],
+    original_layouts: list[tuple[str, ...]],
+) -> tuple[bytes, int]:
+    """Prefer the chunk order seen in the input without changing any shader.
+
+    D3DCompressShaders can reverse chunk order. Some releases have already
+    been packed twice. Compare real round trips since the order also depends
+    on which chunk types occur in the rest of the bundle.
+    """
+    order = sorted(range(len(shaders)), key=lambda index: shaders[index]["bundle_index"])
+    if any(shaders[index]["bundle_index"] != slot for slot, index in enumerate(order)):
+        raise ToolchainError("building requires a permutation of the D3D bundle indices")
+
+    def matches(blobs: list[bytes]) -> int:
+        return sum(
+            tuple(parse(blob).chunks) == original_layouts[index]
+            for index, blob in zip(order, blobs, strict=True)
+        )
+
+    first = compiler.compress([compiled[index] for index in order])
+    unpacked = compiler.extract(first, len(order))
+    score = matches(unpacked)
+    if score < len(order):
+        second = compiler.compress(unpacked)
+        if matches(compiler.extract(second, len(order))) > score:
+            return second, 2
+    return first, 1
 
 
 def build_cache(
@@ -203,6 +235,7 @@ def build_cache(
         raise ToolchainError("worker count must be at least one")
     thread_state = threading.local()
     bytecodes: list[bytes | None] = [None] * len(shaders)
+    original_layouts = []
     build_records: list[dict[str, Any] | None] = [None] * len(shaders)
     compile_tasks: list[tuple[int, dict[str, Any], str, bytes, str, str, str]] = []
 
@@ -234,6 +267,7 @@ def build_cache(
         )
         exact_path = corpus / shader["dxbc_path"]
         exact_bytecode = exact_path.read_bytes()
+        original_layouts.append(tuple(parse(exact_bytecode).chunks))
         if source is None:
             bytecodes[index] = exact_bytecode
             build_records[index] = {
@@ -317,7 +351,10 @@ def build_cache(
             **comparison,
         }
         difference = None
-        if not recompile_all and not comparison["assembly_exact"]:
+        if not recompile_all and not (comparison["assembly_exact"] and comparison["program_exact"]):
+            if comparison["executable_exact"] and not comparison["program_exact"]:
+                baseline_assembly = normalized_assembly(exact_bytecode, compiler, hex_literals=True)
+                candidate_assembly = normalized_assembly(bytecode, compiler, hex_literals=True)
             difference = "\n".join(
                 difflib.unified_diff(
                     baseline_assembly.splitlines(),
@@ -352,7 +389,7 @@ def build_cache(
         raise ToolchainError("one or more shader build records are missing")
 
     compiler = D3DCompiler()
-    bundle = compiler.compress(compiled_bytecodes)
+    bundle, passes = _pack(compiler, shaders, compiled_bytecodes, original_layouts)
     payload = serialize_payload(manifest, bundle)
     cache_version = manifest["summary"].get("shader_cache_version", 1)
     cache_data = serialize_cache(payload, cache_version)
@@ -360,34 +397,14 @@ def build_cache(
     temporary = output.with_name(f".{output.name}.tmp")
     temporary.write_bytes(cache_data)
     try:
-        header, validated_payload = parse_cache(temporary)
-        metadata, validated_bundle = parse_payload(validated_payload)
-        extracted = compiler.extract(validated_bundle, len(shaders))
-        if metadata["shader_count"] != len(shaders) or len(extracted) != len(shaders):
-            raise ToolchainError("rebuilt cache failed shader-count validation")
-        if metadata["jobs"] != manifest["jobs"]:
-            raise ToolchainError("rebuilt cache job table differs from the manifest")
-        if metadata["resource_ids"] != manifest["resource_ids"]:
-            raise ToolchainError("rebuilt cache resource IDs differ from the manifest")
-        compared_fields = (
-            "shader_key",
-            "bundle_index",
-            "stage_value",
-            "descriptor",
-            "resource_id_indices",
-        )
-        for actual, expected in zip(metadata["shaders"], shaders, strict=True):
-            if any(actual[field] != expected[field] for field in compared_fields):
-                raise ToolchainError(
-                    f"rebuilt metadata differs for shader {expected['index']}"
-                )
-        for index, record in enumerate(completed_records):
-            if record["mode"] == "unchanged-exact" and normalized_assembly(
-                extracted[index], compiler
-            ) != normalized_assembly(compiled_bytecodes[index], compiler):
-                raise ToolchainError(
-                    f"{record['selector']}: lossless assembly validation failed"
-                )
+        cache = CacheImage.read(temporary, compiler)
+        differences = cache.differences(manifest, cache_version)
+        if differences:
+            raise ToolchainError(f"rebuilt cache metadata differs in {', '.join(differences)}")
+        for shader, supplied, record in zip(shaders, compiled_bytecodes, completed_records, strict=True):
+            packed = cache.shader(shader)
+            record.update(verify_packing(record["selector"], supplied, packed))
+            record["packed_matches_original"] = record["packed_dxbc_sha256"] == shader["dxbc_sha256"]
         temporary.replace(output)
     finally:
         if temporary.exists():
@@ -398,7 +415,11 @@ def build_cache(
         for mode in sorted({record["mode"] for record in completed_records})
     }
     summary = {
-        **header,
+        **cache.header,
+        "packing_passes": passes,
+        "packed_exact_count": sum(record["packed_exact"] for record in completed_records),
+        "packed_chunks_exact_count": sum(record["packed_chunks_exact"] for record in completed_records),
+        "packed_matches_original_count": sum(record["packed_matches_original"] for record in completed_records),
         "modes": mode_counts,
         "compiled_count": sum(record["compiled"] for record in completed_records),
         "fallback_count": mode_counts.get("recompile-fallback", 0),

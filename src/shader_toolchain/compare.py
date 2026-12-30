@@ -10,10 +10,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from .cache_artifacts import CacheImage
 from .dxbc import binary_comparison
 from .reconstruct import ToolchainError
 from .reflect import ShaderReflector
-from .sbc import D3DCompiler, parse_cache, parse_payload
+from .sbc import D3DCompiler
 
 
 def normalized_assembly(
@@ -78,26 +79,22 @@ def compare_caches(
     report_path: Path | None = None,
     diff_dir: Path | None = None,
 ) -> dict[str, Any]:
-    baseline_header, baseline_payload = parse_cache(baseline_path)
-    baseline_metadata, baseline_bundle = parse_payload(baseline_payload)
-    candidate_header, candidate_payload = parse_cache(candidate_path)
-    candidate_metadata, candidate_bundle = parse_payload(candidate_payload)
-    baseline_shaders = baseline_metadata["shaders"]
-    candidate_shaders = candidate_metadata["shaders"]
+    compiler = D3DCompiler()
+    before = CacheImage.read(baseline_path, compiler)
+    after = CacheImage.read(candidate_path, compiler)
+    baseline_shaders = before.metadata["shaders"]
+    candidate_shaders = after.metadata["shaders"]
     baseline_keys = [shader["shader_key"] for shader in baseline_shaders]
     candidate_keys = [shader["shader_key"] for shader in candidate_shaders]
     if baseline_keys != candidate_keys:
         raise ToolchainError("shader keys or ordering differ between caches")
 
-    compiler = D3DCompiler()
     reflector = ShaderReflector()
-    baseline_blobs = compiler.extract(baseline_bundle, len(baseline_shaders))
-    candidate_blobs = compiler.extract(candidate_bundle, len(candidate_shaders))
     records = []
     counts: Counter[str] = Counter()
-    for shader, baseline, candidate in zip(
-        baseline_shaders, baseline_blobs, candidate_blobs, strict=True
-    ):
+    for shader, rebuilt in zip(baseline_shaders, candidate_shaders, strict=True):
+        baseline = before.shader(shader)
+        candidate = after.shader(rebuilt)
         comparison, baseline_assembly, candidate_assembly = compare_bytecodes(
             baseline, candidate, compiler, reflector
         )
@@ -139,15 +136,13 @@ def compare_caches(
                 "\n".join(difference) + "\n", encoding="utf-8", newline="\n"
             )
 
-    metadata_fields = ("resource_ids", "jobs", "shaders")
+    differences = after.differences(before.metadata, before.header["shader_cache_version"])
     summary = {
         "shader_count": len(records),
-        "baseline_sha256": baseline_header["sha256"],
-        "candidate_sha256": candidate_header["sha256"],
-        "metadata_equal": all(
-            baseline_metadata[field] == candidate_metadata[field]
-            for field in metadata_fields
-        ),
+        "baseline_sha256": before.header["sha256"],
+        "candidate_sha256": after.header["sha256"],
+        "metadata_equal": not differences,
+        "metadata_differences": differences,
         **dict(sorted(counts.items())),
     }
     if report_path is not None:
