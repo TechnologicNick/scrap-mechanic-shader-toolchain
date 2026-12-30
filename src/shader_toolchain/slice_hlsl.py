@@ -31,7 +31,7 @@ _FUNCTION = re.compile(
     r"(?:\[numthreads\(\s*\w+\s*,\s*\w+\s*,\s*\w+\s*\)\]\s*)?\w+\s+(\w+)\s*\("
 )
 _STATIC = re.compile(
-    r"static\s+(?:const\s+)?\w+\s+(\w+)(?:\[\w+\])?\s*=\s*(?:[^,;{}]+|\{[^{}]*\})\s*;"
+    r"static\s+(?:const\s+)?\w+\s+(\w+)(?:\[\w+\])?\s*=\s*([^;]+);"
 )
 _GROUP = re.compile(r"groupshared\s+\w+\s+(\w+)(?:\[[\w *+]+\])?\s*;")
 _RECORD = re.compile(r"struct\s+(\w+)\s*\{.+\}\s*;", re.DOTALL)
@@ -39,6 +39,22 @@ _RECORD = re.compile(r"struct\s+(\w+)\s*\{.+\}\s*;", re.DOTALL)
 
 class _Unsupported(Exception):
     pass
+
+
+def _check_initializer(expression: str) -> None:
+    """Keep commas inside constructors and arrays, reject extra declarators."""
+    closing = {"(": ")", "[": "]", "{": "}"}
+    stack = []
+    for token in expression:
+        if token in closing:
+            stack.append(closing[token])
+        elif token in ")]}":
+            if not stack or stack.pop() != token:
+                raise _Unsupported
+        elif token == "," and not stack:
+            raise _Unsupported
+    if stack or not expression.strip():
+        raise _Unsupported
 
 
 def _declarations(source: str) -> Iterator[tuple[str, str]]:
@@ -109,7 +125,10 @@ def _reachable(body: str, entries: set[str], *, specialize: str = "") -> tuple[s
             name = other[1]
         elif alias := re.fullmatch(r"typedef\s+\w+\s+(\w+)\s*;", code):
             name = alias[1]
-        elif variable := _STATIC.fullmatch(code) or _GROUP.fullmatch(code):
+        elif variable := _STATIC.fullmatch(code):
+            _check_initializer(variable[2])
+            name = variable[1]
+        elif variable := _GROUP.fullmatch(code):
             name = variable[1]
         else:
             raise _Unsupported

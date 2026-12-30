@@ -120,9 +120,22 @@ def test_simple_type_aliases_retain_their_definition_and_underlying_type() -> No
     assert D3DCompiler().compile(ps, "shade", "ps_5_0")
 
 
+def test_static_constructor_keeps_its_dependencies_only_in_the_using_stage() -> None:
+    source = MODULE.replace(
+        "struct Varyings",
+        "static const float2 edge = float2(max(coords[1].x, 0.5), 1.0);\nstruct Varyings",
+    ).replace("Lookup(coords[1])", "Lookup(edge)")
+    vs, ps = semantic_module_variants(source, DEFINITIONS).values()
+    for symbol in ("edge", "coords"):
+        assert symbol in ps and symbol not in vs
+    assert D3DCompiler().compile(ps, "shade", "ps_5_0")
+
+
 @pytest.mark.parametrize("extra", [
     "typedef float4 Paint[4];", "#define PAINT(a) (a)", "struct Missing { float a;",
     "static const int a = 1, b = 2;", "#include \"unknown.hlsl\"",
+    "static const int2 a = int2(1, 2), b = int2(3, 4);",
+    "static const int2 a = int2(1, 2;", "static const int a = x[0);",
     "/* comment */", "#if UNKNOWN\n#endif", "void mainVS() {}",
 ])
 def test_unrecognized_or_ambiguous_source_survives_unchanged(extra: str) -> None:
