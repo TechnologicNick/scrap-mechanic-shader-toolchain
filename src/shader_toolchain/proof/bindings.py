@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import re
 from pathlib import Path
 
 from ..cache_artifacts import CacheImage, verify_packing
@@ -96,12 +98,60 @@ class Bindings:
                 "packed_matches_original": packed == original,
             }
 
+    def _outputs(self):
+        yield "fxc", self.after, self.packing, ""
+        yield "restored", self.restored, self.restored_packing, "restored_"
+
+    def capture(self, key: str) -> dict:
+        """Include exact decompressed bytes, reusing the compiler bytes where identical."""
+        outputs = {}
+        for side, image, packing, _ in self._outputs():
+            if not image:
+                continue
+            if key not in packing:
+                raise ToolchainError(f"{key}: no compiled program to bind to the {side} cache")
+            row = packing[key]
+            output = {"cache_sha256": image.header["sha256"], "record": row}
+            if not row["packed_exact"]:
+                output["binary"] = base64.b64encode(image.shader(self.records[key])).decode("ascii")
+            outputs[side] = output
+        return outputs
+
+    def verify_capture(
+        self, key: str, outputs: dict, original: bytes, rebuilt: bytes, restored: bytes | None,
+        report: dict | None,
+    ) -> None:
+        """Verify the embedded packing observations, even on a machine without the SBC."""
+        if not isinstance(outputs, dict) or outputs.keys() - {"fxc", "restored"}:
+            raise ToolchainError(f"{key}: invalid cache capture")
+        for side, image, _, prefix in self._outputs():
+            table = prefix + "packing"
+            if report is not None and (table in report) != (side in outputs):
+                raise ToolchainError(f"{key}: cache capture differs from the report")
+            if side not in outputs:
+                continue
+            output = outputs[side]
+            digest = output["cache_sha256"]
+            supplied = restored if side == "restored" and restored is not None else rebuilt
+            packed = base64.b64decode(output["binary"], validate=True) if "binary" in output else supplied
+            actual = {
+                **verify_packing(key, supplied, packed),
+                "packed_matches_original": packed == original,
+            }
+            if output["record"] != actual or not re.fullmatch(r"[a-f0-9]{64}", digest):
+                raise ToolchainError(f"{key}: inconsistent {side} cache capture")
+            cache_id = "rebuilt_cache_sha256" if side == "fxc" else "restored_cache_sha256"
+            if report is not None and (
+                report[table][key] != actual or report["summary"][cache_id] != digest
+            ):
+                raise ToolchainError(f"{key}: {side} cache capture differs from the report")
+            if image and image.shader(self.records[key]) != packed:
+                raise ToolchainError(f"{key}: captured DXBC differs from the {side} cache")
+
     def report(self, result: dict) -> None:
         summary = result["summary"]
         summary.update(self.summary)
-        for image, packing, prefix in (
-            (self.after, self.packing, ""), (self.restored, self.restored_packing, "restored_"),
-        ):
+        for _, image, packing, prefix in self._outputs():
             if not image:
                 continue
             result[prefix + "packing"] = packing

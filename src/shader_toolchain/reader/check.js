@@ -248,7 +248,47 @@ function checkContainer(bytes) {
   return {chunks, program, code};
 }
 
-async function checkShaderSnapshot({record, original, rebuilt, input, query}) {
+async function shaderHash(raw) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
+  return Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
+}
+
+async function checkShaderPacking(snapshot, original) {
+  const decode = base64 => Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
+  const same = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
+  function check(test, why) {
+    if (!test) throw new Error("DXBC packing mismatch · " + why);
+  }
+  for (const [side, entry] of Object.entries(snapshot.packing)) {
+    check(side === "fxc" || side === "restored", "unknown binary");
+    const ordered = side === "restored";
+    check(!ordered || snapshot.record.status !== "conditional" || snapshot.restored, "missing restored output");
+    const program = ordered && snapshot.restored ? snapshot.restored : snapshot;
+    const input = decode(program.rebuilt.binary);
+    const packed = entry.binary === undefined ? input : decode(entry.binary);
+    const before = checkContainer(input), after = checkContainer(packed);
+    const r = entry.record;
+    const target = ordered && snapshot.restored ? snapshot.record.restored : snapshot.record;
+    check(/^[0-9a-f]{64}$/.test(entry.cache_sha256) && target.rebuilt_sha256 === r.pack_input_sha256 &&
+      await shaderHash(input) === r.pack_input_sha256 && await shaderHash(packed) === r.packed_dxbc_sha256,
+      "fingerprint");
+    check(same(input, packed) === r.packed_exact && same(original, packed) === r.packed_matches_original,
+      "byte comparison");
+    const tags = new Set([...before.chunks.keys(), ...after.chunks.keys()]);
+    const changed = [...tags].filter(t => !same(before.chunks.get(t), after.chunks.get(t))).sort();
+    check(!changed.length === r.packed_chunks_exact && same(changed, r.packed_added_signatures), "chunk list");
+    if (changed.length) {
+      const empty = [0, 0, 0, 0, 8, 0, 0, 0];
+      check(same(changed, ["ISGN", "OSGN"]) && before.code[2] === 5 && before.code[3] === 0 &&
+        !before.chunks.has("ISGN") && !before.chunks.has("OSGN") &&
+        ["ISGN", "OSGN", "ISG1", "OSG1"].every(name => same(empty, after.chunks.get(name))),
+        "only empty legacy signatures on compute programs can be added");
+    }
+  }
+}
+
+async function checkShaderSnapshot(snapshot) {
+  const {record, original, rebuilt, input, query} = snapshot;
   function check(ok, detail) {
     if (!ok) throw new Error("Snapshot mismatch · " + detail);
   }
@@ -268,10 +308,9 @@ async function checkShaderSnapshot({record, original, rebuilt, input, query}) {
   if (query) parts.query = query;
   await Promise.all(Object.entries(parts).map(async ([name, data]) => {
     const raw = typeof data === "string" ? new TextEncoder().encode(data) : data;
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
-    check(Array.from(digest, n => n.toString(16).padStart(2, "0")).join("") === record[name + "_sha256"],
-      name + " fingerprint");
+    check(await shaderHash(raw) === record[name + "_sha256"], name + " fingerprint");
   }));
+  if (snapshot.packing) await checkShaderPacking(snapshot, a);
   const node = typeof module !== "undefined" && module.exports;
   const programs = exact ? null :
     (node ? require("./binary.js") : readShaderPair)(left, right, record);

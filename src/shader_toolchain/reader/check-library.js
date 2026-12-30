@@ -34,7 +34,8 @@ function* snapshots(target) {
     yield json(target);
     return;
   }
-  const {format_version, summary, shaders} = json(path.join(target, "proofs.json"));
+  const report = json(path.join(target, "proofs.json"));
+  const {format_version, summary, shaders} = report;
   const entries = json(path.join(target, "index.json")).shaders;
   assert.equal(format_version, 1, "Unknown proof format");
   const root = fs.realpathSync(target);
@@ -60,6 +61,17 @@ function* snapshots(target) {
     const raw = zlib.gunzipSync(Buffer.from(data.gzip, "base64"), {maxOutputLength: 64 * 1024 * 1024});
     const snapshot = JSON.parse(raw.toString("utf8"));
     assert.deepEqual(snapshot.record, record, "Report differs from " + id);
+    for (const [key, table, hash] of [
+      ["fxc", "packing", "rebuilt_cache_sha256"],
+      ["restored", "restored_packing", "restored_cache_sha256"],
+    ]) {
+      const capture = snapshot.packing?.[key];
+      assert.equal(!!capture, !!report[table], "Missing cache capture for " + id);
+      if (capture) {
+        assert.deepEqual(capture.record, report[table][selector], "Packing record differs from " + id);
+        assert.equal(capture.cache_sha256, summary[hash], "Cache fingerprint differs from " + id);
+      }
+    }
     assert.ok(expand(root, path.resolve(root, entry.source)) === snapshot.input,
       selector + " exported HLSL changed after validation");
     yield snapshot;
@@ -81,6 +93,12 @@ async function main(args) {
     ++summary.snapshots;
     try {
       const result = restored ? await checkRestoredSnapshot(data) : await checkShaderSnapshot(data);
+      for (const [key, entry] of Object.entries(data.packing || {})) {
+        const name = key === "fxc" ? "packed" : "restoredPacked";
+        summary[name] = (summary[name] || 0) + 1;
+        const full = name + "Exact";
+        summary[full] = (summary[full] || 0) + Number(entry.record.packed_matches_original);
+      }
       if (restored && data.restored) {
         ++summary.restored;
         const plan = data.record.restored.operand_order;

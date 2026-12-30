@@ -15,6 +15,7 @@ from .compare import normalized_assembly
 from .features import specialize_features
 from .hlsl import FEATURE_MARKER, LOCAL_INCLUDE, SharedModule
 from .proof.batch import DEFAULT_WORKERS, comparisons, summarize
+from .proof.bindings import Bindings
 from .reflect import ShaderReflector, linkage_mismatch
 from .sbc import D3DCompiler
 from .viewer_diff import diff_payload, exported_source, swap_sites
@@ -153,6 +154,7 @@ def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
     cross_check: bool = False, fp32: bool = False,
     probe_device: str | None = None, restore_order: bool = False,
+    bindings: Bindings | None = None,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
     originals, groups, sources, laws = prepare_viewer(
@@ -163,11 +165,11 @@ def write_viewer(
     with closing(comparisons(
         sources, jobs=min(jobs, len(rows)), cross_check=cross_check, restore_order=restore_order,
     )) as results:
-        return _publish(corpus, root, originals, groups, results, laws)
+        return _publish(corpus, root, originals, groups, results, laws, bindings=bindings)
 
 
 def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None,
-             cached_diff=None, semantic=None) -> dict:
+             cached_diff=None, semantic=None, *, bindings: Bindings | None = None) -> dict:
     data = root / "_reader"
     compiler = D3DCompiler()
     reflector = ShaderReflector()
@@ -186,13 +188,18 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
             proof = item.evidence.record
             if proof["selector"] != selector:
                 raise RuntimeError("DXBC comparisons returned in the wrong order")
+            packing = {}
+            if bindings:
+                item.bind(bindings)
+                packing = bindings.capture(selector)
             proofs.append(proof)
             if sites := swap_sites(item, lines):
                 swaps[selector[10:]] = sites
             abi = reflector.abi(bytecode, include_bindings=True)
             listing = normalized_assembly(bytecode, compiler)
+
             def make_payload():
-                return diff_payload(item, compiler, listing)
+                return diff_payload(item, compiler, listing, packing=packing)
 
             payload = cached_diff(item, make_payload) if cached_diff else make_payload()
             _script(data / "diff" / f"{selector[10:]}.js", "loadShaderDiff", payload)
@@ -210,6 +217,9 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
                 "signature": module.signature(row["stage"], abi),
                 "column": column,
                 "validation": proof["status"],
+                **({"packed": {
+                    side: entry["record"]["packed_matches_original"] for side, entry in packing.items()
+                }} if packing else {}),
                 "hasSourceMap": bool(item.locations),
                 "assumptions": proof["assumptions"],
                 "obligations": proof.get("obligations", 0),
@@ -232,6 +242,8 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
     summary = summarize(proofs)
     summary["source"] = "development-preview" if cached_diff else "standalone"
     report = {"format_version": 1, "summary": summary, "shaders": proofs}
+    if bindings:
+        bindings.report(report)
     if laws:
         from .proof.fp32 import coverage
 

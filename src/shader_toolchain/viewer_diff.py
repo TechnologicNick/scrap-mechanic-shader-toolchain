@@ -119,7 +119,9 @@ def _side(code: bytes, compiler: D3DCompiler, assembly: str | None = None) -> di
     }
 
 
-def diff_payload(item: Comparison, compiler: D3DCompiler, original_assembly: str) -> dict:
+def diff_payload(
+    item: Comparison, compiler: D3DCompiler, original_assembly: str, *, packing: dict | None = None,
+) -> dict:
     data = {
         "record": item.evidence.record,
         "input": item.source.hlsl,
@@ -129,6 +131,8 @@ def diff_payload(item: Comparison, compiler: D3DCompiler, original_assembly: str
     }
     if item.locations:
         data["sourceMap"] = item.locations
+    if packing:
+        data["packing"] = packing
     if item.restored:
         ordered = item.restored
         data["restored"] = {

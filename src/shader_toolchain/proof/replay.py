@@ -28,22 +28,30 @@ def _digest(row: dict, key: str, data: bytes) -> None:
         raise ToolchainError(f"{row['selector']}: {key} SHA-256 mismatch")
 
 
-def _unpack(data: dict, row: dict) -> tuple[bytes, bytes, bytes, bytes]:
+def _unpack(
+    data: dict, row: dict, bindings: Bindings, report: dict | None = None,
+) -> tuple[bytes, bytes, bytes, bytes]:
     if data["record"] != row:
         raise ToolchainError(f"{row['selector']}: result differs from the report")
+    ordered = None
+    if "restored" in data.get("packing", {}) and row["status"] == "conditional" and "restored" not in row:
+        raise ToolchainError(f"{row['selector']}: missing restored program for cache capture")
     if "restored" in row or "restored" in data:
         restored = row["restored"]
         candidate = data["restored"]
-        _digest(restored, "rebuilt", base64.b64decode(candidate["rebuilt"]["binary"], validate=True))
+        ordered = base64.b64decode(candidate["rebuilt"]["binary"], validate=True)
+        _digest(restored, "rebuilt", ordered)
         if candidate["query"] or "query_sha256" in restored:
             _digest(restored, "query", candidate["query"].encode())
-    return (
-        data["input"].encode(), base64.b64decode(data["original"]["binary"], validate=True),
-        base64.b64decode(data["rebuilt"]["binary"], validate=True), data["query"].encode(),
-    )
+    before = base64.b64decode(data["original"]["binary"], validate=True)
+    after = base64.b64decode(data["rebuilt"]["binary"], validate=True)
+    bindings.verify_capture(row["selector"], data.get("packing", {}), before, after, ordered, report)
+    return data["input"].encode(), before, after, data["query"].encode()
 
 
-def _viewer(root: Path, row: dict, entry: dict) -> tuple[bytes, bytes, bytes, bytes]:
+def _viewer(
+    root: Path, row: dict, entry: dict, bindings: Bindings, report: dict,
+) -> tuple[bytes, bytes, bytes, bytes]:
     """Read the inert payload and check it still describes the on-disk export."""
     key = row["selector"][10:]
     script = (root / "_reader" / "diff" / f"{key}.js").read_text(encoding="utf-8").strip()
@@ -61,7 +69,7 @@ def _viewer(root: Path, row: dict, entry: dict) -> tuple[bytes, bytes, bytes, by
         raise ToolchainError(f"{key}: the exported HLSL changed after validation")
     if any(entry.get(k) != row.get(k) for k in SHADER_FIELDS):
         raise ToolchainError(f"{key}: the library shader descriptor changed")
-    return _unpack(data, row)
+    return _unpack(data, row, bindings, report)
 
 
 def _directory(root: Path, row: dict) -> tuple[bytes, bytes, bytes, bytes]:
@@ -98,10 +106,10 @@ def _load(root: Path) -> tuple[dict[str, dict], Callable, dict | None]:
         root = root.parent
     if root.is_file():
         bundle = json.loads(root.read_bytes())
-        return _index([bundle["record"]]), lambda row: _unpack(bundle, row), bundle.get("fp32")
+        return _index([bundle["record"]]), lambda row, b: _unpack(bundle, row, b), bundle.get("fp32")
     if (root / "result.json").is_file():
         row = json.loads((root / "result.json").read_bytes())
-        return _index([row]), lambda row: _directory(root, row), None
+        return _index([row]), lambda row, _: _directory(root, row), None
     viewer = (root / "proofs.json").is_file()
     report = json.loads((root / ("proofs.json" if viewer else "report.json")).read_bytes())
     rows = _index(report["shaders"])
@@ -125,8 +133,8 @@ def _load(root: Path) -> tuple[dict[str, dict], Callable, dict | None]:
         index = _index(json.loads((root / "index.json").read_bytes())["shaders"])
         if index.keys() != rows.keys():
             raise ToolchainError("library selectors differ from proof report")
-        return rows, lambda row: _viewer(root, row, index[row["selector"]]), laws
-    return rows, lambda row: _directory(root / row["selector"][10:], row), laws
+        return rows, lambda row, b: _viewer(root, row, index[row["selector"]], b, report), laws
+    return rows, lambda row, _: _directory(root / row["selector"][10:], row), laws
 
 
 def replay(
@@ -163,7 +171,7 @@ def replay(
             for key, row in rows.items():
                 if row["status"] not in SUCCESS:
                     raise ToolchainError(f"{key}: no successful equivalence claim to replay")
-                source, before, after, query = load(row)
+                source, before, after, query = load(row, bindings)
                 _digest(row, "source", source)
                 _digest(row, "original", before)
                 _digest(row, "rebuilt", after)

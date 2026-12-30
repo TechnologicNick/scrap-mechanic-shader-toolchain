@@ -218,7 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
     replay_parser.add_argument("--timeout-ms", type=int, default=10000, help="per solver check")
     replay_parser.add_argument("--cvc5", action="store_true", help="also check a new cvc5 refutation")
     replay_parser.add_argument("--report", type=Path, help="write the fresh results to a new JSON file")
-    for checker in (prove, replay_parser):
+    for checker in (prove, replay_parser, export_parser):
         checker.add_argument(
             "--original-cache", type=Path, help="bind the original DXBC and descriptors to a shaders.sbc file",
         )
@@ -326,7 +326,9 @@ def main() -> int:
                 args.corpus, args.output, modules=args.module, stage=args.stage,
                 required_defines=args.define, excluded_defines=args.without, viewer=args.viewer,
                 jobs=args.jobs, cross_check=args.cvc5, fp32=args.fp32, probe_device=args.probe_fp32,
-                restore_order=args.restore_order,
+                restore_order=args.restore_order, original_cache=args.original_cache,
+                rebuilt_cache=args.rebuilt_cache, restored_cache=args.restored_cache,
+                require_all=args.require_all,
             )
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0

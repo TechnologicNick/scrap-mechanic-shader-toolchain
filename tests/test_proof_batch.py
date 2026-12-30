@@ -379,6 +379,47 @@ def test_proof_and_replay_bind_to_both_cache_images_and_all_dispatch_metadata(de
     assert result["summary"]["packed_checked"] == result["summary"]["packed_chunks_exact"] == 2
     assert result["summary"]["rebuilt_cache_sha256"] == hashlib.sha256(rebuilt.read_bytes()).hexdigest()
     assert result["summary"]["complete_selection"]
+    with pytest.raises(ToolchainError, match="require --viewer"):
+        export_library(demo, tmp_path / "plain", **options)
+    with pytest.raises(ToolchainError, match="requires --restore-order"):
+        export_library(demo, tmp_path / "no-order", viewer=True, restored_cache=original, **options)
+    view = tmp_path / "cache-view"
+    capture = dict(viewer=True, require_all=True, **options)
+    if has_writer:
+        capture.update(restore_order=True, restored_cache=original)
+    stats = export_library(demo, view, **capture)
+    assert stats["packed_checked"] == 2
+    assert stats["packed_matches_original"] == result["summary"]["packed_matches_original"]
+    replayed = replay(view, corpus=demo, restored_cache=original if has_writer else None, **options)
+    assert replayed["packing"] == result["packing"]
+    if has_writer:
+        assert stats["restored_packed_matches_original"] == 2
+    script = (view / "_reader/diff/000000000000000B.js").read_text()
+    payload = json.loads(gzip.decompress(base64.b64decode(json.loads(script[15:-3])["gzip"])))
+    saved = tmp_path / "cache-bundle.json"
+    saved.write_text(json.dumps(payload))
+    assert replay(saved, jobs=1)["summary"]["unresolved"] == 0
+    if shutil.which("node"):
+        command = ["node", view / "_reader/check-library.js"]
+        if has_writer:
+            command.append("--restored")
+        portable = subprocess.run([*command, view], check=True, capture_output=True)
+        assert json.loads(portable.stdout)["packed"] == 2
+    # A packed byte stream is also bound to the raw FXC program. Replacing
+    # it with the original shader must fail even in a lone downloaded bundle.
+    payload["packing"]["fxc"]["binary"] = payload["original"]["binary"]
+    saved.write_text(json.dumps(payload))
+    with pytest.raises(ToolchainError, match="packing changed DXBC"):
+        replay(saved, jobs=1)
+    if shutil.which("node"):
+        negative = subprocess.run([*command, saved], capture_output=True)
+        assert negative.returncode == 2 and b"packing" in negative.stderr
+    report_file = view / "proofs.json"
+    changed = json.loads(report_file.read_bytes())
+    del changed["packing"]
+    report_file.write_text(json.dumps(changed))
+    with pytest.raises(ToolchainError, match="cache capture differs"):
+        replay(view, jobs=1)
     with pytest.raises(ToolchainError, match="missing or unexpected restored"):
         replay(dest, restored_cache=original, **options)
     if has_writer:
