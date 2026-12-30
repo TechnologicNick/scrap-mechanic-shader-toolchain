@@ -1,5 +1,117 @@
 "use strict";
 
+let swapIndex = {lines: [], sites: {}};
+function loadShaderSwaps(data) { swapIndex = data; }
+
+function swapGroups(rows, rule, filter, index = swapIndex) {
+  const groups = new Map(), variants = new Set();
+  const missing = ["Original instruction", "Rebuilt instruction without an FXC location", "Join"];
+  let total = 0, mapped = 0;
+  for (const row of rows) {
+    for (const [op, line, count, value] of index.sites[row.id] || []) {
+      if (rule && rule !== "symmetric-" + op) continue;
+      const source = line < 0 ? missing[-1 - line] : index.lines[line];
+      const name = row.source_name;
+      if (filter && !(name + " " + op + " " + source).toLowerCase().includes(filter)) continue;
+      const key = name + "/" + op + "/" + line;
+      if (!groups.has(key)) groups.set(key, {name, op, line, source, count: 0, examples: []});
+      const group = groups.get(key);
+      group.count += count;
+      group.examples.push({id: row.id, stage: row.stage, count, value});
+      variants.add(row.id);
+      total += count;
+      if (line >= 0) mapped += count;
+    }
+  }
+  return {groups: [...groups.values()], variants: variants.size, total, mapped};
+}
+
+function swapTable(table, rows, rule, filter, count) {
+  const result = swapGroups(rows, rule, filter);
+  const {groups, variants, total, mapped} = result;
+  $("summaryStats").textContent = count(total) + " scalar equations  ·  " + count(mapped)
+    + " mapped to HLSL  ·  " + count(variants) + " variants  ·  " + count(groups.length) + " groups";
+  table.replaceChildren();
+  const head = table.createTHead().insertRow();
+  const body = table.createTBody();
+  function link(parent, text, sample) {
+    const a = document.createElement("a");
+    a.textContent = text;
+    a.href = "#" + sample.id + "/diff/premise/" + sample.value;
+    a.title = "Inspect " + sample.value + " in " + sample.id;
+    a.onclick = e => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      $("proofSummary").close();
+      if (location.hash !== a.hash) history.pushState(null, "", a.hash);
+      navigate(shaders.get(sample.id), DIFF, 0, true);
+    };
+    parent.append(a);
+  }
+  const columns = ["Module", "Op", "FXC source line", "Variants", "Equations"];
+  const value = (g, key) => [g.name, g.op, g.source, g.examples.length, g.count][key];
+  let sort = 4, ascending = false;
+  function fill() {
+    body.replaceChildren();
+    for (const [i, th] of [...head.children].entries()) {
+      th.firstChild.textContent = columns[i] + (i !== sort ? "" : ascending ? " ↑" : " ↓");
+      if (i === sort) th.setAttribute("aria-sort", ascending ? "ascending" : "descending");
+      else th.removeAttribute("aria-sort");
+    }
+    groups.sort((a, b) => {
+      const x = value(a, sort), y = value(b, sort);
+      const order = sort < 3 ? x.localeCompare(y) : x - y;
+      return (ascending ? order : -order) || b.count - a.count || a.name.localeCompare(b.name);
+    });
+    for (const group of groups) {
+      const tr = body.insertRow();
+      const name = document.createElement("th");
+      name.scope = "row";
+      name.textContent = group.name;
+      tr.append(name);
+      tr.insertCell().textContent = group.op;
+      const source = tr.insertCell();
+      source.className = group.line < 0 ? "unmapped" : "attributed";
+      const examples = group.examples;
+      link(source, group.source, examples[0]);
+      const choices = tr.insertCell();
+      if (examples.length === 1) choices.textContent = "1";
+      else {
+        const toggle = button(count(examples.length), () => {
+          const current = toggle.ariaExpanded === "true";
+          toggle.ariaExpanded = String(!current);
+          if (current) {
+            source.querySelector(".examples").remove();
+            return;
+          }
+          const list = document.createElement("div");
+          list.className = "examples";
+          for (const sample of examples) {
+            link(list, sample.stage + " · " + sample.id + " · " + count(sample.count), sample);
+          }
+          source.append(list);
+        });
+        toggle.ariaExpanded = "false";
+        toggle.title = "List these variants and their equation counts";
+        choices.append(toggle);
+      }
+      tr.insertCell().textContent = count(group.count);
+    }
+    table.parentElement.scrollTop = 0;
+  }
+  columns.forEach((name, i) => {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.append(button(name, () => {
+      ascending = sort === i ? !ascending : i < 3;
+      sort = i;
+      fill();
+    }));
+    head.append(th);
+  });
+  fill();
+}
+
 function summaryRows(rows, field, ascending) {
   const groups = new Map();
   for (const row of rows) {
@@ -18,6 +130,7 @@ function summaryRows(rows, field, ascending) {
 function initSummary() {
   const dialog = $("proofSummary"), table = $("summaryTable");
   const law = $("summaryLaw"), selectedStage = $("summaryStage"), query = $("summaryQuery");
+  const mode = $("summaryMode");
   const names = {
     name: "Module", total: "Variants", "dxbc-exact": "Identical DXBC",
     "program-exact": "Same program", proved: "Proved in model", conditional: "Conditional",
@@ -39,11 +152,20 @@ function initSummary() {
   }
 
   function render() {
+    const swaps = mode.value === "swaps";
+    $("moduleHint").hidden = swaps;
+    $("swapHint").hidden = !swaps;
+    $("summaryTitle").textContent = swaps ? "Operand swaps by source line" : "Validation by module";
+    query.placeholder = swaps ? "Find module or HLSL" : "Find module";
+    query.setAttribute("aria-label", query.placeholder);
+    table.setAttribute("aria-label", $("summaryTitle").textContent);
+    table.classList.toggle("swapTable", swaps);
     const filter = query.value.trim().toLowerCase();
-    const scope = variants.filter(row => row.source_name.toLowerCase().includes(filter)
+    const scope = variants.filter(row => (swaps || row.source_name.toLowerCase().includes(filter))
       && (!selectedStage.value || row.stage === selectedStage.value));
     const premises = scope.flatMap(row => row.assumptions.map(assumption => ({assumption})));
     choices(law, counts(premises, "assumption"), "All arithmetic rules", item => item.replace("symmetric-", "Swap "));
+    if (swaps) return swapTable(table, scope, law.value, filter, count);
     const rows = scope.filter(row => !law.value || row.assumptions.includes(law.value));
     const totals = counts(rows, "validation");
     const groups = summaryRows(rows, sort, ascending);
@@ -106,10 +228,11 @@ function initSummary() {
     table.parentElement.scrollTop = 0;
   }
   $("openSummary").onclick = () => {
+    mode.querySelector('[value="swaps"]').disabled = !Object.keys(swapIndex.sites).length;
     render();
     dialog.showModal();
     query.select();
   };
   $("closeSummary").onclick = () => dialog.close();
-  query.oninput = selectedStage.onchange = law.onchange = render;
+  query.oninput = mode.onchange = selectedStage.onchange = law.onchange = render;
 }

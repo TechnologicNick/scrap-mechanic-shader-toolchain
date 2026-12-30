@@ -142,6 +142,21 @@ function traceChoice(parent, label) {
   return select;
 }
 
+function showPremise(name) {
+  const match = diffGraph?.premises.find(row => row.names[1] === name);
+  if (!match) {
+    announce("No such operand swap in this proof.");
+    return;
+  }
+  const site = diffGraph.values.get(name)?.site;
+  if (site) {
+    jumpToWord(site.side, site.offset, false);
+    if (site.side === "rebuilt" && fxLocations.has(site.offset)) setSource(true);
+  }
+  showEvidence();
+  showTrace(match.op, "", name);
+}
+
 function showTrace(op = "", site = "", selected = "", local = null) {
   const graph = diffGraph;
   const panel = $("proofInfo");
@@ -290,7 +305,7 @@ function showTrace(op = "", site = "", selected = "", local = null) {
     list.selectedIndex = local.index;
     display();
   } else if (selected) {
-    const index = matches.findIndex(row => row.names[0] === selected);
+    const index = matches.findIndex(row => row.names[row.equality ? 1 : 0] === selected);
     if (index >= 0) {
       list.selectedIndex = index;
       display();

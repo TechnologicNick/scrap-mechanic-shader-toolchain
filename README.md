@@ -111,6 +111,8 @@ Start-Process .\build\library\index.html
 ```
 
 Open **Proof summary** to filter by module, result, stage or arithmetic rule.
+Choose **Operand swaps** to trace the most frequent arithmetic assumptions
+from their HLSL lines to the equations that require them.
 **DXBC diff** shows original and recompiled instructions, exact literal bits,
 token words, SSA expressions, reflection and bytes. Use **Trace SSA** to
 follow a proof back to individual instructions. Click an **L** number to

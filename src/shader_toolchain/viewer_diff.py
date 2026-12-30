@@ -10,6 +10,8 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import re
+from collections import Counter
 from pathlib import Path
 
 from . import dxbc
@@ -17,6 +19,48 @@ from .compare import normalized_assembly
 from .hlsl import resolve_local_includes
 from .proof.batch import Comparison, Source
 from .sbc import D3DCompiler
+
+
+_SITE = re.compile(r"^; (?:(original|rebuilt) DWORD (\d+)|join)$")
+_SWAP = re.compile(r"; symmetry of (\w+) at (v\d+), oriented by v\d+$")
+
+
+def swap_sites(item: Comparison, lines: dict[str, int]) -> list[tuple[str, int, int, str]]:
+    """Count audited scalar premises by operator and attributed source text.
+
+    Intern the text once across the library. Keep an example SSA value for
+    each group in each variant. Never transfer an original-side location
+    through the instruction alignment, which is only a display heuristic.
+    """
+    record = item.evidence.record
+    if record["status"] != "conditional":
+        return []
+    files = [source.splitlines() for source in (item.source.files or {}).values()]
+    locations = {
+        offset: files[file][line - 1].strip()
+        for offset, file, line, *_ in (item.locations or {}).get("points", [])
+    }
+    counts: Counter[tuple[str, int]] = Counter()
+    examples = {}
+    totals: Counter[str] = Counter()
+    site = -3
+    text = None
+    for row in item.evidence.smt2.splitlines():
+        if row.startswith("; ") and (match := _SITE.fullmatch(row)):
+            side = match[1]
+            site = -1 if side == "original" else -2 if side == "rebuilt" else -3
+            text = locations.get(int(match[2])) if side == "rebuilt" else None
+        elif "; symmetry of " in row and (match := _SWAP.search(row)):
+            op, value = match.groups()
+            if site == -2 and text:
+                site = lines.setdefault(text, len(lines))
+            key = op, site
+            counts[key] += 1
+            totals[op] += 1
+            examples.setdefault(key, value)
+    if totals != record["symmetry_instances"]:
+        raise ValueError("solver and viewer operand swap counts differ")
+    return [(op, index, n, examples[op, index]) for (op, index), n in counts.items()]
 
 
 def exported_source(corpus: Path, root: Path, shader: dict, row: dict) -> Source:

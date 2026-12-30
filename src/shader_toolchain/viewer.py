@@ -14,7 +14,7 @@ from .hlsl import FEATURE_MARKER, LOCAL_INCLUDE, SharedModule
 from .proof.batch import DEFAULT_WORKERS, comparisons, summarize
 from .reflect import ShaderReflector, linkage_mismatch
 from .sbc import D3DCompiler
-from .viewer_diff import diff_payload, exported_source
+from .viewer_diff import diff_payload, exported_source, swap_sites
 
 
 class _Module:
@@ -164,6 +164,8 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
     compiler = D3DCompiler()
     reflector = ShaderReflector()
     catalog, proofs = [], []
+    lines: dict[str, int] = {}
+    swaps = {}
     for name, variants in groups.items():
         module = _Module()
         shared = []
@@ -177,6 +179,8 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
             if proof["selector"] != selector:
                 raise RuntimeError("DXBC comparisons returned in the wrong order")
             proofs.append(proof)
+            if sites := swap_sites(item, lines):
+                swaps[selector[10:]] = sites
             abi = reflector.abi(bytecode, include_bindings=True)
             listing = normalized_assembly(bytecode, compiler)
             _script(data / "diff" / f"{selector[10:]}.js", "loadShaderDiff",
@@ -205,6 +209,7 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
             "name": name, "lines": list(module.lines), "code": module.code, "links": module.links(),
             "shared": shared,
         })
+    _script(data / "swaps.js", "loadShaderSwaps", {"lines": list(lines), "sites": swaps})
     _script(data / "catalog.js", "loadShaderCatalog", catalog)
     summary = summarize(proofs)
     summary["source"] = "standalone"

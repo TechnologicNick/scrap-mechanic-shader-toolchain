@@ -314,10 +314,24 @@ dialog::backdrop { background: #000a }
 #summaryTable thead th:first-child { z-index: 2 }
 #summaryTable thead th, #summaryTable thead th:first-child { background: #242c36 }
 #summaryTable [aria-sort] button { color: var(--gold) }
-#summaryTable tbody tr:first-child > * { background: #1d232c; font-weight: 650; height: 38px }
+#summaryTable:not(.swapTable) tbody tr:first-child > * { background: #1d232c; font-weight: 650; height: 38px }
 #summaryTable tbody tr:hover > * { background: #212a35 }
 #summaryTable button { padding: 4px 0; text-align: inherit; width: 100% }
 #summaryTable button:hover { text-decoration: underline; text-underline-offset: 3px }
+#summaryTable.swapTable th:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 10em }
+#summaryTable.swapTable :is(th,td):nth-child(3) { min-width: 20em; white-space: normal; text-align: left }
+.swapTable tbody :is(th,td) { vertical-align: top; line-height: 1.8 }
+.swapTable tbody td:nth-child(2) { color: var(--gold); font-family: var(--mono) }
+.swapTable td:nth-child(3) { font: 12px/1.6 var(--mono); overflow-wrap: anywhere }
+.swapTable td:nth-child(3) > a { display: block; padding-block: 4px }
+.swapTable .attributed > a { color: var(--blue) }
+.swapTable .unmapped > a { color: var(--soft); font-style: italic }
+.swapTable a:hover { text-decoration: underline; text-underline-offset: 3px }
+.swapTable [aria-expanded] { color: var(--blue) }
+.swapTable [aria-expanded]::after { content: " ▸" }
+.swapTable [aria-expanded=true]::after { content: " ▾" }
+.swapTable .examples { display: grid; max-height: 14em; overflow-y: auto; margin-block: 5px }
+.swapTable .examples a { color: var(--soft); padding: 3px 6px; background: var(--bg) }
 @media (max-width: 660px) {
   #summaryTable :is(th,td) { padding-inline: 8px }
   #summaryTable th:first-child {
@@ -325,6 +339,20 @@ dialog::backdrop { background: #000a }
   }
   #summaryStats, .summaryFoot, .summaryFilters { padding-inline: 12px }
   .summaryFilters input { flex-basis: 100% }
+  #summaryTable.swapTable, #summaryTable.swapTable :is(thead,tbody) { display: block }
+  #summaryTable.swapTable thead { position: sticky; top: 0; z-index: 1 }
+  #summaryTable.swapTable tr { display: grid; grid-template-columns: minmax(0,1fr) 3em 5.2em 6.2em }
+  #summaryTable.swapTable :is(th,td) {
+    min-width: 0; max-width: none; padding: 3px 6px; border-bottom: none; align-self: stretch;
+  }
+  #summaryTable.swapTable :is(th,td):nth-child(3) {
+    grid-row: 2; grid-column: 1 / -1; padding: 0 9px 5px; border-bottom: 1px solid var(--edge);
+  }
+  #summaryTable.swapTable tbody :is(th,td) { display: flex; align-items: center }
+  #summaryTable.swapTable tbody td:not(:nth-child(3)) { justify-content: flex-end }
+  #summaryTable.swapTable tbody td:nth-child(3) { display: block }
+  #summaryTable.swapTable th:first-child { padding-left: 9px }
+  #summaryMode { order: 1 }
 }
 #proofInfo { overflow: auto; padding: 15px 20px; color: var(--soft); min-width: 0; overflow-wrap: anywhere }
 #proofInfo strong { font-size: 15px }

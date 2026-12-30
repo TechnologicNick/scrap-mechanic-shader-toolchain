@@ -455,6 +455,10 @@ function draw() {
 }
 
 function hashState() {
+  const premise = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/premise\/(v\d+)$/i);
+  if (premise) return {
+    row: shaders.get(premise[1].toUpperCase()), tab: DIFF, mode: "asm", premise: premise[2].toLowerCase(),
+  };
   const source = location.hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/source\/(\d+)\/(\d+)$/i);
   if (source) return {
     row: shaders.get(source[1].toUpperCase()), tab: DIFF, mode: "asm",

@@ -58,7 +58,11 @@ Start-Process .\build\library\index.html
 ```
 
 1. Use **Proof summary** to group results by module. Filter by stage or
-   arithmetic rule, then click a count to see that set of shaders.
+   arithmetic rule, then click a count to see that set of shaders. Switch
+   from **Module totals** to **Operand swaps** to see where the conditional
+   proofs use each rule. Click the HLSL text to inspect an example equation
+   or the variant count to list every example. You can bookmark the
+   resulting link to an individual proof premise in this export.
 2. **DXBC diff** compares original and rebuilt programs for the active shader.
    **Compare** in the header holds a different HLSL variant for comparison.
    Try `#6499CBF6AC5FDE82/diff` on the library URL.
@@ -109,6 +113,14 @@ The optimizer can fuse several operations into one instruction and
 attribute it to a caller. Missing locations are normal for eliminated code.
 These annotations concern the recompiled shader only. They neither recover
 the original author's line numbers nor enter the solver or checker.
+
+The swap table counts the scalar equations in conditional queries. It
+groups the same operation on identical trimmed line text within a module,
+across vector lanes, unrolled iterations and variants. A single instruction
+can contribute several equations. Counts per operation are checked against
+the proof records. Premises at an original instruction, a join or a rebuilt
+instruction without a location stay separate. This ranking helps find
+shared code worth investigating. The counts do not measure error or GPU cost.
 
 ### Verify an export without FXC
 

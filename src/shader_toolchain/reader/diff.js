@@ -284,7 +284,7 @@ function showDiff() {
   $("diffBar").hidden = $("diffHead").hidden = false;
   $("trace").hidden = !diffData.query;
   prepareSource();
-  const {word, mode, expression, source} = hashState();
+  const {word, mode, expression, source, premise} = hashState();
   if (mode) $("diffMode").value = mode;
   $("ssaMode").disabled = !diffGraph?.sites.size;
   if ($("ssaMode").disabled && $("diffMode").value === "ssa") {
@@ -299,6 +299,7 @@ function showDiff() {
   if (tags.has(old)) chunk.value = old;
   renderDiff();
   if (word) jumpToWord(word.side, word.offset, false);
+  else if (premise) showPremise(premise);
   else if (source) findSource(source);
   else if (expression && $("diffMode").value === "ssa") jumpToExpression(expression, false);
 }

@@ -11,11 +11,12 @@ import z3
 
 from shader_toolchain.export import export_library
 from shader_toolchain.hlsl import SharedModule, render_factored_module, render_shared_module
+from shader_toolchain.proof.batch import Comparison, Source
 from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.reconstruct import ToolchainError
 from shader_toolchain.sbc import D3DCompiler
 from shader_toolchain.viewer import _Module, _shared_sources
-from shader_toolchain.viewer_diff import _instructions, _side
+from shader_toolchain.viewer_diff import _instructions, _side, swap_sites
 
 
 def payload(path, function):
@@ -65,11 +66,12 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
     for name in (
         "code.js", "source.js", "diff.js", "trace.js", "binary.js", "words.js", "execute.js",
         "lift.js", "check.js", "local.js",
-        "check-library.js", "summary.js", "viewer.js", "catalog.js", "viewer.css",
+        "check-library.js", "summary.js", "swaps.js", "viewer.js", "catalog.js", "viewer.css",
     ):
         assert (dest / "_reader" / name).is_file()
         assert name in (dest / "index.html").read_text(encoding="utf-8")
     rows = payload(dest / "_reader/catalog.js", "loadShaderCatalog")
+    assert payload(dest / "_reader/swaps.js", "loadShaderSwaps") == {"lines": [], "sites": {}}
     assert summary["statuses"] == {"dxbc-exact": 3}
     assert json.loads(Path(summary["report"]).read_bytes())["summary"]["unresolved"] == 0
     module = dest / "_reader/module-demo.js"
@@ -232,6 +234,29 @@ def test_multiline_constants_and_unrecognized_disassembly_layouts():
     assert side["offsets"][:2] == [0, 2]
 
 
+def test_swap_sites_count_each_equation_and_do_not_map_original_side_sites():
+    compiler = D3DCompiler()
+    lines = ["float2 main(nointerpolation float4 v:TEXCOORD):SV_Target", "{"]
+    sources = ["\n".join([*lines, f"    return {expr};", "}"]) for expr in ("v.xy*v.zw", "v.zw*v.xy")]
+    a, b = [compiler.compile(code, "main", "ps_5_0", skip_optimization=True) for code in sources]
+    evidence = verify_bytecodes(a, b)
+    assert evidence.record["symmetry_instances"] == {"mul": 2}
+    files = {"source.hlsl": sources[1]}
+    item = Comparison(Source({}, a, sources[1], files), b, evidence)
+    data = {}
+    [(op, line, count, value)] = swap_sites(item, data)
+    assert (op, line, count) == ("mul", -2, 2)
+    assert f"symmetry of mul at {value}," in evidence.smt2
+    item.locations = {"points": [[offset, 0, 3] for offset in _side(b, compiler)["offsets"]]}
+    assert swap_sites(item, data) == [("mul", 0, 2, value)]
+    assert data == {"return v.zw*v.xy;": 0}
+    evidence.smt2 = evidence.smt2.replace("; rebuilt DWORD", "; original DWORD")
+    assert swap_sites(item, data) == [("mul", -1, 2, value)]
+    evidence.record["symmetry_instances"] = {"mul": 1}
+    with pytest.raises(ValueError, match="counts differ"):
+        swap_sites(item, data)
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
 def test_reader_indexes_rebuilt_source_and_follows_only_unambiguous_shared_lines():
     reader = Path(__file__).parents[1] / "src/shader_toolchain/reader"
@@ -361,6 +386,22 @@ assert.deepEqual(result[0], {name:"main_part", total:2, proved:1, conditional:1}
 assert.equal(summaryRows(rows, "compile-error", false)[0].name, "post");
 assert.equal(summaryRows(rows, "conditional", true)[0].name, "post");
 assert.deepEqual(summaryRows([], "name", false), []);
+const selected = [
+  {id:"a",source_name:"main_part"}, {id:"b",source_name:"main_part"}, {id:"c",source_name:"main_light"},
+];
+const index = {lines:["return x * y;", "z += 1;"], sites: {
+  a:[["mul",0,3,"v21"],["add",1,1,"v40"]],
+  b:[["mul",0,2,"v2"],["mul",-1,3,"v11"]],
+  c:[["mul",0,2,"v2"]],
+}};
+const swaps = swapGroups(selected, "", "", index);
+assert.equal(swaps.groups.length, 4);
+assert.equal(swaps.groups[0].count, 5);
+assert.equal(swaps.groups[0].examples[1].value, "v2");
+assert.deepEqual([swaps.total,swaps.mapped,swaps.variants], [11,8,3]);
+assert.equal(swapGroups(selected, "symmetric-mul", "main_part", index).total, 8);
+assert.equal(swapGroups(selected, "", "x * y", index).total, 7);
+assert.equal(swapGroups(selected, "symmetric-add", "main_light", index).variants, 0);
 """
     subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
 
