@@ -67,6 +67,8 @@ class Comparison:
             (directory / "query.smt2").write_bytes(self.evidence.smt2.encode())
         if self.evidence.proof:
             (directory / "z3.proof").write_bytes(self.evidence.proof.encode())
+        if self.evidence.witness:
+            (directory / "witness.smt2").write_bytes(self.evidence.witness.encode())
 
 
 def _json(obj: object) -> bytes:

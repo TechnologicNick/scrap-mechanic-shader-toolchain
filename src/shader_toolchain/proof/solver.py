@@ -27,6 +27,7 @@ class Evidence:
     record: dict
     smt2: str = ""
     proof: str = ""
+    witness: str = ""
 
 
 @cache
@@ -133,7 +134,22 @@ def _discharge(
             "countermodel": _countermodel(solver, problem),
         })
     else:
-        record.update({"status": "unknown", "reason": solver.reason_unknown()})
+        reason = solver.reason_unknown()
+        record.update({"status": "unknown", "reason": reason})
+        if reason == "timeout":
+            from .witness import find_witness
+
+            model = find_witness(smt2, problem.goals, timeout_ms)
+            if model:
+                # Satisfying one closed instance witnesses SAT for the full
+                # query. Its failure could never establish UNSAT.
+                record.update({
+                    "status": "inconclusive", "solver_result": "sat",
+                    "general_check": reason, "countermodel": model.details,
+                    "witness_sha256": hashlib.sha256(model.smt2.encode()).hexdigest(),
+                    "reason": "A checked assignment violates an obligation in the abstraction.",
+                })
+                return Evidence(record, smt2, witness=model.smt2)
     return Evidence(record, smt2, proof)
 
 

@@ -79,6 +79,8 @@ def diff_payload(item: Comparison, compiler: D3DCompiler, original_assembly: str
         "original": _side(item.source.original, compiler, original_assembly),
         "rebuilt": _side(item.rebuilt, compiler) if item.rebuilt is not None else None,
     }
+    if item.evidence.witness:
+        data["witness"] = item.evidence.witness
     # Keep index.html fast even for a 4,500-instruction program. Load and
     # expand just the selected comparison, with no network or server.
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()

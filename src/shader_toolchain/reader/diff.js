@@ -432,6 +432,9 @@ function showEvidence() {
     }
     if (r.countermodel) {
       add("h3", "Countermodel in the abstraction");
+      if (diffData.witness) {
+        add("p", "After the general search timed out, Z3 checked a concrete assignment. The witness defines each free word and operation, keeping every assertion from the shader query. A solver should return SAT.");
+      }
       add("pre", JSON.stringify(r.countermodel, null, 2));
     }
     const goals = add("details", "");
@@ -465,6 +468,7 @@ function showEvidence() {
     add("pre", "uv run --extra cvc5 sm-shaders replay " + current.id + "-evidence.json --cvc5 --corpus output", instructions);
   }
   if (query) downloadFile("SMT-LIB", "query.smt2", query);
+  if (diffData.witness) downloadFile("Witness", "witness.smt2", diffData.witness);
   downloadFile("Result", "result.json", JSON.stringify(r, null, 2) + "\n");
   downloadFile("FXC input", "input.hlsl", input);
   downloadFile("Original", "original.dxbc", original.bytes);

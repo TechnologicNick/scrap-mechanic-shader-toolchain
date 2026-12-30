@@ -60,6 +60,53 @@ def test_one_bit_in_a_literal_is_observable_and_a_model_is_available():
     }]
 
 
+def test_closed_countermodel_after_timeout_replays_every_assertion(monkeypatch):
+    from shader_toolchain.proof import solver
+
+    class Timeout:
+        def check(self):
+            return z3.unknown
+
+        def reason_unknown(self):
+            return "timeout"
+
+    monkeypatch.setattr(solver, "_solver", lambda *args: Timeout())
+    changed = pair("return v.x * v.y;", "return v.x + v.y;", "float", ordered_only=True)
+    assert changed.record["status"] == "inconclusive"
+    assert changed.record["solver_result"] == "sat"
+    assert changed.record["general_check"] == "timeout"
+    assert "(declare-" not in changed.witness
+    assert changed.record["witness_sha256"] == hashlib.sha256(changed.witness.encode()).hexdigest()
+    assert changed.witness.split("; Is any output")[1] == changed.smt2.split("; Is any output")[1]
+    assert changed.record["countermodel"]["mismatches"][0]["goal"] == "output SV_TARGET0.x"
+    replay = z3.Solver()
+    replay.from_string(changed.witness)
+    assert replay.check() == z3.sat
+    # A finite set of equal results must never be treated as a proof.
+    identical = pair("return v.x+v.x;", "return v.x<<1;", ordered_only=True)
+    assert identical.record["status"] == "unknown"
+    assert not identical.witness and not identical.proof
+
+
+def test_closed_witness_must_respect_all_symmetry_premises():
+    from shader_toolchain.proof.witness import find_witness
+    from shader_toolchain.proof.relation import Goal
+
+    query = """(set-logic QF_UFBV)
+(define-sort W () (_ BitVec 32))
+(declare-fun f_mul (W W) W)
+(declare-const a W)
+(declare-const b W)
+(assert (= (f_mul a b) (f_mul b a)))
+(assert (or (distinct (f_mul a b) (f_mul b a)) (distinct a b)))
+(check-sat)
+"""
+    goals = [Goal("order", 0, 0), Goal("inputs", 0, 0)]
+    instance = find_witness(query, goals, 1000)
+    assert instance and [d["goal"] for d in instance.details["mismatches"]] == ["inputs"]
+    assert not find_witness(query.replace("(assert (=", "(assert (distinct"), goals, 1000)
+
+
 @pytest.mark.parametrize("op", ["min", "max", "mul", "add", "mad", "dp2"])
 def test_swapping_float_operands_requires_the_corresponding_law(op):
     expr = {
