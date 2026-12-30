@@ -616,7 +616,7 @@ CMP_CLUSTER_CULLING_PROBES = [
 ]
 
 CMP_FFT_BUTTERFLY_SHARED_PROBES = [
-    ("wave dispersion", "SM_SHADER_4CD242A532C34DE2", "water.time * sqrt", "0.5 * water.time * sqrt"),
+    ("wave dispersion", "SM_SHADER_4CD242A532C34DE2", "cb_waterParams.fTime * sqrt", "0.5 * cb_waterParams.fTime * sqrt"),
     ("inverse butterfly", "SM_SHADER_4CD242A532C34DE2",
      "? current + RotateComplex", "? current - RotateComplex"),
     ("checkerboard", "SM_SHADER_0FE22C18369CEAEF", "? -1.0 : 1.0", "? 1.0 : -1.0"),
@@ -625,7 +625,7 @@ CMP_FFT_BUTTERFLY_SHARED_PROBES = [
 
 CMP_WATER_INIT_SPECTRUM_PROBES = [
     ("wind direction", "SM_SHADER_562789B84F3EAF29",
-     "waveDirection, water.windDirection", "waveDirection, water.windDirection.yx"),
+     "waveDirection, cb_waterParams.vWindDirection", "waveDirection, cb_waterParams.vWindDirection.yx"),
     ("Gaussian phase", "SM_SHADER_562789B84F3EAF29", "float2(cosine, sine)", "float2(sine, cosine)"),
     ("second random number", "SM_SHADER_562789B84F3EAF29", "NextRandom(firstRandom)", "firstRandom"),
 ]
@@ -675,7 +675,7 @@ BLOOM_DOWNRES_PROBES = [
 
 BLOOM_FIRST_DOWNRES_PROBES = [
     ("exposure threshold", "SM_SHADER_F5958BB33C48E588",
-     "cb_bloom.fMinThreshold, hdr.glowy", "cb_bloom.fMinThreshold, 0.0"),
+     "cb_bloom.fMinThreshold, cb_hdr.fGlowy", "cb_bloom.fMinThreshold, 0.0"),
     ("lower right weight", "SM_SHADER_F5958BB33C48E588", "2.0 * ((d.weight", "1.0 * ((d.weight"),
 ]
 
@@ -717,7 +717,7 @@ COMPILING_SHADERS_PROBES = [
 ]
 
 COPY_AUTO_HDR_PROBES = [
-    ("exposure", "SM_SHADER_50AC827622E0E27D", "hdr.exponent);", "1.0);"),
+    ("exposure", "SM_SHADER_50AC827622E0E27D", "cb_hdr.fPow);", "1.0);"),
 ]
 
 COPY_BLEND_PROBES = [
@@ -874,7 +874,7 @@ SAVE_PAUSED_PROBES = [
 SSGI_PREPASS_PROBES = [
     ("cardinal samples", "SM_SHADER_A635D59286C71D59", "east + south", "east + north"),
     ("normalized depth", "SM_SHADER_A635D59286C71D59", "sqrt(normalizedDepth)", "normalizedDepth"),
-    ("skip distant surfaces", "SM_SHADER_A635D59286C71D59", "depth > hdr.maximumDepth", "false"),
+    ("skip distant surfaces", "SM_SHADER_A635D59286C71D59", "depth > cb_hdr.fMaxDepth", "false"),
 ]
 
 UPRES_CLOUDS_PROBES = [

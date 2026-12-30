@@ -1,15 +1,15 @@
 // SM_BINDINGS_BEGIN
 #include "include/water_params.hlsl"
 
-Texture2D<float> heightField : register(t0);
-RWTexture2D<float2> encodedNormals : register(u0);
+Texture2D<float> tHeight : register(t0);
+RWTexture2D<float2> tNormal : register(u0);
 // SM_BINDINGS_END
 
 static const uint wrapMask = SIZE - 1;
 
 float Height(uint2 coordinate)
 {
-    return heightField.Load(uint3(coordinate, 0));
+    return tHeight.Load(uint3(coordinate, 0));
 }
 
 [numthreads(32, 32, 1)]
@@ -37,7 +37,7 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         + (northEast - northWest);
     horizontalDerivative = horizontalDerivative + (southEast - southWest);
 
-    float derivativeScale = water.texelSize * water.waveAmplitude;
+    float derivativeScale = cb_waterParams.fTexelSize * cb_waterParams.fWaveAmplitude;
     float2 scaledDerivative = float2(
         horizontalDerivative, verticalDerivative
     ) * derivativeScale;
@@ -47,5 +47,5 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     float planarMagnitude = abs(normal.x) + abs(normal.y);
     float encodingDenominator = normal.z + planarMagnitude;
     float2 encoded = normal.xy / encodingDenominator;
-    encodedNormals[center] = encoded * 0.5 + 0.5;
+    tNormal[center] = encoded * 0.5 + 0.5;
 }

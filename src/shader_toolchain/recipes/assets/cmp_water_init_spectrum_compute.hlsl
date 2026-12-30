@@ -1,7 +1,7 @@
 // SM_BINDINGS_BEGIN
 #include "include/water_params.hlsl"
 
-RWTexture2D<float2> initialSpectrum : register(u0);
+RWTexture2D<float2> tSpectrum : register(u0);
 // SM_BINDINGS_END
 
 uint PermuteRandom(uint state)
@@ -30,22 +30,22 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     uint2 pixel = dispatchThreadId.xy;
     // Phillips spectrum for this wave vector and wind direction.
-    float windLength = water.windSpeed * water.windSpeed / water.gravity;
+    float windLength = cb_waterParams.fWindSpeed * cb_waterParams.fWindSpeed / cb_waterParams.fGravity;
     // Phillips spectrum for this wave vector and wind direction.
     float windLengthSquared = windLength * windLength;
 
-    float2 waveVector = (float2(pixel) - SIZE * 0.5) * water.tauDivPatchSize;
+    float2 waveVector = (float2(pixel) - SIZE * 0.5) * cb_waterParams.fTauDivPatchSize;
     float waveNumberSquared = dot(waveVector, waveVector);
     float spectrum = exp2(
         1.44269502 * (-1.0 / (windLengthSquared * waveNumberSquared))
     );
-    spectrum = water.waveAmplitude * spectrum;
+    spectrum = cb_waterParams.fWaveAmplitude * spectrum;
     spectrum = spectrum / (waveNumberSquared * waveNumberSquared);
 
     float reciprocalWaveNumber = rsqrt(waveNumberSquared);
     float waveNumber = sqrt(waveNumberSquared);
     float2 waveDirection = reciprocalWaveNumber * waveVector;
-    float directionalAlignment = dot(waveDirection, water.windDirection);
+    float directionalAlignment = dot(waveDirection, cb_waterParams.vWindDirection);
     directionalAlignment = directionalAlignment * directionalAlignment;
     spectrum = spectrum * directionalAlignment;
     spectrum = waveNumber >= 1.0e-6 ? spectrum : 0.0;
@@ -64,6 +64,6 @@ void mainCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     sincos(angle, sine, cosine);
 
     float amplitude = sqrt(spectrum);
-    initialSpectrum[pixel] = float2(cosine, sine)
+    tSpectrum[pixel] = float2(cosine, sine)
         * gaussianRadius * amplitude;
 }

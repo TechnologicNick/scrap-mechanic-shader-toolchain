@@ -3,11 +3,11 @@
 #include "include/water_params.hlsl"
 #endif
 
-Texture2D<float2> inputSpectrum : register(t0);
+Texture2D<float2> tInput : register(t0);
 #if HORIZONTAL
-RWTexture2D<float2> transformedSpectrum : register(u0);
+RWTexture2D<float2> tOutput : register(u0);
 #else
-RWTexture2D<float> heightField : register(u0);
+RWTexture2D<float> tHeight : register(u0);
 #endif
 // SM_BINDINGS_END
 
@@ -26,11 +26,11 @@ float2 EvolveSpectrum(uint2 pixel)
     // Bit-reverse both axes here so the column pass can read in order.
     uint2 reversed = reversebits(pixel) >> (32 - STAGES);
     uint2 negative = (SIZE - reversed) & (SIZE - 1);
-    float2 positiveSpectrum = inputSpectrum.Load(uint3(reversed, 0));
-    float2 negativeSpectrum = inputSpectrum.Load(uint3(negative, 0));
+    float2 positiveSpectrum = tInput.Load(uint3(reversed, 0));
+    float2 negativeSpectrum = tInput.Load(uint3(negative, 0));
 
-    float2 waveVector = (float2(pixel) - SIZE * 0.5) * water.tauDivPatchSize;
-    float phase = water.time * sqrt(water.gravity * length(waveVector));
+    float2 waveVector = (float2(pixel) - SIZE * 0.5) * cb_waterParams.fTauDivPatchSize;
+    float phase = cb_waterParams.fTime * sqrt(cb_waterParams.fGravity * length(waveVector));
     float sine, cosine;
     sincos(phase, sine, cosine);
     return RotateComplex(positiveSpectrum, sine, cosine)
@@ -75,11 +75,11 @@ void mainCS(uint3 thread : SV_DispatchThreadID)
 {
 #if HORIZONTAL
     float2 spectrum = EvolveSpectrum(thread.xy);
-    transformedSpectrum[thread.xy] = InverseTransform(thread.x, spectrum);
+    tOutput[thread.xy] = InverseTransform(thread.x, spectrum);
 #else
-    float2 spectrum = inputSpectrum.Load(uint3(thread.yx, 0));
+    float2 spectrum = tInput.Load(uint3(thread.yx, 0));
     float2 wave = InverseTransform(thread.x, spectrum);
     float checkerboard = ((thread.x ^ thread.y) & 1) ? -1.0 : 1.0;
-    heightField[thread.yx] = checkerboard * wave.x * (1.0 / SIZE);
+    tHeight[thread.yx] = checkerboard * wave.x * (1.0 / SIZE);
 #endif
 }

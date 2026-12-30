@@ -17,6 +17,8 @@ from .abi_names import ReflectedNames
 from .common import asset, emit_validated_module, ensure_asset_include, ensure_recovered_cbuffer_include
 from .fullscreen import FullscreenPass
 
+_REFLECTED = {"perframe_abi.hlsl": "CB_PERFRAME", "auto_hdr_abi.hlsl": "cb_hdr_settings"}
+
 
 def _stage_includes(
     staging: Path, name: str, source: str, names: ReflectedNames | None = None,
@@ -30,8 +32,8 @@ def _stage_includes(
             if filename in copied:
                 continue
             copied.add(filename)
-            if filename == "perframe_abi.hlsl":
-                ensure_recovered_cbuffer_include(staging, name, "CB_PERFRAME", filename, names)
+            if filename in _REFLECTED:
+                ensure_recovered_cbuffer_include(staging, name, _REFLECTED[filename], filename, names)
             else:
                 ensure_asset_include(staging, filename)
                 pending.append(asset(filename))

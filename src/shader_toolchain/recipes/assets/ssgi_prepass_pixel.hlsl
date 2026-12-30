@@ -1,7 +1,7 @@
 // SM_BINDINGS_BEGIN
 #include "include/projection_abi.hlsl"
 #include "include/perframe_abi.hlsl"
-#include "include/hdr_abi.hlsl"
+#include "include/auto_hdr_abi.hlsl"
 
 SamplerState PointClampClamp : register(s1);
 Texture2D<float3> tColor : register(t0);
@@ -38,16 +38,16 @@ float2 mainPS(
 ) : SV_Target0
 {
     float depth = tHzb.SampleLevel(PointClampClamp, uv, 0.0).r;
-    if (depth > hdr.maximumDepth)
+    if (depth > cb_hdr.fMaxDepth)
     {
         // Beyond the depth range, pack zero luminance with neutral chroma.
         return float2(EncodeCascadeIndirect(0.0), 1.0);
     }
 
     IndirectWeights weights;
-    weights.glowScale = saturate(0.5 * hdr.hdrSignal) * 64.0 + 32.0;
-    weights.chromaRange = hdr.hdrSignal * 1.5 + 0.5;
-    weights.maximum = (cb_fTodFactor + cb_fTodFactor) * hdr.hdrSignal + 4.5;
+    weights.glowScale = saturate(0.5 * cb_hdr.fHDRSignal) * 64.0 + 32.0;
+    weights.chromaRange = cb_hdr.fHDRSignal * 1.5 + 0.5;
+    weights.maximum = (cb_fTodFactor + cb_fTodFactor) * cb_hdr.fHDRSignal + 4.5;
     weights.minimum = cb_fTodFactor * 0.5 + 0.5;
 
     float2 pixel = cb_vDownScaleing * cb_vPixelSizeMipUp;
@@ -56,6 +56,6 @@ float2 mainPS(
     float3 east = WeightedColor(uv + pixel * float2(2, 0), weights);
     float3 south = WeightedColor(uv + pixel * float2(0, 2), weights);
     float3 indirectColor = (north + west + east + south) * 0.25;
-    float normalizedDepth = saturate((depth - 0.1) / (hdr.maximumDepth - 0.1));
+    float normalizedDepth = saturate((depth - 0.1) / (cb_hdr.fMaxDepth - 0.1));
     return float2(EncodeCascadeIndirect(indirectColor), sqrt(normalizedDepth));
 }

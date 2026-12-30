@@ -16,6 +16,6 @@ def apply_cmp_fft_butterfly_shared_recipe(
 ) -> dict[str, Any] | None:
     return apply_compute_recipe(
         staging, records, blobs, compiler, name="cmp_fft_butterfly_shared",
-        includes=("water_params",),
+        recovered=(("CB_WATER_PARAMS", "water_params"),),
         dispatch=ComputePass("ocean", size=(256, 256), constants={1: "random"}),
     )

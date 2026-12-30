@@ -1,13 +1,13 @@
 // SM_BINDINGS_BEGIN
 #include "include/projection_abi.hlsl"
 #include "include/perframe_abi.hlsl"
-#include "include/hdr_abi.hlsl"
+#include "include/auto_hdr_abi.hlsl"
 
-SamplerState PointClamp : register(s1);
-SamplerState LinearClamp : register(s6);
-Texture2D<float3> colorTexture : register(t0);
-Texture2D<float> glowTexture : register(t1);
-Texture2D<float> hierarchicalDepth : register(t2);
+SamplerState PointClampClamp : register(s1);
+SamplerState LinearClampClamp : register(s6);
+Texture2D<float3> tColor : register(t0);
+Texture2D<float> tGlow : register(t1);
+Texture2D<float> tHzb : register(t2);
 // SM_BINDINGS_END
 
 struct BloomSample
@@ -27,8 +27,8 @@ BloomSample SampleBloom(
     uv = min(cb_vUvLimitMipUp, uv);
 
     BloomSample sample;
-    float glow = glowTexture.SampleLevel(LinearClamp, uv, 0);
-    sample.color = DecodeHdrColor(colorTexture.SampleLevel(LinearClamp, uv, 0));
+    float glow = tGlow.SampleLevel(LinearClampClamp, uv, 0);
+    sample.color = DecodeHdrColor(tColor.SampleLevel(LinearClampClamp, uv, 0));
 
     float linearGlow = min(1.0, 2.00803 * glow);
     float curvedGlow = saturate(2.00803 * (glow - 0.5));
@@ -69,14 +69,14 @@ float3 BloomQuad(float2 uv, float2 pixel, float distanceScale, float threshold, 
 
 float3 mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
 {
-    float depth = hierarchicalDepth.SampleLevel(PointClamp, uv, 3);
+    float depth = tHzb.SampleLevel(PointClampClamp, uv, 3);
     float distance = saturate(cb_bloom.fDistanceRcp * depth);
     distance *= distance;
     distance *= distance;
 
     float glowRange = cb_bloom.fFarGlow - cb_bloom.fBaseGlow;
     float distanceScale = cb_bloom.fBaseGlow + glowRange * distance;
-    float threshold = lerp(cb_bloom.fMaxThreshold, cb_bloom.fMinThreshold, hdr.glowy);
+    float threshold = lerp(cb_bloom.fMaxThreshold, cb_bloom.fMinThreshold, cb_hdr.fGlowy);
     float inverseThreshold = rcp(threshold);
     float2 pixel = cb_vPixelSizeMipUp * cb_vDownScaleing;
     float2 nw = uv - pixel;

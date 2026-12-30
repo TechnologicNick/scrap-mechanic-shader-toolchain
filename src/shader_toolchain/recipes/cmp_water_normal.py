@@ -17,6 +17,6 @@ def apply_cmp_water_normal_recipe(
     return apply_compute_recipe(
         staging, records, blobs, compiler, name="cmp_water_normal",
         kernel="cmp_water_normal_compute",
-        includes=("water_params",),
+        recovered=(("CB_WATER_PARAMS", "water_params"),),
         dispatch=ComputePass("ocean", size=(256, 256), constants={1: "random"}),
     )
