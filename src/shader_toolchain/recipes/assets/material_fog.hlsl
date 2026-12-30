@@ -1,15 +1,16 @@
 #if (VERTEX_SHADER && TRANSFER_FOG_COLOR) || PS_LIGHT_MAP || VS_SHADOWS || SM_COMPOSITION
-float FogRamp(float coordinate, float start, float inverseRange, float falloff)
-{
-    float t = saturate((coordinate - start) * inverseRange);
-    return 1.0 - pow(1.0 - t, falloff);
-}
-
 float4 LayerFog(float height, float viewDistance, uint layer)
 {
-    float vertical = FogRamp(height, cb_fogs[layer].cb_fVerticalFogStart,
-        cb_fogs[layer].cb_fVerticalFogInvRange,
-        max(0.01, cb_fogs[layer].cb_fVerticalFogFalloff));
+    float horizontal = saturate((viewDistance - cb_fogs[layer].cb_fFogStart)
+        * cb_fogs[layer].cb_fFogInvRange);
+    horizontal = 1.0 - pow(1.0 - horizontal, max(0.0001, cb_fogs[layer].cb_fFogFalloff));
+    float4 distanceFog = lerp(cb_fogs[layer].cb_vFogStartColor,
+        cb_fogs[layer].cb_vFogEndColor, horizontal);
+    float distanceWeight = distanceFog.a * saturate(viewDistance * cb_fogs[layer].cb_fFogInvFade);
+
+    float vertical = saturate((height - cb_fogs[layer].cb_fVerticalFogStart)
+        * cb_fogs[layer].cb_fVerticalFogInvRange);
+    vertical = 1.0 - pow(1.0 - vertical, max(0.01, cb_fogs[layer].cb_fVerticalFogFalloff));
 #if !SM_PARTICLES && !SM_COMPOSITION
     vertical = saturate(vertical);
 #endif
@@ -17,12 +18,6 @@ float4 LayerFog(float height, float viewDistance, uint layer)
         cb_fogs[layer].cb_vVerticalFogEndColor, vertical);
     float fade = 1.0 - saturate(viewDistance * cb_fogs[layer].cb_fVerticalFogInvFade);
     float heightWeight = heightFog.a * (1.0 - fade * fade);
-
-    float horizontal = FogRamp(viewDistance, cb_fogs[layer].cb_fFogStart,
-        cb_fogs[layer].cb_fFogInvRange, max(0.0001, cb_fogs[layer].cb_fFogFalloff));
-    float4 distanceFog = lerp(cb_fogs[layer].cb_vFogStartColor,
-        cb_fogs[layer].cb_vFogEndColor, horizontal);
-    float distanceWeight = distanceFog.a * saturate(viewDistance * cb_fogs[layer].cb_fFogInvFade);
     return float4(lerp(distanceFog.rgb, heightFog.rgb, heightWeight),
                   lerp(heightWeight, distanceWeight, horizontal));
 }
