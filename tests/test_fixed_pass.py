@@ -64,7 +64,7 @@ def test_downsample_and_two_blur_axes_share_one_texture_and_use_distinct_sampler
         assert ("GaussianBlur(" in body) == (not linear)
         assert ("LinearClampClamp" in bindings) == linear
         assert ("PointClampClamp" in bindings) != linear
-        assert bindings.count("inputColor") == 1
+        assert bindings.count("Texture2D<float4> tColor0 : register(t0);") == 1
         assert [s["slot"] for s in draw["samplers"]] == [6 if linear else 1]
     shared = (tmp_path / "semantic/post_downsample.hlsl").read_text()
     assert shared.count("gaussian_blur.hlsl") == 1

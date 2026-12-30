@@ -17,6 +17,7 @@ def run_failure(
     tmp_path: Path, stage: str, original: str, mutation: str, *args: str,
     width: int = 3, height: int = 3, cases: int = 7,
 ) -> dict:
+    assert mutation != original, "The mutation did not match the shader source"
     compiler = D3DCompiler()
     profile = {"vertex": "vs_5_0", "pixel": "ps_5_0", "compute": "cs_5_0"}[stage]
     left, right = tmp_path / "left.dxbc", tmp_path / "right.dxbc"
@@ -192,7 +193,7 @@ void main(uint id : SV_VertexID, out float4 clip : SV_Position, out float2 uv : 
     vertex.write_bytes(D3DCompiler().compile(source, "main", "vs_5_0"))
     shader = asset("copy_depth_rect_to_color_pixel.hlsl").replace("mainPS(", "main(")
     result = run_failure(
-        tmp_path, "pixel", shader, shader.replace(f"rectangle.{field}", f"rectangle.{splat}"),
+        tmp_path, "pixel", shader, shader.replace(f"cb_rect.{field}", f"cb_rect.{splat}"),
         "--vertex", str(vertex), "--constant-buffers", "0:rect", "--output-components", "1",
         width=19, height=13, cases=24,
     )
