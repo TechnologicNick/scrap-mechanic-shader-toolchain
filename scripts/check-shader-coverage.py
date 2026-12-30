@@ -460,7 +460,7 @@ INDIRECT_CASCADE_UPSCALE_PROBES = [
     ("orthographic camera", "SM_SHADER_82A38AB752D78705",
      "corner + cb_vViewTranslate", "corner * depth"),
     ("sun transmission", "SM_SHADER_97AC5238AC557F4B", "transmission > 0.01", "false"),
-    ("ambient darkening", "SM_SHADER_8DB800FDAF044353", "1.0 - min(visibility, transmission)", "0.0"),
+    ("ambient darkening", "SM_SHADER_8DB800FDAF044353", "1.0 - min(transmission, visibility)", "0.0"),
     ("high history weight", "SM_SHADER_D9CED0CFB06036DC", "response = 0.65", "response = 0.25"),
     ("material response", "SM_SHADER_4FE7963822CE960E", "1.0 - material.y", "material.y"),
     ("far plane", "SM_SHADER_6A5AFFB8351560F5", "cb_vNearFarViewCorner.y - 1.0", "999.0"),

@@ -42,10 +42,12 @@ float3 ResolveIndirect(float3 current, float3 previous, float edge, float depth,
     float maximum = lerp(farWeight, 0.7, edgePower);
     float response = lerp(minimum, maximum, cb_fFrameRateScale);
 
-    float difference = dot(previous, 1.0) - dot(current, 1.0);
+    float currentSum = dot(current, 1.0);
+    float previousSum = dot(previous, 1.0);
+    float difference = previousSum - currentSum;
     float error = abs(difference) / (edge * 0.467 + 0.333);
     float agreement = (1.0 - min(1.0, error * error)) * float(stability != 0.0);
-    float weight = agreement * (response * motionWeight);
+    float weight = (response * motionWeight) * agreement;
     weight *= lerp(0.125, 1.0, stability);
     return lerp(current, previous, weight * depthWeight);
 }
@@ -129,7 +131,7 @@ void ResolveHistory(float2 uv, float3 view, float3 world, inout UpscaledLight li
 #else
         float shadowWeight = (reproject ? motionWeight * 0.5 : 0.5) * stabilityWeight;
 #endif
-        shadowWeight *= min(nearWeight, depthWeight);
+        shadowWeight *= min(depthWeight, nearWeight);
         light.shadows = lerp(light.shadows, previousShadows, shadowWeight);
 #endif
 #if PS_INDIRECT

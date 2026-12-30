@@ -107,7 +107,7 @@ def test_cross_filter_and_shadow_policies(variants):
             assert "tAoDepth.Gather" in source
             assert "cb_settings.vInvScale" in source
         if cascade and "PS_SSS" in flags:
-            assert "min(light.cascade, light.shadows.x)" in source
+            assert "min(light.shadows.x, light.cascade)" in source
             assert ("light.indirectAo.w -=" in source) == ("PS_AO" in flags)
 
 

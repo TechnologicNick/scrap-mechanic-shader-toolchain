@@ -120,7 +120,7 @@ float FilterCascade(float3 coordinate, uint layer, float cameraFade)
 {
     float bias = (2.0 * float(layer) + 1.0) * cameraFade;
     float reference = coordinate.z + bias * 0.00006;
-    float2 texel = coordinate.xy * cb_vCascadeSize + 0.5;
+    float2 texel = cb_vCascadeSize * coordinate.xy + 0.5;
     float2 base = floor(texel);
     float3 uv = float3(base * cb_vCascadePixelSize, layer);
 #if PS_SHADER_QUALITY_LOW

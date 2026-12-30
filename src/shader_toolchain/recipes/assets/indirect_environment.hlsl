@@ -13,7 +13,7 @@ ProbeLighting ReadSurfaceProbes(IndirectSurface surface, float2 material)
 #endif
         float3 ray = normalize(mul((float3x3)viewToWorld, reflection));
         float3 normal = mul((float3x3)viewToWorld, surface.normal);
-        float roughness = max((1.0 - material.x) * 0.25, 1.0 - material.y);
+        float roughness = max(1.0 - material.y, (1.0 - material.x) * 0.25);
         probes = GatherClusterProbes(surface.cluster, world, ray, roughness, normal);
     }
     return probes;

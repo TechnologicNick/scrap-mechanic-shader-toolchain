@@ -15,7 +15,7 @@ typedef float4 ScreenShadows;
 float IndirectShininess(float2 material)
 {
     float gloss = 1.0 - pow(abs(1.0 - material.y), 0.75);
-    float reflectivity = saturate((material.x * gloss) * 3.6);
+    float reflectivity = saturate((gloss * material.x) * 3.6);
     return min(1.0, max(0.0, reflectivity - 0.15) * (1.0 / 0.7));
 }
 

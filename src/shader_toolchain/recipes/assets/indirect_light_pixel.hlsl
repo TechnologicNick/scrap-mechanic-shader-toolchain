@@ -22,7 +22,7 @@ IndirectLight mainPS(float4 position : SV_Position0, float2 uv : UV0, float2 scr
     // Mip 1 stores the half-resolution depth. Address the associated
     // full-resolution normal, material and diffuse texels at even pixels.
     float2 scaledUv = screenUv * cb_settings.vRenderScale;
-    float2 halfPixel = float2(uint2(float2(cb_settings.vuSize) * scaledUv));
+    float2 halfPixel = float2(uint2(scaledUv * float2(cb_settings.vuSize)));
     uint2 pixel = uint2(halfPixel + halfPixel);
     float depth = tHzb.Load(int3(pixel >> 1, 1));
     if (depth >= cb_vNearFarViewCorner.y - 1.0)

@@ -73,7 +73,7 @@ UpscaledLight UpscaleLighting(uint2 pixel, float2 screenUv, float2 uv, float dep
 #if PS_AO
     float amount = (saturate((shadowDepth - 4.0) * 0.001) * 0.25 + 0.075) * 0.5;
     float influence = (1.0 - visibility) * amount + amount;
-    light.indirectAo.w -= (1.0 - min(visibility, transmission)) * influence;
+    light.indirectAo.w -= (1.0 - min(transmission, visibility)) * influence;
 #endif
 #else
     if (dot(normal, cb_vDirectionalLightDirectionView) < 0.33)
@@ -86,7 +86,7 @@ UpscaledLight UpscaleLighting(uint2 pixel, float2 screenUv, float2 uv, float dep
     ResolveHistory(uv, view, world, light);
 #endif
 #if PS_CASCADE && PS_SSS
-    light.cascade = min(light.cascade, light.shadows.x);
+    light.cascade = min(light.shadows.x, light.cascade);
 #endif
     return light;
 }

@@ -3,6 +3,7 @@ struct Footprint
 {
     float depth;
     float variance;
+    float invVariance;
     float exponent;
     float edge;
 };
@@ -19,7 +20,7 @@ uint CrossRadius(float depth, float edge)
     bool highResolution = cb_f720To4K > 0.0;
     uint period = uint(edge * -2.0 + 3.0);
     float phase = float(cb_uFrameCount % period);
-    float jitter = phase * (1.0 - saturate(depth * 0.25)) * cb_fFrameRateScale;
+    float jitter = (1.0 - saturate(depth * 0.25)) * phase * cb_fFrameRateScale;
     uint stride = uint(jitter * float(highResolution) + (highResolution ? 2.0 : 1.0));
     float flatness = (1.0 - edge) * (1.0 - edge);
     float scale = (flatness * flatness * cb_f720To4K) * 4.0 + 1.0;
@@ -59,7 +60,7 @@ void AccumulateTap(int2 pixel, float bias, Footprint filter,
         }
         else
         {
-            float gaussian = exp(-dot(error, 0.25) * rcp(filter.variance));
+            float gaussian = exp(-dot(error, 0.25) * filter.invVariance);
             float adjusted = lerp(gaussian, bias, filter.edge);
             float4 overlap = max(0.0, 1.0 - error / filter.variance);
             float coverage = pow(dot(overlap, 0.25), filter.exponent);
@@ -80,8 +81,10 @@ void FilterCross(uint2 pixel, float depth, inout UpscaledLight result)
     Footprint filter;
     filter.depth = depth;
     filter.edge = IndirectShininess(tMaterial.Load(int3(pixel, 0)).xy);
-    float threshold = clamp((depth * depth) * (cb_f720To4K * -0.02 + 0.03), 0.01, 0.5);
+    float tolerance = cb_f720To4K * -0.02 + 0.03;
+    float threshold = clamp((depth * depth) * tolerance, 0.01, 0.5);
     filter.variance = threshold * threshold;
+    filter.invVariance = rcp(filter.variance);
     filter.exponent = cb_f720To4K * 8.0 + 4.0;
     int radius = int(CrossRadius(depth, filter.edge));
     int2 center = int2(pixel);
