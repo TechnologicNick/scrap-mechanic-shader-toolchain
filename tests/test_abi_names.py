@@ -55,6 +55,14 @@ def test_missing_or_ambiguous_names_leave_anonymous_types_intact():
     assert names.buffer(data) == data.replace(" : packoffset(c0)", "")
 
 
+def test_implicit_material_slots_still_recover_types_and_layout(tmp_path):
+    names = ReflectedNames(records={("P", "x"): "Surface"})
+    header = "cbuffer P\n{\n  struct { float4 a; } x : packoffset(c0);\n}"
+    recovered = share_binding_layouts(tmp_path, header, names)
+    assert "struct Surface" in recovered and "Surface x;" in recovered
+    assert "register(" not in recovered and "packoffset" not in recovered
+
+
 def test_restore_automatic_packing_only_after_an_exact_fxc_probe():
     fields = "float4 a : packoffset(c0); float scale : packoffset(c1);"
     source = "cbuffer P : register(b3) { " + fields + " }"

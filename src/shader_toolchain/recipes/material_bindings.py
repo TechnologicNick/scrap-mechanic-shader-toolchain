@@ -21,7 +21,7 @@ from .abi_names import ReflectedNames
 from .common import asset, ensure_asset_include, write_recovered_cbuffer
 
 _DECLARATION = re.compile(
-    r"^(?:cbuffer\s+(\w+)\s*:\s*register\(b(\d+)\)\s*\{.*?^\}"
+    r"^(?:cbuffer\s+(\w+)(?:\s*:\s*register\(b(\d+)\))?\s*\{.*?^\}"
     r"|(?:Sampler\w*|Texture\w*|StructuredBuffer)(?:<\w+>)?\s+(\w+)"
     r"\s*:\s*register\(([st])(\d+)\);)",
     re.MULTILINE | re.DOTALL,
@@ -108,6 +108,10 @@ def stage_bindings(
             buffer, slot, resource, kind, index = match.groups()
             declaration = match[0]
             if buffer:
+                # Only the merged header may omit b0..b2. The individual
+                # lifts must still tell us how FXC allocated each slot.
+                if slot is None:
+                    raise ValueError(f"missing binding slot for {buffer}")
                 name, kind, index = buffer, "b", int(slot)
                 if index < 3:
                     guard = _layout_guard(name, declaration)
