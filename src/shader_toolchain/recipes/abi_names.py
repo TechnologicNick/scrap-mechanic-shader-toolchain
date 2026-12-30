@@ -25,10 +25,12 @@ _INLINE = re.compile(r"^([ \t]*)struct\s*\{([^{}]*)}\s+(\w+)", re.MULTILINE)
 class ReflectedNames:
     records: dict[tuple[str, str], str] = field(default_factory=dict)
     samplers: set[tuple[str, int]] = field(default_factory=set)
+    buffers: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
-    def collect(self, listing: str) -> None:
+    def collect(self, listing: str) -> tuple[str, ...]:
         buffer = ""
         stack = []
+        order = []
         for line in listing.splitlines():
             if not line.startswith("//"):
                 if line.strip():
@@ -36,6 +38,7 @@ class ReflectedNames:
                 continue
             if match := _BUFFER.match(line):
                 buffer = match[1]
+                order.append(buffer)
                 stack.clear()
             elif match := _SAMPLER.match(line):
                 self.samplers.add((match[1], int(match[2])))
@@ -51,13 +54,16 @@ class ReflectedNames:
             elif line == "// }":
                 buffer = ""
                 stack.clear()
+        return tuple(order)
 
     @classmethod
     def read(cls, records: list[dict], blobs: list[bytes], compiler: D3DCompiler) -> ReflectedNames:
         result = cls()
         for shader in records:
             listing = compiler.to_assembly(blobs[shader["bundle_index"]])
-            result.collect(listing.decode("utf-8", errors="replace"))
+            order = result.collect(listing.decode("utf-8", errors="replace"))
+            if "selector" in shader:
+                result.buffers[shader["selector"]] = order
         return result
 
     def buffer(self, declaration: str) -> str:

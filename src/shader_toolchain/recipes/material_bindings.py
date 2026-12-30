@@ -59,8 +59,44 @@ def _layout_guard(name: str, declaration: str) -> str:
     return ""
 
 
-def stage_bindings(sources: Iterable[str]) -> str:
-    """Merge identical declarations, preserving every observed b0..b2 order."""
+def _buffer_groups(
+    names: list[str], implicit: dict[str, set[str]],
+    layouts: list[tuple[tuple[str, ...], list[str]]],
+) -> list[tuple[str, ...]]:
+    """Reconstruct declaration order from partial RDEF lists.
+
+    The resource binding table is sorted by register. RDEF's *definitions*
+    instead preserve the source order, which also affects FXC's ordering
+    of products of two constants. Every permutation can omit different
+    buffers, so use a partial order rather than picking a representative.
+    """
+    projection, frame = "CB_PROJECTION", "CB_PERFRAME"
+    views = {
+        (order.index(projection) < order.index(frame), "PS_PERM_TRANSPARANT_BEHIND" in flags)
+        for order, flags in layouts if projection in order and frame in order
+    }
+    # The transparent-behind pass includes the two camera headers in the
+    # opposite order. Keep the pair adjacent only where both orders occur.
+    pair = views == {(True, True), (False, False)}
+    groups = {
+        name: (projection, frame) if pair and name in (projection, frame) else (name,)
+        for name in names
+    }
+    order = TopologicalSorter()
+    for name in names:
+        order.add(groups[name], *(groups[p] for p in sorted(implicit.get(name, ()))))
+    for layout in sorted({layout for layout, _ in layouts}):
+        chain = [groups[name] for name in layout if name in groups]
+        for before, after in zip(chain, chain[1:]):
+            if before != after:
+                order.add(after, before)
+    return list(order.static_order())
+
+
+def stage_bindings(
+    sources: Iterable[str], *, layouts: list[tuple[tuple[str, ...], list[str]]] | None = None,
+) -> str:
+    """Merge declarations while preserving slot assignments and RDEF order."""
     bodies: dict[tuple[str, str], str] = {}
     locations: dict[str, tuple[str, int]] = {}
     predecessors: dict[str, set[str]] = defaultdict(set)
@@ -100,20 +136,9 @@ def stage_bindings(sources: Iterable[str]) -> str:
             locations[name] = "b", slot
             bodies.update(declarations)
 
-    order = TopologicalSorter()
-    for name in sorted(predecessors):
-        order.add(name, *sorted(predecessors[name]))
-    dynamic = list(order.static_order())
-
-    def position(key: tuple[str, str]) -> tuple[str, int, str, str]:
-        name, guard = key
-        kind, slot = locations[name]
-        if slot == -1:
-            slot = dynamic.index(name) - len(dynamic)
-        return kind, slot, name, guard
-
-    lines = []
-    for name, guard in sorted(bodies, key=position):
+    declarations = defaultdict(list)
+    for name, guard in sorted(bodies, key=lambda key: (locations[key[0]], key)):
+        lines = declarations[name]
         if guard:
             lines.append(f"#if {guard}")
         lines.append(bodies[name, guard])
@@ -121,10 +146,27 @@ def stage_bindings(sources: Iterable[str]) -> str:
             lines.append("#endif")
         if locations[name][0] == "b":
             lines.append("")
+    lines = []
+    buffers = [name for name in declarations if locations[name][0] == "b"]
+    implicit = {name: predecessors[name] for name in buffers if locations[name][1] == -1}
+    for group in _buffer_groups(buffers, implicit, layouts or []):
+        if len(group) == 1:
+            lines.extend(declarations[group[0]])
+        else:
+            projection, frame = (declarations[name] for name in group)
+            lines.extend([
+                "#if PS_PERM_TRANSPARANT_BEHIND",
+                *projection, *frame, "#else", *frame, *projection, "#endif", "",
+            ])
+    for name, block in declarations.items():
+        if locations[name][0] != "b":
+            lines.extend(block)
     return "\n".join(lines).strip()
 
 
-def material_bindings(raw_module: str, definitions: dict[str, list[str]]) -> str:
+def material_bindings(
+    raw_module: str, definitions: dict[str, list[str]], names: ReflectedNames | None = None,
+) -> str:
     """Use only the ABI from the mechanical lift. No executable lines survive."""
     variants = module_variants(raw_module, definitions)
     lines = [
@@ -132,9 +174,9 @@ def material_bindings(raw_module: str, definitions: dict[str, list[str]]) -> str
         "// Recovered layouts. FXC assigns unbound material slots in declaration order.",
     ]
     for stage in ("VERTEX_SHADER", "PIXEL_SHADER"):
-        declarations = stage_bindings(
-            variants[key] for key, flags in definitions.items() if stage in flags
-        )
+        keys = [key for key, flags in definitions.items() if stage in flags]
+        layouts = [(names.buffers.get(key, ()), definitions[key]) for key in keys] if names else []
+        declarations = stage_bindings((variants[key] for key in keys), layouts=layouts)
         if declarations:
             lines.extend([f"#if {stage}", declarations, "#endif"])
     lines.append(BINDINGS_END)
@@ -176,7 +218,7 @@ def feature_header(
     root.mkdir(parents=True, exist_ok=True)
     raw = (staging / "hlsl" / f"{source_name}.hlsl").read_text(encoding="utf-8")
     header = f"{source_name}_bindings.hlsl"
-    declarations = material_bindings(raw, definitions)
+    declarations = material_bindings(raw, definitions, names)
     (root / header).write_text(
         share_binding_layouts(staging, declarations, names), encoding="utf-8", newline="\n"
     )

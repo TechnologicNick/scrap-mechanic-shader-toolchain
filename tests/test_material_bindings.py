@@ -10,6 +10,7 @@ from shader_toolchain.hlsl import (
     resolve_local_includes,
 )
 from shader_toolchain.materialize import materialize_semantic_variant
+from shader_toolchain.recipes.abi_names import ReflectedNames
 from shader_toolchain.recipes.common import asset, ensure_recovered_cbuffer_include
 from shader_toolchain.recipes.material_bindings import (
     material_bindings,
@@ -17,6 +18,7 @@ from shader_toolchain.recipes.material_bindings import (
     stage_bindings,
 )
 from shader_toolchain.reconstruct import ToolchainError
+from shader_toolchain.sbc import D3DCompiler
 
 
 def _buffer(name, slot):
@@ -51,6 +53,35 @@ def test_stable_material_slots_keep_their_gaps() -> None:
     assert _buffer("Chunk", 2).strip() in header
     assert _buffer("Adjacency", 1).strip() in header
     assert header == stage_bindings(reversed(sources))
+
+
+def test_reflected_partial_orders_reproduce_fxc_constant_operands_and_rdef():
+    compiler = D3DCompiler()
+    a = "cbuffer Time : register(b12)\n{\n  float time;\n}\n"
+    b = "cbuffer Scroll : register(b0)\n{\n  float2 speed;\n}\n"
+    body = "float2 main() : SV_Target { return frac(speed * time); }"
+    original = compiler.compile(a + b + body, "main", "ps_5_0", release=True)
+    row = {"selector": "variant", "bundle_index": 0}
+    names = ReflectedNames.read([row], [original], compiler)
+    assert names.buffers["variant"] == ("Time", "Scroll")
+    header = stage_bindings([b + a], layouts=[(names.buffers["variant"], [])])
+    assert header.index("cbuffer Time") < header.index("cbuffer Scroll")
+    assert compiler.compile(header + "\n" + body, "main", "ps_5_0", release=True) == original
+
+
+def test_infer_camera_header_order_in_each_pass_without_a_selector():
+    a, b = "CB_PROJECTION", "CB_PERFRAME"
+    behind = "PS_PERM_TRANSPARANT_BEHIND"
+    sources = [_buffer(a, 5) + _buffer(b, 12), _buffer(b, 12) + _buffer("Extra", 10)]
+    layouts = [((a, b), [behind]), ((b, a), []), ((b, "Extra"), [])]
+    header = stage_bindings(sources, layouts=layouts)
+    assert header == stage_bindings(reversed(sources), layouts=list(reversed(layouts)))
+    assert "SM_SHADER_" not in header
+    front, back = specialize_features(header, {"a": [], "b": [behind]}).values()
+    assert front.index(b) < front.index(a) < front.index("Extra")
+    assert back.index(a) < back.index(b) < back.index("Extra")
+    for variant in (front, back):
+        assert variant.count("cbuffer " + a) == variant.count("cbuffer " + b) == 1
 
 
 def test_recover_declarations_only_and_choose_the_right_cutoff_dimension() -> None:
