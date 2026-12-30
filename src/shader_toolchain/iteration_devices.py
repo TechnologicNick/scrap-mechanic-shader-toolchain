@@ -37,7 +37,10 @@ def test_devices(store, corpus, manifest, rows, versions, device, cases, shared,
     harness = repository_root() / "build/gpu_diff/sm-gpu-diff.exe"
     if not harness.is_file():
         raise ToolchainError("run scripts/build-gpu-harness.ps1 to enable device checks")
-    executable = digest(harness.read_bytes())
+    executable = key(digest(harness.read_bytes()),
+                     digest(Path(__file__).with_name("gpu_fuzz.py").read_bytes()),
+                     {p.name: digest(p.read_bytes()) for p in
+                      (Path(__file__).parent / "recipes/assets").glob("*_fixture.hlsl")})
     summary = Counter()
     devices = ["warp", "hardware"] if device == "both" else [device]
     identities = {name: _identity(harness, name == "warp") for name in devices}

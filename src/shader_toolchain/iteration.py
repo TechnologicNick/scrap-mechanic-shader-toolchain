@@ -7,9 +7,11 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import cache
 from pathlib import Path
 
-from .artifacts import Artifacts, digest, key, toolchain
+from .artifacts import Artifacts, digest, frontend, key, toolchain
 from .export import _selected_modules
-from .hlsl import SharedModule, semantic_module_variants
+from .features import specialize_features
+from .hlsl import FEATURE_MARKER, SharedModule, _definition_preamble, semantic_module_variants
+from .slice_hlsl import slice_entry_point
 from .proof.batch import Source, _native, summarize
 from .proof.solver import SUCCESS, Evidence, verify_bytecodes
 from .reconstruct import ToolchainError
@@ -114,7 +116,8 @@ def _evaluate(path, versions, source, options, store=None):
     if source.files:
         from .source_map import source_map
 
-        location_id = key(validator, compile_id, digest(code), list(source.files.items()))
+        location_id = key(digest(Path(__file__).with_name("source_map.py").read_bytes()),
+                          validator, compile_id, digest(code), list(source.files.items()))
         locations = store.read("locations", location_id)
         if locations is None:
             stats["mapped"] += 1
@@ -131,13 +134,32 @@ def _run(path, versions, source, options, store=None):
     return evidence.record, stats
 
 
-def _bodies(module, rows, direct):
+def _bodies(module, rows, direct, store=None, stats=None):
     if direct:
         return {r["selector"]: module.compiler_source(r["defines"]) for r in rows}
-    return semantic_module_variants(
-        module.expanded, {r["selector"]: r["defines"] for r in rows},
-        entry_points={r["selector"]: r["entry_point"] for r in rows},
-    )
+    definitions = {r["selector"]: r["defines"] for r in rows}
+    if not store or FEATURE_MARKER not in module.expanded:
+        return semantic_module_variants(
+            module.expanded, definitions,
+            entry_points={r["selector"]: r["entry_point"] for r in rows},
+        )
+    # Resolve guards for the whole group once. A change to an inactive branch
+    # then hits even before call-graph slicing and helper specialization.
+    active = specialize_features(module.expanded, definitions)
+    bodies = {}
+    for row in rows:
+        selector = row["selector"]
+        source = active.pop(selector)
+        entry = key(frontend(), row["entry_point"], digest(source.encode()))
+        body = store.get("slice", entry)
+        if body is None:
+            stats["sliced"] += 1
+            body = slice_entry_point(source, row["entry_point"]).encode()
+            store.put("slice", entry, body)
+        else:
+            stats["slice_hits"] += 1
+        bodies[selector] = _definition_preamble(row["defines"]) + body.decode()
+    return bodies
 
 
 def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector=None,
@@ -196,7 +218,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
                                   for r in rows):
                 raise ToolchainError(f"unexpected semantic module path for {name}")
             module = SharedModule.read(root, name)
-            snapshot = key(versions, digest(module.expanded.encode()), bool(shared), options)
+            snapshot = key(frontend(), versions, digest(module.expanded.encode()), bool(shared), options)
             missing = []
             for row in rows:
                 src = Source.read(corpus, row, "")
@@ -212,7 +234,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
                     stats["result_hits"] += 1
             if not missing:
                 continue
-            bodies = _bodies(module, [m[0] for m in missing], bool(shared))
+            bodies = _bodies(module, [m[0] for m in missing], bool(shared), store, stats)
             if pool is None and jobs > 1 and len(missing) > 1:
                 owned = pool = ProcessPoolExecutor(max_workers=jobs)
             for row, src, entry, failure_id in missing:

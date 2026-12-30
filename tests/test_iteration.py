@@ -159,3 +159,17 @@ def test_asset_preview_does_not_touch_the_corpus(demo, tmp_path, monkeypatch):
         assert result["summary"]["unresolved"] == 1
         assert folder != demo / "semantic"
     assert entry.read_bytes() == original
+
+
+def test_inactive_edits_preserve_specialization(demo, tmp_path):
+    source = demo / "semantic/demo.hlsl"
+    source.write_text("// SM_FEATURE_MODULE 1\n" + source.read_text())
+    cache = tmp_path / "cache.db"
+    cold = check(demo, cache, jobs=1)
+    assert cold["summary"]["work"]["sliced"] == 2
+    source.write_text(source.read_text().replace("p.y * p.x", "p.y + p.x"))
+    changed = check(demo, cache, jobs=1)
+    assert changed["summary"]["work"]["slice_hits"] == 1
+    assert changed["summary"]["work"]["compiled"] == 1
+    assert changed["summary"]["unresolved"] == 1
+    assert changed["summary"]["statuses"] == prove_corpus(demo, jobs=1)["summary"]["statuses"]

@@ -25,6 +25,14 @@ def key(*parts) -> str:
 
 
 @cache
+def frontend() -> str:
+    root = Path(__file__).parent
+    return key(sys.version, {name: digest((root / name).read_bytes()) for name in (
+        "hlsl.py", "features.py", "slice_hlsl.py", "specialize_calls.py", "iteration.py",
+    )})
+
+
+@cache
 def toolchain(strict: bool) -> tuple[str, str]:
     # Hash the actual loaded DLL, including its reflection implementation.
     compiler = D3DCompiler()
@@ -35,7 +43,10 @@ def toolchain(strict: bool) -> tuple[str, str]:
     if not 0 < length < len(path):
         raise RuntimeError("Cannot identify the loaded FXC DLL")
     root = Path(__file__).parent
-    hashes = {p.relative_to(root).as_posix(): digest(p.read_bytes()) for p in root.rglob("*.py")}
+    paths = [root / name for name in ("sbc.py", "reflect.py", "dxbc.py", "dataflow.py",
+                                      "loop_values.py", "artifacts.py")]
+    paths.extend((root / "proof").glob("*.py"))
+    hashes = {p.relative_to(root).as_posix(): digest(p.read_bytes()) for p in paths}
     fxc = key(digest(Path(path.value).read_bytes()), hashes["sbc.py"])
     validator = key(fxc, hashes, sys.version, z3.get_full_version(),
                     require_cvc5().__version__ if strict else None)

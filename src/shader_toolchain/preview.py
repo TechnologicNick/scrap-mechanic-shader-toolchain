@@ -6,7 +6,7 @@ import tempfile
 from collections import defaultdict, deque
 from pathlib import Path
 
-from .artifacts import digest, key
+from .artifacts import digest, frontend, key
 from .export import _export_one
 from .hlsl import SharedModule
 from .iteration import _bodies, _run
@@ -24,7 +24,7 @@ def _prepared(store, version, semantic, selected, root):
     index = []
     for name, group in groups.items():
         module = SharedModule.read(semantic, name)
-        snapshot = key(version, digest(module.expanded.encode()))
+        snapshot = key(frontend(), version, digest(module.expanded.encode()))
         hits, missing, keys = {}, [], {}
         for row in group:
             selector = row["selector"]
@@ -76,7 +76,8 @@ def render(destination, corpus, store, path, versions, options, records, selecte
             yield take()
 
     def diff(item, make):
-        entry = key(versions, item.evidence.record, item.locations)
+        entry = key(versions, digest(Path(__file__).with_name("viewer_diff.py").read_bytes()),
+                    item.evidence.record, item.locations)
         hit = store.read("diff", entry)
         if hit:
             stats["diff_hits"] += 1
