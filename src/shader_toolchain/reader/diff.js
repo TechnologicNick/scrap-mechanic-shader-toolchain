@@ -561,6 +561,8 @@ function showEvidence() {
         const row = add("li", explainLaw(item), list);
         const op = item.slice(10);
         if (item.startsWith("symmetric-") && query.includes("; symmetry of " + op + " at ")) {
+          const n = r.symmetry_instances?.[op];
+          if (n) row.append(" " + n.toLocaleString("en-US") + (n === 1 ? " equation." : " equations."));
           const button = add("button", "Trace " + op + " ↗", row);
           button.className = "inspect";
           button.onclick = () => showTrace(op);

@@ -168,6 +168,10 @@ def replay(
             # Solver versions and proof trees may differ. The exact compiled
             # program, generated formula and every stated condition must match.
             variable = {"solver", "proof_rule", "proof_sha256", "cross_check"}
+            # Earlier snapshots have no per-operation counts. They still
+            # require a matching SMT hash and a fresh audit of every premise.
+            if "symmetry_instances" not in saved:
+                variable.add("symmetry_instances")
             changed = sorted(
                 k for k in (actual.keys() | saved.keys()) - variable if actual.get(k) != saved.get(k)
             )

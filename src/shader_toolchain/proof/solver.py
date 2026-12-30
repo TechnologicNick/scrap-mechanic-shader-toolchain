@@ -12,6 +12,7 @@ from .. import dxbc
 from ..reflect import ShaderReflector
 from . import crosscheck
 from .control import execute
+from .premises import check_premises
 from .relation import Problem, relate
 from .smt import Encoding, Query
 from .terms import Terms, output_lanes
@@ -60,22 +61,21 @@ def _solver(query: Query, timeout_ms: int) -> z3.Solver:
     return solver
 
 
-def _choose_query(encoding: Encoding, ordered_only: bool) -> Query:
-    """Prefer fewer floating-point assumptions. A failed simplification is
-    just a hint to try another encoding, never a proof or a counterexample."""
-    if ordered_only:
-        return encoding.query()
+def _promising(query: Query) -> bool:
+    """This shortcut only selects a query. The full proof is mandatory."""
+    assertion = z3.parse_smt2_string(query.inlined or query.text, ctx=_context())[-1]
+    return z3.is_false(z3.simplify(assertion, bv_ite2id=True))
+
+
+def _choose_query(encoding: Encoding, ordered: Query) -> Query:
+    """Avoid extra arithmetic premises, particularly min/max on signed zeros."""
     candidate = encoding.query(symmetry=True)
-    if not candidate.laws:
-        return candidate
-    # Prefer ordered evaluation. In particular do not assume symmetric min
-    # or max if the other arithmetic symmetries suffice (signed zeros).
-    for excluded in dict.fromkeys((frozenset(candidate.laws), frozenset({"min", "max"}))):
-        if not excluded.intersection(candidate.laws):
-            continue
+    if not candidate.laws or _promising(ordered):
+        return ordered
+    excluded = frozenset({"min", "max"})
+    if excluded.intersection(candidate.laws) and not set(candidate.laws) <= excluded:
         alternate = encoding.query(symmetry=True, exclude=excluded)
-        assertion = z3.parse_smt2_string(alternate.inlined or alternate.text, ctx=_context())[-1]
-        if z3.is_false(z3.simplify(assertion, bv_ite2id=True)):
+        if _promising(alternate):
             return alternate
     return candidate
 
@@ -103,7 +103,12 @@ def _countermodel(solver: z3.Solver, problem: Problem) -> dict:
 def _discharge(
     problem: Problem, record: dict, timeout_ms: int, ordered_only: bool, keep_proof: bool,
 ) -> Evidence:
-    query = _choose_query(Encoding(problem), ordered_only)
+    encoding = Encoding(problem)
+    ordered = encoding.query()
+    query = ordered if ordered_only else _choose_query(encoding, ordered)
+    counts = check_premises(ordered, query, len(problem.goals))
+    if counts:
+        record["symmetry_instances"] = counts
     assumptions = [f"symmetric-{law}" for law in query.laws]
     prefix = (
         f"; Original DXBC SHA256 {record['original_sha256']}\n"

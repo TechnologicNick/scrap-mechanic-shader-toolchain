@@ -134,17 +134,19 @@ def comparisons(
 
 def summarize(rows: list[dict]) -> dict:
     by_module = defaultdict(Counter)
-    statuses, assumptions = Counter(), Counter()
+    statuses, assumptions, instances = Counter(), Counter(), Counter()
     for row in rows:
         by_module[row["source_name"]][row["status"]] += 1
         statuses[row["status"]] += 1
         assumptions.update(row["assumptions"])
+        instances.update(row.get("symmetry_instances", {}))
     return {
         "modules": len(by_module),
         "variants": len(rows),
         "by_module": dict(by_module),
         "statuses": statuses,
         "assumptions": assumptions,
+        "symmetry_instances": instances,
         "obligations": sum(r.get("obligations", 0) for r in rows),
         "loops": sum(r.get("loops", 0) for r in rows),
         "cross_checked": sum(r.get("cross_check", {}).get("checked", False) for r in rows),

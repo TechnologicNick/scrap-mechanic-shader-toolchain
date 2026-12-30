@@ -187,7 +187,10 @@ the definition in DXBC order and adds a local equation. For example,
 
 Removing the symmetry line leaves an ordinary ordered definition. For `mad`
 only the factors can swap. For dot products only whole vectors can swap,
-keeping corresponding lanes paired. A listed rule describes hypotheses used
+keeping corresponding lanes paired. A [separate check](../src/shader_toolchain/proof/premises.py)
+inspects the serialized equations, checks the permutation of each argument
+and requires their removal to recover the ordered query byte for byte.
+`symmetry_instances` counts these equations by operation. A listed rule describes hypotheses used
 in the generated query. The set need not be minimal. We try to avoid them,
 especially `min` and `max`. See the [SMT encoder](../src/shader_toolchain/proof/smt.py).
 

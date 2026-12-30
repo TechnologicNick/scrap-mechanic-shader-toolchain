@@ -63,6 +63,7 @@ def test_recompile_both_variants_and_replay_saved_evidence(demo, tmp_path):
     summary = result["summary"]
     assert summary["statuses"] == {"dxbc-exact": 1, "conditional": 1}
     assert summary["assumptions"] == {"symmetric-mul": 1}
+    assert summary["symmetry_instances"] == {"mul": 1}
     assert summary["unresolved"] == 0
     assert not (dest / "000000000000000A/query.smt2").exists()
     entry = dest / "000000000000000B"
@@ -155,6 +156,7 @@ def test_replay_checks_exact_earlier_query_and_proves_the_ordered_definitions(de
         r"(assert (= \4 \2)) \3\n(define-fun \1 () W \2)", original,
     )
     assert count == 1
+    row.pop("symmetry_instances")  # Earlier exports predate the premise audit.
     for data in (prior, prior + "; extra\n"):
         query.write_bytes(data.encode())
         row["query_sha256"] = hashlib.sha256(query.read_bytes()).hexdigest()

@@ -145,6 +145,7 @@ def test_swapping_float_operands_requires_the_corresponding_law(op):
     evidence = verify_bytecodes(a, b)
     result = evidence.record
     assert result["status"] == "conditional" and result["assumptions"] == [f"symmetric-{op}"]
+    assert result["symmetry_instances"] == {op: 1}
     # A premise must point to a real instruction in each program, even
     # when the register assignments and scalar value numbers differ.
     for label, blob in (("original", a), ("rebuilt", b)):
