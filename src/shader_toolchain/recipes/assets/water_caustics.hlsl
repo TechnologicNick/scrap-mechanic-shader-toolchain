@@ -1,9 +1,21 @@
+// Surface shading and underwater shafts use the same flow field. Only a
+// light above the surface can project the waves onto the receiver.
+float2 WaterFlow(float3 world)
+{
+    return cb_vWaterScroll + world.xy;
+}
+
+float WaterLightDistance(float height, float z)
+{
+    return cb_vDirectionalLightToWaterWorld.z > 1.1920929e-7
+        ? (height - z) / cb_vDirectionalLightToWaterWorld.z : 0.0;
+}
+
 // Blend adjacent four-unit depth bands. Each band samples the same
 // water normal map at a different scale and softens with increasing depth.
-float WaterCausticPattern(float3 worldPosition, float lightTravelDistance,
+float WaterCausticPattern(float2 waterUv, float lightTravelDistance,
                           float falloffScale, out float3 bands)
 {
-    float2 waterUv = cb_vWaterScroll + worldPosition.xy;
     float curvedDistance = 0.25 * lightTravelDistance * lightTravelDistance;
     curvedDistance = min(curvedDistance, lightTravelDistance);
     waterUv = cb_vDirectionalLightToWaterWorld.xy * curvedDistance + waterUv;
@@ -12,10 +24,9 @@ float WaterCausticPattern(float3 worldPosition, float lightTravelDistance,
         float4(0.1, 0.05, falloffScale, 0.25) * lightTravelDistance;
     float wholeBand = floor(distanceBands.w);
     float3 bandWindow = float3(-2.0, 1.0, -1.0) + wholeBand;
-    bandWindow.xz = saturate(0.01 * bandWindow.xz);
-    bandWindow.xz = 1.0 - bandWindow.xz;
+    bandWindow.xz = 1.0 - saturate(bandWindow.xz * 0.01);
 
-    float firstScale = bandWindow.x * wholeBand;
+    float firstScale = wholeBand * bandWindow.x;
     firstScale = max(0.1, 1.25 - firstScale * 0.3);
     float secondScale = bandWindow.y * bandWindow.z;
     secondScale = max(0.1, 1.25 - secondScale * 0.3);

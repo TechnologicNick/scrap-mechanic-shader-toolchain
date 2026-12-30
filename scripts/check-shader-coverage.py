@@ -406,17 +406,17 @@ POST_GODRAYS_PROBES = [
 
 POST_COMPOSITION_PROBES = [
     ("probe reflection", "SM_SHADER_A90845D083D67373", "ProbeUv(reflected)", "ProbeUv(-reflected)"),
-    ("reflection mip", "SM_SHADER_A90845D083D67373", "ProbeLod(material.y)", "0.0"),
-    ("profile mask", "SM_SHADER_02F5E4CBB117A82B", "material.w < WATER_REFLECTION_TAG", "material.w < 1.0"),
+    ("reflection mip", "SM_SHADER_A90845D083D67373", "ProbeLodFromRoughness(surface.roughness)", "0.0"),
+    ("profile mask", "SM_SHADER_02F5E4CBB117A82B", "surface.tag < WATER_REFLECTION_TAG", "surface.tag < 1.0"),
     ("orthographic camera", "SM_SHADER_9B59FB54A427A74F",
      "position.xy += cb_vViewTranslate", "position.xy *= depth"),
-    ("water height", "SM_SHADER_F77E80661790CD86", "world.z < height", "false"),
+    ("water height", "SM_SHADER_F77E80661790CD86", "surface.world.z < height", "false"),
     ("caustic intensity", "SM_SHADER_F77E80661790CD86",
-     "directLight * caustics * facing", "directLight * 0.0"),
+     "caustics * directLight * facing", "directLight * 0.0"),
     ("caustic UV", "SM_SHADER_C9D43E6AA1E137A9", "waterUv * secondScale", "waterUv * firstScale"),
-    ("cascade occlusion", "SM_SHADER_B79B7C646D15CCA5", "model != MODEL_FOLIAGE", "model != MODEL_CLUTTER"),
+    ("cascade occlusion", "SM_SHADER_B79B7C646D15CCA5", "model == MODEL_FOLIAGE", "model == MODEL_CLUTTER"),
     ("emissive fog", "SM_SHADER_2A022B2646350723", "glow * 0.35", "glow * 0.0"),
-    ("depth history", "SM_SHADER_2A022B2646350723", "min(0.5, glow * 0.5)", "0.0"),
+    ("depth history", "SM_SHADER_2A022B2646350723", "min(0.5, surface.glow * 0.5)", "0.0"),
 ]
 
 POST_VOLUMETRIC_PROBES = [

@@ -1,5 +1,5 @@
 static const uint GOD_RAY_STEP_COUNT = 42;
-static const float GOD_RAY_STEP_COUNT_RCP = 1.0 / 41.0;
+static const float GOD_RAY_STEP_COUNT_RCP = 1.0 / float(GOD_RAY_STEP_COUNT - 1);
 static const float SHADOW_FILTER_NORMALIZATION = 1.0 / 7.0;
 
 struct GodRayPixelInput
@@ -15,20 +15,6 @@ struct GodRayPixelOutput
     float4 history : SV_Target1;
 };
 
-float3 ReconstructNormalizedViewRay(float2 unscaledUv, float viewDepth)
-{
-    float2 screenPosition = unscaledUv * float2(1.0, -1.0) + float2(0.0, 1.0);
-    screenPosition = screenPosition * 2.0 - 1.0;
-    float2 viewPlane = cb_vNearFarViewCorner.zw * screenPosition;
-    float3 viewPosition = float3(viewPlane * viewDepth, -viewDepth);
-    return normalize(viewPosition);
-}
-
-float3 TransformViewRayToWorld(float3 viewRay)
-{
-    return normalize(mul((float3x3)viewToWorld, viewRay));
-}
-
 float3 TransformWorldToCascade1(float3 worldPosition)
 {
     return mul(cb_arrCascades[1], float4(worldPosition, 1.0)).xyz;
@@ -41,10 +27,11 @@ bool IsInsideCascade(float3 cascadePosition)
 
 float SampleSunShadow(float3 cascade)
 {
-    float2 texel = cascade.xy * cb_vCascadeSize + 0.5;
+    float2 texel = cb_vCascadeSize * cascade.xy + 0.5;
     float2 base = floor(texel);
+    float2 f = texel - base;
     float3 uv = float3(base * cb_vCascadePixelSize, 1.0);
-    return FilterShadowSeven(taCascades, sShadowSamplerLinear, uv, cascade.z, texel - base);
+    return FilterShadowSeven(taCascades, sShadowSamplerLinear, uv, cascade.z, f);
 }
 
 #if PS_UNDER_WATER
@@ -52,11 +39,12 @@ float SampleWaterCaustics(float3 worldPosition, float lightTravelDistance)
 {
     float3 distanceBands;
     float causticShape = WaterCausticPattern(
-        worldPosition, lightTravelDistance, 1.0 / 60.0, distanceBands);
+        WaterFlow(worldPosition), lightTravelDistance, 1.0 / 60.0, distanceBands);
     causticShape = log2(causticShape);
     causticShape = distanceBands.y * causticShape;
     causticShape = distanceBands.z * causticShape;
     causticShape = exp2(20.0 * causticShape);
+    // The complement is rounded before the final subtraction.
     float distanceFade = 1.0 - (1.0 - saturate(0.2 * lightTravelDistance));
     return causticShape * distanceFade;
 }
@@ -79,104 +67,96 @@ float3 EncodeHdrColor(float3 color)
     return saturate(cb_hdr.fRangeRcp * encoded);
 }
 
-GodRayPixelOutput mainPS(GodRayPixelInput input)
+// Reproject the last point reached by the march, even when it fell outside
+// the second cascade. The two lighting modes use different maximum lengths.
+float IntegrateGodRays(float3 viewRay, float viewDepth, out float3 rayEnd, out float lightFacing)
 {
-    GodRayPixelOutput output;
-    float viewDepth = tHzb.SampleLevel(PointClampClamp, input.uv, 0.0);
-    float3 viewRay = ReconstructNormalizedViewRay(input.unscaledUv, viewDepth);
-    float3 worldRay = TransformViewRayToWorld(viewRay);
-    float3 worldPosition = viewToWorld._m03_m13_m23;
+    float3 worldRay = normalize(mul((float3x3)viewToWorld, viewRay));
 
 #if PS_UNDER_WATER
-    float lightFacing = dot(-cb_vDirectionalLightDirectionView, viewRay);
+    lightFacing = dot(-cb_vDirectionalLightDirectionView, viewRay);
     lightFacing = lightFacing * 0.5 + 0.5;
     float stepLength = min(8.0, viewDepth) * GOD_RAY_STEP_COUNT_RCP;
-    bool waterLightHasHeight =
-        1.1920929e-7 < cb_vDirectionalLightToWaterWorld.z;
+#else
+    lightFacing = 1.0 - max(0.0, dot(-cb_vDirectionalLightDirectionView, viewRay));
+    lightFacing = 1.0 - lightFacing * lightFacing;
+    float stepLength = min(16.0, viewDepth) * GOD_RAY_STEP_COUNT_RCP;
+#endif
+
+    // Under water, count positive light paths and reject the rest. In air,
+    // only in-cascade samples count, and fully shadowed taps carry half weight.
     float integratedVisibility = 0.0;
-    float acceptedSamples = 0.0;
-    float rejectedSamples = 0.0;
+    float sampleCount = 0.0;
+    float3 worldPosition = viewToWorld._m03_m13_m23;
+    float rejectedCount = 0.0;
 
     [loop]
     for (uint stepIndex = 0; stepIndex < GOD_RAY_STEP_COUNT; ++stepIndex)
     {
         worldPosition = worldRay * stepLength + worldPosition;
-        float lightTravelDistance =
-            (cb_fWaterSurface - worldPosition.z)
-            / cb_vDirectionalLightToWaterWorld.z;
-        lightTravelDistance = waterLightHasHeight ? lightTravelDistance : 0.0;
+#if PS_UNDER_WATER
+        float lightTravelDistance = WaterLightDistance(cb_fWaterSurface, worldPosition.z);
         if (lightTravelDistance > 0.0)
         {
-            float contribution =
-                SampleWaterCaustics(worldPosition, lightTravelDistance);
+            float contribution = SampleWaterCaustics(worldPosition, lightTravelDistance);
             float3 cascadePosition = TransformWorldToCascade1(worldPosition);
             if (IsInsideCascade(cascadePosition))
             {
-                contribution *= SampleSunShadow(cascadePosition);
+                contribution = SampleSunShadow(cascadePosition) * contribution;
                 contribution *= SHADOW_FILTER_NORMALIZATION;
             }
-            integratedVisibility = contribution + integratedVisibility;
-            acceptedSamples = 1.0 + acceptedSamples;
+            integratedVisibility += contribution;
+            sampleCount += 1.0;
         }
         else
         {
-            rejectedSamples = 1.0 + rejectedSamples;
+            rejectedCount += 1.0;
         }
-    }
-
-    float denominator = max(10.0, acceptedSamples - rejectedSamples);
-    float currentVisibility = integratedVisibility / denominator;
 #else
-    float lightFacing = 1.0 - max(0.0, dot(-cb_vDirectionalLightDirectionView, viewRay));
-    lightFacing = 1.0 - lightFacing * lightFacing;
-    float stepLength = min(16.0, viewDepth) * GOD_RAY_STEP_COUNT_RCP;
-    float integratedVisibility = 0.0;
-    float zeroVisibilitySamples = 0.0;
-    float cascadeSamples = 0.0;
-
-    [loop]
-    for (uint stepIndex = 0; stepIndex < GOD_RAY_STEP_COUNT; ++stepIndex)
-    {
-        worldPosition = worldRay * stepLength + worldPosition;
         float3 cascadePosition = TransformWorldToCascade1(worldPosition);
         if (IsInsideCascade(cascadePosition))
         {
             float filteredShadow = SampleSunShadow(cascadePosition);
             if (filteredShadow > 0.0)
             {
-                integratedVisibility =
-                    filteredShadow * SHADOW_FILTER_NORMALIZATION
-                    + integratedVisibility;
+                integratedVisibility += filteredShadow * SHADOW_FILTER_NORMALIZATION;
             }
             else
             {
-                zeroVisibilitySamples = 1.0 + zeroVisibilitySamples;
+                rejectedCount += 1.0;
             }
-            cascadeSamples = 1.0 + cascadeSamples;
+            sampleCount += 1.0;
         }
+#endif
     }
 
-    float denominator = max(10.0, cascadeSamples - zeroVisibilitySamples * 0.5);
+#if PS_UNDER_WATER
+    float denominator = max(10.0, sampleCount - rejectedCount);
+    float currentVisibility = integratedVisibility / denominator;
+#else
+    float denominator = max(10.0, sampleCount - rejectedCount * 0.5);
     float averageVisibility = integratedVisibility / denominator;
-    float zeroVisibilityFraction = zeroVisibilitySamples / cascadeSamples;
-    zeroVisibilityFraction = cascadeSamples != 0.0 ? zeroVisibilityFraction : 0.0;
+    float zeroVisibilityFraction = bool(sampleCount) ? rejectedCount / sampleCount : 0.0;
     float distanceFade = 1.0 - saturate(0.125 * viewDepth);
     distanceFade = 1.0 - distanceFade * distanceFade;
     zeroVisibilityFraction = max(cb_fTodFactor, zeroVisibilityFraction);
     distanceFade = zeroVisibilityFraction * distanceFade;
     float currentVisibility = averageVisibility * distanceFade;
 #endif
+    rayEnd = worldPosition;
+    return currentVisibility;
+}
 
+float ResolveGodRays(float visibility, float3 worldPosition, float2 screenUv)
+{
     bool historyValid;
     float2 previousUv = ReprojectToPreviousFrame(worldPosition, historyValid);
     float previousVisibility = 0.0;
     float historyWeight = 0.0;
     if (historyValid)
     {
-        previousVisibility =
-            tTemporal.SampleLevel(LinearClampClamp, previousUv, 0.0);
-        float volatility =
-            tVolatile.SampleLevel(LinearClampClamp, input.unscaledUv, 0.0);
+        previousVisibility = tTemporal.SampleLevel(LinearClampClamp, previousUv, 0.0);
+        float volatility = tVolatile.SampleLevel(LinearClampClamp, screenUv, 0.0);
         historyWeight = 1.0 - abs(volatility);
     }
 
@@ -185,7 +165,17 @@ GodRayPixelOutput mainPS(GodRayPixelInput input)
 #else
     historyWeight *= 0.8;
 #endif
-    float resolvedVisibility = lerp(currentVisibility, previousVisibility, historyWeight);
+    return lerp(visibility, previousVisibility, historyWeight);
+}
+
+GodRayPixelOutput mainPS(GodRayPixelInput input)
+{
+    float viewDepth = tHzb.SampleLevel(PointClampClamp, input.uv, 0.0);
+    float3 viewRay = normalize(ReconstructViewPosition(input.unscaledUv, viewDepth));
+    float3 rayEnd;
+    float lightFacing;
+    float visibility = IntegrateGodRays(viewRay, viewDepth, rayEnd, lightFacing);
+    float resolvedVisibility = ResolveGodRays(visibility, rayEnd, input.unscaledUv);
 
 #if PS_UNDER_WATER
     lightFacing = max(0.5, lightFacing);
@@ -200,6 +190,7 @@ GodRayPixelOutput mainPS(GodRayPixelInput input)
     float3 godRayColor = EncodeHdrColor(cb_vGodRaysColor);
 #endif
 
+    GodRayPixelOutput output;
     output.color = float4(godRayColor * lightFacing, 1.0);
     output.history = float4(resolvedVisibility.xxx, 1.0);
     return output;
