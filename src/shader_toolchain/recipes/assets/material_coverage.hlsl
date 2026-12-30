@@ -104,9 +104,10 @@ float DissolveSample(MaterialVaryings input)
 
 float DissolveDistance(MaterialVaryings input)
 {
+    float mask = DissolveSample(input);
     float cycle = frac(cb_fTime * cb_dissolve.fLoopSpeed + input.cutoff);
     float center = cycle * cb_dissolve.fLoopLength - cb_dissolve.fLoopOffset;
-    float distance = center - DissolveSample(input);
+    float distance = center - mask;
     if (abs(distance) >= cb_dissolve.fLength)
         discard;
     return distance;
