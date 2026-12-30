@@ -208,6 +208,54 @@ def test_portable_library_check_reads_inert_data_and_binds_the_actual_export(dem
     assert result.returncode == 1 and b"exported HLSL changed" in result.stderr
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline checker")
+def test_portable_checker_binds_corpus_display_and_shared_sources(demo, tmp_path):
+    dest = tmp_path / "library"
+    export_library(demo, dest, viewer=True)
+    command = ["node", dest / "_reader/check-library.js", "--corpus", demo]
+    whole = [*command, "--require-all", "--shared", demo / "semantic", dest]
+    result = json.loads(subprocess.check_output(whole))
+    assert result["completeSelection"] and result["referenceVariants"] == result["matchedCorpus"] == 2
+    assert result["checkedDisplay"] == 2 and result["sharedFiles"] == 1
+
+    def reject(expected, args=whole):
+        run = subprocess.run(args, capture_output=True)
+        assert run.returncode == 1 and expected in run.stderr, run.stderr
+
+    path = dest / "_reader/diff/000000000000000B.js"
+    envelope = json.loads(path.read_text().strip()[len("loadShaderDiff("):-2])
+    single = tmp_path / "snapshot.json"
+    single.write_bytes(gzip.decompress(base64.b64decode(envelope["gzip"])))
+    assert not json.loads(subprocess.check_output([*command, single]))["completeSelection"]
+    reject(b"Missing shaders", [*command, "--require-all", single])
+    reject(b"--shared needs a library directory", [*command, "--shared", demo / "semantic", single])
+
+    # A display-only edit leaves the compiler input and the SMT file intact.
+    module = dest / "_reader/module-demo.js"
+    script = module.read_text()
+    view = json.loads(script.strip()[len("loadShaderModule("):-2])
+    view["code"]["SM_SHADER_000000000000000A"][0][0] = len(view["lines"])
+    view["lines"].append("return 0;")
+    module.write_text("loadShaderModule(" + json.dumps(view) + ");")
+    reject(b"Displayed HLSL differs")
+    module.write_text(script)
+    source = demo / "semantic/demo.hlsl"
+    original = source.read_text()
+    source.write_text(original + "\n// stale shared edit")
+    reject(b"Displayed HLSL differs")
+    source.write_text(original)
+
+    manifest = demo / "manifest.json"
+    data = json.loads(manifest.read_text())
+    data["shaders"][0]["entry_point"] = "other"
+    manifest.write_text(json.dumps(data))
+    reject(b"changed entry_point")
+    data["shaders"][0]["entry_point"] = "shade"
+    manifest.write_text(json.dumps(data))
+    (demo / "dxbc/10.dxbc").write_bytes(b"edited")
+    reject(b"differs from corpus DXBC")
+
+
 @pytest.mark.parametrize("filename,field", [
     ("input.hlsl", "source"), ("original.dxbc", "original"), ("rebuilt.dxbc", "rebuilt"),
     ("query.smt2", "query"), ("z3.proof", "proof"),

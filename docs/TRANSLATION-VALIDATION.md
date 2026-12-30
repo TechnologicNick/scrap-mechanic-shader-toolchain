@@ -139,11 +139,23 @@ from a trusted copy of the toolchain.
 node src/shader_toolchain/reader/check-library.js build/library
 node src/shader_toolchain/reader/check-library.js 6499CBF6AC5FDE82-evidence.json
 node src/shader_toolchain/reader/check-library.js --ordered-only build/library
+node src/shader_toolchain/reader/check-library.js --restored --corpus output `
+  --require-all --shared output/semantic build/library
 ```
 
 The export also includes the checker scripts in `_reader`. The command reads the
 library payloads as data, checks the shader descriptors and re-expands the
-on-disk HLSL and quoted includes. A lone bundle has only the captured input.
+on-disk HLSL and quoted includes. It compares each standalone source line
+shown by the reader to those files. A lone bundle has only the captured input.
+
+Use `--corpus DIR` to compare each original to a separate local extraction.
+The checker reads the manifest, matches the descriptor and compiler policy,
+then verifies the actual DXBC and its hash. `--require-all` rejects a subset.
+This only needs the reference manifest and its `dxbc/` directory. Add
+`--shared DIR` for a library to check the shared source lines and include links
+against the unpacked tree. This last check establishes what the reader shows.
+Direct compilation of that tree requires FXC.
+
 The portable checker verifies the fingerprints and performs two separate checks.
 
 1. **Is this the right formula?** The JavaScript [decoder](../src/shader_toolchain/reader/binary.js)

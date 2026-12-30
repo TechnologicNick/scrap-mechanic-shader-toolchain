@@ -7,6 +7,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
 const assert = require("node:assert/strict");
+const {parseArgs} = require("node:util");
+const {createHash} = require("node:crypto");
 const {checkShaderSnapshot, checkShaderQuery, checkRestoredSnapshot} = require("./check.js");
 globalThis.crypto ??= require("node:crypto").webcrypto;
 
@@ -14,49 +16,126 @@ function json(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-// Expand only the quoted includes emitted by the standalone exporter.
-// Validate the real paths before opening any source from the index.
-function expand(root, file, stack = new Set()) {
+function payload(file, name) {
+  const script = fs.readFileSync(file, "utf8").trim(), prefix = name + "(";
+  assert.ok(script.startsWith(prefix) && script.endsWith(");"), "Invalid payload for " + file);
+  return JSON.parse(script.slice(prefix.length, -2));
+}
+
+function local(root, file, pattern) {
   const resolved = fs.realpathSync(file);
   const relative = path.relative(root, resolved);
   assert.ok(!path.isAbsolute(relative) && !relative.startsWith("..") &&
-    /\.(h|hlsl|hlsli)$/i.test(relative) && !stack.has(resolved), "Invalid source path or cyclic include");
+    pattern.test(relative), "Invalid local path " + file);
+  return resolved;
+}
+
+function descriptor(row, record) {
+  for (const key of ["source_name", "stage", "entry_point", "defines", "bundle_index"]) {
+    assert.deepEqual(row[key], record[key], record.selector + " changed " + key);
+  }
+}
+
+// An independently supplied corpus anchors the original and the selector.
+// Check the actual files even if the embedded and manifest digests agree.
+function reference(folder, summary) {
+  const root = fs.realpathSync(folder);
+  const entries = json(path.join(root, "manifest.json")).shaders;
+  const pending = new Map(entries.map(row => [row.selector, row]));
+  assert.ok(pending.size && pending.size === entries.length && entries.every(row =>
+    /^SM_SHADER_[0-9A-F]{16}$/.test(row.selector)), "Invalid or duplicate corpus selector");
+  summary.referenceVariants = entries.length;
+  summary.matchedCorpus = 0;
+  return ({record, original}) => {
+    const row = pending.get(record.selector);
+    assert.ok(row, "Shader absent from reference corpus " + record.selector);
+    descriptor(row, record);
+    const profile = {vertex: "vs_5_0", pixel: "ps_5_0", compute: "cs_5_0"}[row.stage];
+    const unoptimized = row.stage === "vertex" && row.defines.includes("VS_SKIP_OPTIMIZATION");
+    assert.ok(profile && record.profile === profile && record.compiler_flags ===
+      "/Ges /WX " + (unoptimized ? "/Od" : "/O3"), record.selector + " differs from corpus flags");
+    const file = local(path.join(root, "dxbc"), path.resolve(root, row.dxbc_path), /\.dxbc$/i);
+    const bytes = fs.readFileSync(file);
+    assert.ok(createHash("sha256").update(bytes).digest("hex") === row.dxbc_sha256 &&
+      bytes.equals(Buffer.from(original.binary, "base64")), record.selector + " differs from corpus DXBC");
+    pending.delete(record.selector);
+    ++summary.matchedCorpus;
+    summary.completeSelection = !pending.size;
+  };
+}
+
+// Expand only the quoted includes emitted by the standalone exporter.
+// Validate the real paths before opening any source from the index.
+function expand(root, file, files, stack = new Set()) {
+  const resolved = local(root, file, /\.(h|hlsl|hlsli)$/i);
+  assert.ok(!stack.has(resolved), "Cyclic include");
   stack.add(resolved);
   const text = fs.readFileSync(resolved, "utf8").replace(/\r\n?/g, "\n");
+  files.set(path.relative(root, resolved).split(path.sep).join("/"), text);
   const input = text.replace(/^\s*#include\s+"([^"]+)"\s*$/gm, (_, name) =>
-    expand(root, path.resolve(path.dirname(resolved), name), stack).trimEnd());
+    expand(root, path.resolve(path.dirname(resolved), name), files, stack).trimEnd());
   stack.delete(resolved);
   return input;
 }
 
-function* snapshots(target) {
+// The reader displays interned lines, separate from the on-disk files and
+// the expanded compiler input. Verify the three representations agree.
+function displayed(view, indices, text, file) {
+  assert.equal(typeof text, "string", "Missing displayed source " + file);
+  const lines = text.split(/[\n\v\f\x1c-\x1e\x85\u2028\u2029]/);
+  if (lines.at(-1) === "") lines.pop();
+  assert.ok(Array.isArray(indices) && lines.length === indices.length &&
+    indices.every((id, i) => Number.isInteger(id) && view.lines[id] === lines[i]),
+    "Displayed HLSL differs from " + file);
+}
+
+function sharedDisplay(root, view, seen) {
+  const files = new Map(), entry = view.name + ".hlsl";
+  expand(root, path.join(root, entry), files);
+  assert.deepEqual(view.shared.map(s => s.path), [...files.keys()], "Different shared include tree");
+  for (const file of view.shared) {
+    const text = files.get(file.path);
+    displayed(view, file.lines, text, file.path);
+    const links = {};
+    for (const [, name] of text.matchAll(/^\s*#include\s+"([^"]+)"\s*$/gm)) {
+      const target = path.posix.join(path.posix.dirname(file.path), name.replaceAll("\\", "/"));
+      links[name] = view.shared.findIndex(s => s.path === target);
+      assert.ok(links[name] >= 0, "Missing shared include " + name);
+    }
+    assert.deepEqual(file.includes, links, "Different shared links for " + file.path);
+    seen.add(file.path);
+  }
+}
+
+function* snapshots(target, shared, summary) {
   if (fs.statSync(target).isFile()) {
+    assert.ok(!shared, "--shared needs a library directory");
     yield json(target);
     return;
   }
   const report = json(path.join(target, "proofs.json"));
-  const {format_version, summary, shaders} = report;
+  const {format_version, shaders} = report;
   const entries = json(path.join(target, "index.json")).shaders;
   assert.equal(format_version, 1, "Unknown proof format");
   const root = fs.realpathSync(target);
   const selectors = new Map(entries.map(row => [row.selector, row]));
   assert.ok(selectors.size && selectors.size === entries.length, "Empty index or duplicate selector");
-  assert.equal(summary.variants, shaders.length, "Report count mismatch");
+  assert.equal(report.summary.variants, shaders.length, "Report count mismatch");
+  const reader = path.join(root, "_reader");
+  const catalog = payload(path.join(reader, "catalog.js"), "loadShaderCatalog");
+  assert.equal(catalog.length, shaders.length, "Catalog size mismatch");
+  let view, column = 0;
+  const seen = new Set();
+  summary.checkedDisplay = 0;
   for (const record of shaders) {
     const selector = record.selector;
     const entry = selectors.get(selector);
     assert.ok(/^SM_SHADER_[0-9A-F]{16}$/.test(selector) && entry, "Unexpected shader in report");
     selectors.delete(selector);
-    for (const key of ["source_name", "stage", "entry_point", "defines", "bundle_index"]) {
-      assert.deepEqual(entry[key], record[key], selector + " changed " + key);
-    }
+    descriptor(entry, record);
     if (entry.dxbc_sha256) assert.equal(entry.dxbc_sha256, record.original_sha256);
     const id = selector.slice(10);
-    const file = path.join(target, "_reader", "diff", id + ".js");
-    const script = fs.readFileSync(file, "utf8").trim();
-    const prefix = "loadShaderDiff(";
-    assert.ok(script.startsWith(prefix) && script.endsWith(");"), "Invalid payload for " + id);
-    const data = JSON.parse(script.slice(prefix.length, -2));
+    const data = payload(path.join(reader, "diff", id + ".js"), "loadShaderDiff");
     assert.equal(data.id, id, "Wrong selector");
     const raw = zlib.gunzipSync(Buffer.from(data.gzip, "base64"), {maxOutputLength: 64 * 1024 * 1024});
     const snapshot = JSON.parse(raw.toString("utf8"));
@@ -69,27 +148,59 @@ function* snapshots(target) {
       assert.equal(!!capture, !!report[table], "Missing cache capture for " + id);
       if (capture) {
         assert.deepEqual(capture.record, report[table][selector], "Packing record differs from " + id);
-        assert.equal(capture.cache_sha256, summary[hash], "Cache fingerprint differs from " + id);
+        assert.equal(capture.cache_sha256, report.summary[hash], "Cache fingerprint differs from " + id);
       }
     }
-    assert.ok(expand(root, path.resolve(root, entry.source)) === snapshot.input,
+    const files = new Map();
+    assert.ok(expand(root, path.resolve(root, entry.source), files) === snapshot.input,
       selector + " exported HLSL changed after validation");
+    const row = catalog[summary.checkedDisplay];
+    for (const [k, v] of Object.entries(entry)) {
+      if (!k.endsWith("sha256")) assert.deepEqual(row[k], v, "Changed catalog field " + k);
+    }
+    assert.equal(row.validation, record.status, "Different displayed result");
+    assert.deepEqual(row.assumptions, record.assumptions, "Different displayed assumptions");
+    assert.equal(row.restored?.status, record.restored?.status, "Different displayed ordered result");
+    for (const key of ["fxc", "restored"]) {
+      assert.equal(row.packed?.[key], snapshot.packing?.[key]?.record.packed_matches_original,
+        "Different displayed packing result");
+    }
+    const name = entry.source_name;
+    if (view?.name !== name) {
+      assert.ok(/^\w+$/.test(name), "Invalid module name");
+      view = payload(path.join(reader, "module-" + name + ".js"), "loadShaderModule");
+      assert.equal(view.name, name, "Wrong module");
+      column = 0;
+      if (shared) sharedDisplay(shared, view, seen);
+    }
+    assert.equal(row.column, column++, "Different module column");
+    const paths = [entry.source, entry.bindings, ...entry.libraries], code = view.code[selector];
+    assert.equal(code.length, paths.length + 2, "Different displayed file count");
+    assert.equal(files.size, paths.length, "Different compiler file count");
+    paths.forEach((p, i) => displayed(view, code[i], files.get(p), p));
+    ++summary.checkedDisplay;
     yield snapshot;
   }
   assert.equal(selectors.size, 0, "Missing proof records");
+  if (shared) summary.sharedFiles = seen.size;
 }
 
 async function main(args) {
-  const ordered = args.includes("--ordered-only");
-  const restored = args.includes("--restored");
-  const targets = args.filter(a => a !== "--ordered-only" && a !== "--restored");
-  if (targets.length !== 1 || targets[0].startsWith("-")) {
-    throw new Error("Usage: node check-library.js [--ordered-only] [--restored] <library-directory | replay-bundle.json>");
+  const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
+    "ordered-only": {type: "boolean"}, restored: {type: "boolean"}, corpus: {type: "string"},
+    "require-all": {type: "boolean"}, shared: {type: "string"},
+  }});
+  const {restored, corpus, shared} = values, ordered = values["ordered-only"];
+  if (positionals.length !== 1 || (values["require-all"] && !corpus)) {
+    throw new Error("Usage: node check-library.js [--ordered-only] [--restored] " +
+      "[--corpus DIR [--require-all]] [--shared DIR] <library-directory | replay-bundle.json>");
   }
   const summary = {snapshots: 0, exact: 0, program: 0, proved: 0, conditional: 0,
     unresolved: 0, translations: 0, instructions: 0, obligations: 0, open: 0};
   if (restored) Object.assign(summary, {restored: 0, reorderedInstructions: 0, splits: 0});
-  for (const data of snapshots(targets[0])) {
+  const match = corpus ? reference(corpus, summary) : null;
+  for (const data of snapshots(positionals[0], shared && fs.realpathSync(shared), summary)) {
+    if (match) match(data);
     ++summary.snapshots;
     try {
       const result = restored ? await checkRestoredSnapshot(data) : await checkShaderSnapshot(data);
@@ -123,6 +234,7 @@ async function main(args) {
       console.error(data.record?.selector || "Unknown snapshot", error.message);
     }
   }
+  if (values["require-all"]) assert.ok(summary.completeSelection, "Missing shaders from reference corpus");
   console.log(JSON.stringify(summary, null, 2));
   if (summary.unresolved) process.exitCode = 2;
 }

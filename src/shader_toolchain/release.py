@@ -54,6 +54,8 @@ def release(args):
             raise ToolchainError("some shaders still depend on operand swaps")
         independent = subprocess.run(
             [node, str(viewer / "_reader/check-library.js"),
+             "--corpus", str(corpus), "--shared", str(corpus / "semantic"),
+             *([] if args.modules else ["--require-all"]),
              *(["--restored"] if args.restore_order else []), str(viewer)],
             capture_output=True, text=True, check=False,
         )
@@ -61,6 +63,7 @@ def release(args):
             raise ToolchainError("independent check failed: " + independent.stderr[:1000])
         checked = json.loads(independent.stdout)
         if (checked["open"] or checked["snapshots"] != len(rows)
+                or checked["matchedCorpus"] != len(rows) or checked["checkedDisplay"] != len(rows)
                 or args.restore_order and (checked["conditional"] or checked["restored"] != changed)):
             raise ToolchainError("independent checker left open obligations")
         print(f"Testing {len(rows) + changed} programs on hardware and WARP", flush=True)
