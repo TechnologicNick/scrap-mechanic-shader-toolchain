@@ -6,8 +6,8 @@ import argparse
 import json
 from pathlib import Path
 
-from shader_toolchain.coverage_probes import check_probes
-from shader_toolchain.reconstruct import verify_output
+from shader_toolchain.coverage_probes import prepare_probes, run_probes
+from shader_toolchain.reconstruct import ToolchainError, verify_output
 
 
 # Mutate the specialized HLSL in memory. Selector IDs choose real permutations,
@@ -35,18 +35,18 @@ PART_PROBES = [
     ("ambient lights", WATER,
      "float3 color = (intensity * facing)", "float3 color = 16.0 + (intensity * facing)"),
     ("second light bit", WATER,
-     "uint id = word * 32 + TakeBit(bits) - 256;",
-     "uint id = word * 32 + TakeBit(bits) - 256; if (id == 1) additive += 16.0;"),
+     "uint id = TakeClusterId(firstId, bits) - 256;",
+     "uint id = TakeClusterId(firstId, bits) - 256; if (id == 1) additive += 16.0;"),
     ("second light word", WATER,
-     "uint id = word * 32 + TakeBit(bits) - 256;",
-     "uint id = word * 32 + TakeBit(bits) - 256; if (id == 32) additive += 16.0;"),
+     "uint id = TakeClusterId(firstId, bits) - 256;",
+     "uint id = TakeClusterId(firstId, bits) - 256; if (id == 32) additive += 16.0;"),
     ("spotlight cookie", "SM_SHADER_75EFC30A9116629D",
-     "float2 uv = CookieUv(id, world);", "lights.additive += 16.0; float2 uv = CookieUv(id, world);"),
+     "float2 uv = CookieUv(id, receiver.world);", "additive += 16.0; float2 uv = CookieUv(id, receiver.world);"),
     ("fallback probe", "SM_SHADER_F4792FD6AD16BC9F",
      "blend.fallback += color * weight;", "blend.fallback += (color + 8.0) * weight;"),
     ("local probe", "SM_SHADER_F4792FD6AD16BC9F",
-     "blend.local += probe.rgb * (weight * score) * valid;",
-     "blend.local += (probe.rgb + 8.0) * (weight * score) * valid;"),
+     "blend.local += probe.rgb * contribution * valid;",
+     "blend.local += (probe.rgb + 8.0) * contribution * valid;"),
     *[
         (f"glass cascade {layer}", GLASS,
          "float visibility = FilterCascade(coordinate, layer, cameraFade);",
@@ -71,7 +71,9 @@ CHARACTER_PROBES = [
      "float blend = cb_vInstancePoseWeights.x;", "float blend = 0.0;"),
     ("icon diffuse", ICON, "return float4(surface.albedo, alpha);", "return 0.0;"),
     ("icon normal", ICON, "return float4(surface.normal, alpha);", "return 0.0;"),
-    ("icon lighting", ICON, "return float4(PreviewColor(color), alpha);", "return 0.0;"),
+    ("icon lighting", ICON, "return float4(ShadePortrait(surface), alpha);", "return 0.0;"),
+    ("skin profile tag", "SM_SHADER_3934BE01075C47B9",
+     "EncodeMaterialTag(MODEL_SKIN, profile)", "EncodeMaterialTag(MODEL_SKIN, profile ^ 1u)"),
     ("skin palette", "SM_SHADER_3934BE01075C47B9",
      "cb_profiles.arrSkin[vPaletteIndices.x].vSkinColor.rgb", "cb_profiles.arrSkin[0].vSkinColor.rgb"),
     ("subdermal light", "SM_SHADER_C949815EBCCAA5E1",
@@ -82,6 +84,8 @@ CHARACTER_PROBES = [
 
 TERRAIN_WATER = "SM_SHADER_3DD78D9327193683"
 ASSET_PROBES = [
+    ("blended material coverage", "SM_SHADER_E4198C9D2773D0D4",
+     "float4(response, 0.0, surface.coverage)", "float4(response, 0.0, 0.0)"),
     ("water vertex height", "SM_SHADER_3A7DEE0A2AC1C99F",
      "height * (1.0 - near * near)", "0.0"),
     ("instance rotation", "SM_SHADER_2B8E7522C592C368",
@@ -154,14 +158,15 @@ LIGHT_PROBES = [
     ("light tile and depth slice", PROFILE_LIGHT,
      "cluster.header = sbVoxelLightIds[voxel * 33];", "cluster.header = sbVoxelLightIds[0];"),
     ("second point word", PROFILE_LIGHT,
-     "uint id = word * 32 + TakeBit(bits) - 256;",
-     "uint id = word * 32 + TakeBit(bits) - 256; if (id == 32) additive += 4.0;"),
+     "uint id = TakeClusterId(firstId, bits) - 256;",
+     "uint id = TakeClusterId(firstId, bits) - 256; if (id == 32) additive += 4.0;"),
     ("foliage transmission", PROFILE_LIGHT, " * 0.645 - 0.3", " * 0.0 - 0.3"),
+    ("material model", PROFILE_LIGHT, "surface.model = MaterialModel(tag);", "surface.model = 0u;"),
     ("skin thickness", PROFILE_LIGHT, "transmission * cb_profiles.arrSkin[index].vSubdermalColor",
      "0.0 * cb_profiles.arrSkin[index].vSubdermalColor"),
-    ("strand tangent", PROFILE_LIGHT, "HairLobe(surface, light, index) *", "2.0 *"),
+    ("strand tangent", PROFILE_LIGHT, "HairLobe(surface, light, index)", "2.0"),
     ("translucent wrap", PROFILE_LIGHT,
-     "response = response * light.intensity * 0.75;", "response = 8.0;"),
+     "response = light.intensity * response * 0.75;", "response = 8.0;"),
     ("metal anisotropy", PROFILE_LIGHT,
      "cb_profiles.arrMetal[index].vAnisotropy", "float2(8.0, 8.0)"),
     ("model seven", PROFILE_LIGHT,
@@ -173,7 +178,7 @@ LIGHT_PROBES = [
      "visibility = tShadowAtlas.SampleCmpLevelZero(sShadowSamplerLinear, atlasUv, reference);",
      "visibility = 0.0;"),
     ("cookie animation", FILTERED_LIGHT, "cone *= lerp(first, second,", "cone *= 0.0 * lerp(first, second,"),
-    ("screen shadow mask", TEMPORAL_LIGHT, "screenShadows = tSSS.Load(surface.pixel);", "screenShadows = 0.0;"),
+    ("screen shadow mask", TEMPORAL_LIGHT, "masks = tSSS.Load(surface.pixel);", "masks = 0.0;"),
     ("temporal shadow", TEMPORAL_LIGHT,
      "saturate(ao.y - CloudShadow(surface.worldPosition))", "saturate(0.0 - CloudShadow(surface.worldPosition))"),
     ("horizon light", FILTERED_LIGHT, "lighting = AddHorizonLight(surface, lighting);", ""),
@@ -190,8 +195,8 @@ PARTICLE_PROBES = [
     ("particle fog", LIT_PARTICLE, "output.tint.a *= 1.0 - fog.a;", "output.tint.a *= 0.0;"),
     ("sun shadows", LIT_PARTICLE, "0.65 * FilterCascade(shadow, 2, 0.0)", "0.0"),
     ("spot atlas", LIT_PARTICLE, "cone *= ParticleSpotVisibility(id, world);", "cone = 0.0;"),
-    ("point illumination", LIT_PARTICLE, "PointIntensity(id, view, direction);",
-     "PointIntensity(id, view, direction) * 0.0;"),
+    ("point illumination", LIT_PARTICLE,
+     "cb_arrPoint[id].fIntensity * light.fade", "0.0"),
     ("soft intersection", BLENDED_PARTICLE, "if (separation < 0.0) discard;", "discard;"),
     ("particle cutoff", BLENDED_PARTICLE,
      "fade *= CutoffFade(texel.a, input.cutoff, cutoffLength, fadeByte, normalizedFade);", "fade *= 0.0;"),
@@ -402,14 +407,14 @@ POST_GODRAYS_PROBES = [
 POST_COMPOSITION_PROBES = [
     ("probe reflection", "SM_SHADER_A90845D083D67373", "ProbeUv(reflected)", "ProbeUv(-reflected)"),
     ("reflection mip", "SM_SHADER_A90845D083D67373", "ProbeLod(material.y)", "0.0"),
-    ("profile mask", "SM_SHADER_02F5E4CBB117A82B", "material.w < 240.0 / 255.0", "material.w < 1.0"),
+    ("profile mask", "SM_SHADER_02F5E4CBB117A82B", "material.w < WATER_REFLECTION_TAG", "material.w < 1.0"),
     ("orthographic camera", "SM_SHADER_9B59FB54A427A74F",
      "corner + cb_vViewTranslate", "corner * depth"),
     ("water height", "SM_SHADER_F77E80661790CD86", "world.z < height", "false"),
     ("caustic intensity", "SM_SHADER_F77E80661790CD86",
      "directLight * caustics * facing", "directLight * 0.0"),
     ("caustic UV", "SM_SHADER_C9D43E6AA1E137A9", "waterUv * secondScale", "waterUv * firstScale"),
-    ("cascade occlusion", "SM_SHADER_B79B7C646D15CCA5", "flags != 1", "flags != 2"),
+    ("cascade occlusion", "SM_SHADER_B79B7C646D15CCA5", "model != MODEL_FOLIAGE", "model != MODEL_CLUTTER"),
     ("emissive fog", "SM_SHADER_2A022B2646350723", "glow * 0.35", "glow * 0.0"),
     ("depth history", "SM_SHADER_2A022B2646350723", "min(0.5, glow * 0.5)", "0.0"),
 ]
@@ -436,7 +441,7 @@ def indirect_shared_probes(selector: str):
     # Mutate it in isolation in a real consumer of each resolution.
     return [
         ("AO depth range", selector, "AO_DEPTH_RANGE = 499.9", "AO_DEPTH_RANGE = 49.9"),
-        ("gloss response", selector, "pow(abs(1.0 - material.y), 0.75)", "0.5"),
+        ("gloss response", selector, "pow(abs(roughness), 0.75)", "0.5"),
         ("camera stability", selector, "cameraMotion / tolerance", "1.0"),
         ("near history", selector, "saturate((depth - 0.8) * 4.0) * 0.2 + 0.8", "0.2"),
     ]
@@ -480,21 +485,21 @@ INDIRECT_LIGHT_PROBES = [
      "visibility.x = TraceScreenShadow", "visibility.x = 0.6 * TraceScreenShadow"),
     ("advance near hit", "SM_SHADER_14DEC489D94CD186", "stepDepth *= 0.85", "stepDepth *= 0.5"),
     ("advance behind", "SM_SHADER_14DEC489D94CD186", "stepDepth *= 1.2", "stepDepth *= 1.6"),
-    ("rounded tag", "SM_SHADER_BC99D8BB857660DE", "(tags & 7u) == 2u", "(tags & 7u) == 3u"),
+    ("rounded tag", "SM_SHADER_BC99D8BB857660DE", "models == MODEL_CLUTTER", "models == 3u"),
     ("low horizon", "SM_SHADER_C8226CAD251A2CEA",
      "search.stepSize * step", "search.stepSize * (step + 1)"),
     ("high horizon", "SM_SHADER_144A4DCC88EBE22A", "AO_STEPS = 3", "AO_STEPS = 2"),
     ("orthographic eye", "SM_SHADER_EEE21E1B28245674",
-     "corner + cb_vViewTranslate", "corner - cb_vViewTranslate"),
+     "surface.position.xy += cb_vViewTranslate", "surface.position.xy -= cb_vViewTranslate"),
     ("local probe", "SM_SHADER_489C343A35C3540B",
-     "probe.rgb * (weight * score)", "probe.bgr * (weight * score)"),
+     "probe.rgb * contribution", "probe.bgr * contribution"),
     ("fallback probe", "SM_SHADER_489C343A35C3540B",
      "blend.fallback += color * weight", "blend.fallback += color.bgr * weight"),
     ("metal tint", "SM_SHADER_489C343A35C3540B", "metal.rgb, metal.a", "metal.grb, metal.a"),
     ("irradiance", "SM_SHADER_6E26988F10B3B1AD", "gi.rgb + gi.rgb", "gi.zyx + gi.zyx"),
     ("probe AO", "SM_SHADER_E2F8A73FD9B8DD2E",
      "ao = taAo.SampleLevel", "ao = 0.3 * taAo.SampleLevel"),
-    ("daylight", "SM_SHADER_17A15E48E345A178", "0.6, 1.0 - dark * dark", "0.1, 1.0 - dark * dark"),
+    ("daylight", "SM_SHADER_17A15E48E345A178", "0.6, intensity", "0.1, intensity"),
     ("previous camera", "SM_SHADER_6499CBF6AC5FDE82",
      "cb_xPrevWorldToViewProjection, float4(world, 1.0)", "cb_xViewToProjection, float4(world, 0.5) + float4(1,1,1,1)"),
     ("negative volatility", "SM_SHADER_6499CBF6AC5FDE82",
@@ -509,7 +514,7 @@ INDIRECT_LIGHT_PROBES = [
      "tSSR.SampleLevel(LinearClampClamp, trace.lastUv, search.mip)", "tSSR.SampleLevel(LinearClampClamp, trace.lastUv, search.mip).bgr"),
     ("ultra gather", "SM_SHADER_7A72885A7E847814", "int2(mip, mip)", "int2(mip, 0)"),
     ("AO spread", "SM_SHADER_4BBC2E1DE2D126E1",
-     "HorizonVisibility(surface, history.spread)", "HorizonVisibility(surface, 1.0)"),
+     "HorizonVisibility(surface, gi.spread)", "HorizonVisibility(surface, 1.0)"),
     ("AO ray occlusion", "SM_SHADER_86B8C39B962C270D",
      "trace.occlusion * (1.5 / 16.0)", "trace.occlusion * (0.5 / 16.0)"),
 ]
@@ -987,20 +992,15 @@ def vertex_probes(module: str, records: list[dict]):
             yield label, match["selector"], original, edit
 
 
-def check(
-    corpus: Path, manifest: dict, cases: int, warp: bool, module: str, *, prove: bool = False,
-    bitwise: bool = False,
-) -> list[dict]:
-    records = [s for s in manifest["shaders"] if s["source_name"] == module]
-    edits = [*PROBES[module], *vertex_probes(module, records)]
-    return check_probes(corpus, manifest, cases, warp, module, edits, prove=prove, bitwise=bitwise)
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path)
     parser.add_argument("--cases", type=int, default=64)
     parser.add_argument("--module", choices=PROBES, action="append")
+    parser.add_argument(
+        "--check-markers", action="store_true",
+        help="only check mutation sites in specialized HLSL, without using a D3D11 device",
+    )
     parser.add_argument("--warp", action="store_true")
     parser.add_argument("--bitwise", action="store_true", help="require identical readback bits")
     parser.add_argument(
@@ -1009,12 +1009,25 @@ def main() -> int:
     )
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
+    if args.check_markers and (args.report or args.prove):
+        parser.error("--check-markers does not run probes or create proof reports")
     verify_output(args.corpus, verify_hlsl_fingerprints=False)
     manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
+    edits = {}
+    for module in args.module or PROBES:
+        records = [s for s in manifest["shaders"] if s["source_name"] == module]
+        edits[module] = [*PROBES[module], *vertex_probes(module, records)]
+    try:
+        batches = prepare_probes(args.corpus, manifest, edits)
+    except ToolchainError as error:
+        parser.error(str(error))
+    print(f"Located {sum(len(b.edits) for b in batches)} edits in {len(batches)} modules", flush=True)
+    if args.check_markers:
+        return 0
     results = [
-        row for module in (args.module or PROBES)
-        for row in check(
-            args.corpus, manifest, args.cases, args.warp, module,
+        row for batch in batches
+        for row in run_probes(
+            args.corpus, manifest, args.cases, args.warp, batch,
             prove=args.prove, bitwise=args.bitwise,
         )
     ]

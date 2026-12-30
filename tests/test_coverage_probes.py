@@ -1,4 +1,5 @@
 from collections import Counter
+import hashlib
 from pathlib import Path
 import runpy
 
@@ -33,7 +34,31 @@ def test_markers_are_selected_by_pass_and_skip_vertices():
         list(coverage.marker_probes("ssgi_cascade", records[:2]))
 
 
-def test_probe_requires_a_stable_difference_after_a_passing_baseline(monkeypatch, tmp_path):
+@pytest.fixture
+def demo():
+    return {"shaders": [{"source_name": "demo", "selector": "a"}]}
+
+
+def test_all_stale_edits_are_reported_before_running_a_device(monkeypatch, tmp_path, demo):
+    def expand(root, records, *, selector):
+        assert selector == {"a"}
+        return {"a": "x y y z"}
+
+    monkeypatch.setattr(coverage, "expand_semantic_records", expand)
+    monkeypatch.setattr(coverage, "fuzz_semantic_shader", lambda *a, **k: pytest.fail("device"))
+    with pytest.raises(ToolchainError) as error:
+        coverage.check_probes(tmp_path, demo, 3, True, "demo", [
+            ("valid", "a", "x", "z"), ("removed", "a", "q", "r"),
+            ("ambiguous", "a", "y", "w"), ("noop", "a", "z", "z"),
+            ("retired", "b", "w", "z"),
+        ])
+    assert "removed: found 0" in str(error.value)
+    assert "ambiguous: found 2" in str(error.value)
+    assert "noop: unchanged edit" in str(error.value)
+    assert "retired: missing selector" in str(error.value)
+
+
+def test_probe_requires_a_stable_difference_after_a_passing_baseline(monkeypatch, tmp_path, demo):
     calls = []
     baseline = {"passed": True, "tested_cases": 3}
     replay = {"baseline_changed_values": 0, "candidate_changed_values": 0, "pair_differing_values": 1}
@@ -47,13 +72,16 @@ def test_probe_requires_a_stable_difference_after_a_passing_baseline(monkeypatch
             "max_absolute_error": 1.0, "replay": replay,
         }}
 
-    monkeypatch.setattr(coverage, "expand_semantic_records", lambda root, records: {})
+    monkeypatch.setattr(coverage, "expand_semantic_records", lambda *a, **kw: {"a": "x z"})
     monkeypatch.setattr(coverage, "fuzz_semantic_shader", run)
-    args = (tmp_path, {"shaders": []}, 3, True, "demo",
+    args = (tmp_path, demo, 3, True, "demo",
             [("first", "a", "x", "y"), ("second", "a", "z", "w")])
     results = coverage.check_probes(*args)
     assert calls == [None, {"x": "y"}, {"z": "w"}]
     assert all(r["reached"] and r["first_case"] == 0 for r in results)
+    assert results[1]["edit"] == {"original": "z", "replacement": "w"}
+    assert results[1]["source_sha256"] == hashlib.sha256(b"x z").hexdigest()
+    assert results[1]["edited_source_sha256"] == hashlib.sha256(b"x w").hexdigest()
 
     replay["pair_differing_values"] = 0
     with pytest.raises(ToolchainError, match="unstable"):
@@ -63,7 +91,7 @@ def test_probe_requires_a_stable_difference_after_a_passing_baseline(monkeypatch
         coverage.check_probes(*args)
 
 
-def test_mutation_campaign_checks_the_proof_against_the_device(monkeypatch, tmp_path):
+def test_mutation_campaign_checks_the_proof_against_the_device(monkeypatch, tmp_path, demo):
     baseline = {"status": "proved"}
     mutant = {"status": "inconclusive"}
 
@@ -78,9 +106,9 @@ def test_mutation_campaign_checks_the_proof_against_the_device(monkeypatch, tmp_
             "validation": mutant if source_replacements else baseline,
         }
 
-    monkeypatch.setattr(coverage, "expand_semantic_records", lambda root, records: {})
+    monkeypatch.setattr(coverage, "expand_semantic_records", lambda *a, **kw: {"a": "x"})
     monkeypatch.setattr(coverage, "fuzz_semantic_shader", run)
-    args = (tmp_path, {"shaders": []}, 3, True, "demo", [("position", "a", "x", "y")])
+    args = (tmp_path, demo, 3, True, "demo", [("position", "a", "x", "y")])
     row, = coverage.check_probes(*args, prove=True)
     assert row["baseline_validation"] == baseline
     assert row["validation"] == mutant

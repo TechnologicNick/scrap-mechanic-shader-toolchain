@@ -179,10 +179,10 @@ and verified compiler output in the cache build. These checks cover
 specific inputs and pipeline settings. The SSA proofs cover the stated
 model for all inputs.
 
-On WARP the 447 deliberate edits across 80 modules changed 1,274,329
-values. None passed translation validation. The checker produced 337
-countermodels, reported 91 interface changes and declined 19 unsupported
-comparisons. For those 19, the device result establishes the observed
+On WARP the 450 deliberate edits across 80 modules changed 1,274,511
+values. None passed translation validation. The checker produced 339
+countermodels, reported 91 interface changes and declined 20 unsupported
+comparisons. For those 20, the device result establishes the observed
 difference. In separate arithmetic probes, WARP produced 364 bit
 differences in 7,128 operand swaps, including signed zeros and NaN payloads.
 The RTX 5090 produced none in that sample. See the [device probe
@@ -209,9 +209,17 @@ uv run python scripts\fuzz-module-batch.py output indirect_light --all `
   --stage pixel --jobs 4 --cases 1024 --seed 0x534D5F5348415245 --bitwise --prove
 uv run python scripts\fuzz-module-batch.py output indirect_light --all `
   --stage pixel --jobs 4 --cases 1024 --seed 0x534D5F5348415245 --bitwise --prove --warp
+uv run python scripts\check-shader-coverage.py output --check-markers
 uv run python scripts\check-shader-coverage.py output --warp --cases 64 --prove --bitwise `
   --report build\mutations.json
 ```
+
+The marker check specializes just the selected shaders and reports missing
+or ambiguous mutation sites together. It does not need a device. Every
+mutation run also performs that check before drawing. The JSON report
+records the original and replacement text and the SHA-256 of both FXC
+inputs. Apply the edit once to the specialized source in memory, leaving
+the shared HLSL unchanged.
 
 For the ordered campaign, replace `--prove` with `--restore-order` in the
 two batch commands. The tool checks the original and emitted shader hashes

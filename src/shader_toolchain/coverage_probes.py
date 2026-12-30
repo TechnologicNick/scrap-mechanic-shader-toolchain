@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from .gpu_fuzz import fuzz_semantic_shader
@@ -67,21 +69,53 @@ def marker_probes(module: str, records: list[dict]) -> Iterator[Probe]:
             yield label, shader["selector"], marker, f"{marker}\n    {statement}"
 
 
-def check_probes(
-    corpus: Path, manifest: dict, cases: int, warp: bool, module: str,
-    edits: Iterable[Probe] = (), *, prove: bool = False, bitwise: bool = False,
+@dataclass
+class ProbeBatch:
+    module: str
+    edits: list[Probe]
+    sources: dict[str, str]
+
+
+def prepare_probes(
+    corpus: Path, manifest: dict, modules: dict[str, Iterable[Probe]],
+) -> list[ProbeBatch]:
+    """Find all stale probes before the first compile or device run."""
+    batches = []
+    errors = []
+    for module, edits in modules.items():
+        records = [s for s in manifest["shaders"] if s["source_name"] == module]
+        probes = [*edits, *marker_probes(module, records)]
+        if not probes:
+            errors.append(f"missing probes for {module}")
+            continue
+        requested = {key for _, key, _, _ in probes}
+        selected = requested.intersection(s["selector"] for s in records)
+        sources = expand_semantic_records(corpus, records, selector=selected) if selected else {}
+        for label, key, original, edit in probes:
+            site = f"{module} {key} {label}"
+            if key not in sources:
+                errors.append(f"{site}: missing selector")
+            elif original == edit:
+                errors.append(f"{site}: unchanged edit")
+            elif (count := sources[key].count(original)) != 1:
+                errors.append(f"{site}: found {count} occurrences of {original!r}, expected one")
+        batches.append(ProbeBatch(module, probes, sources))
+    if errors:
+        raise ToolchainError("invalid shader probes:\n" + "\n".join(errors))
+    return batches
+
+
+def run_probes(
+    corpus: Path, manifest: dict, cases: int, warp: bool, batch: ProbeBatch, *,
+    prove: bool = False, bitwise: bool = False,
 ) -> list[dict]:
     """Require a passing unmodified shader before accepting any detected edit."""
-    records = [s for s in manifest["shaders"] if s["source_name"] == module]
-    probes = [*edits, *marker_probes(module, records)]
-    if not probes:
-        raise ToolchainError(f"missing probes for {module}")
-    sources = expand_semantic_records(corpus, records)
+    module, sources = batch.module, batch.sources
     checked = {}
     if prove:
         from .proof.solver import SUCCESS
     results = []
-    for label, selector, original, edit in probes:
+    for label, selector, original, edit in batch.edits:
         options = dict(
             source_name=module, pixel_selector=selector, cases=cases, warp=warp,
             verify_corpus=False, manifest=manifest, expanded_sources=sources, prove=prove,
@@ -111,8 +145,12 @@ def check_probes(
             or not replay["pair_differing_values"]
         ):
             raise ToolchainError(f"{selector} {label} probe is unstable on replay: {replay}")
+        source = sources[selector]
         row = {
             "module": module, "selector": selector, "path": label, "reached": reached,
+            "edit": {"original": original, "replacement": edit},
+            "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+            "edited_source_sha256": hashlib.sha256(source.replace(original, edit).encode()).hexdigest(),
             "first_case": comparison.get("failed_case"),
             "max_absolute_error": comparison["max_absolute_error"],
             "differing_values": comparison.get("differing_values", 0),
@@ -131,6 +169,14 @@ def check_probes(
         results.append(row)
         print(f"{'REACHED' if reached else 'MISSED '} {selector} {label}", flush=True)
     return results
+
+
+def check_probes(
+    corpus: Path, manifest: dict, cases: int, warp: bool, module: str,
+    edits: Iterable[Probe] = (), *, prove: bool = False, bitwise: bool = False,
+) -> list[dict]:
+    batch, = prepare_probes(corpus, manifest, {module: edits})
+    return run_probes(corpus, manifest, cases, warp, batch, prove=prove, bitwise=bitwise)
 
 
 def check_canaries(module: str) -> int:
