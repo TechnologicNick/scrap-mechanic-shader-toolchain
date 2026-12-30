@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import struct
 import tempfile
 import zipfile
@@ -130,7 +132,14 @@ def _shared_sources(module: _Module, source: SharedModule, variants: list[dict])
     ]
 
 
-def _device_tests(root: Path, device: str | None, cross_check: bool) -> None:
+def _archive_probes(path: Path, dest: Path) -> None:
+    with zipfile.ZipFile(dest, "x", zipfile.ZIP_DEFLATED) as archive:
+        for file in sorted(path.rglob("*")):
+            if file.is_file():
+                archive.write(file, file.relative_to(path))
+
+
+def _device_tests(root: Path, device: str | None, cross_check: bool, harness: Path | None = None) -> None:
     """Keep empirical measurements out of the proof report and replay bundle."""
     data = None
     if device:
@@ -138,7 +147,7 @@ def _device_tests(root: Path, device: str | None, cross_check: bool) -> None:
 
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "probes"
-            data = probe_fp32(device=device, cross_check=cross_check, evidence=path)
+            data = probe_fp32(device=device, cross_check=cross_check, evidence=path, harness=harness)
             for name, row in data["devices"].items():
                 for op, record in row["operations"].items():
                     # The first three lanes echo the inputs checked by the
@@ -147,31 +156,80 @@ def _device_tests(root: Path, device: str | None, cross_check: bool) -> None:
                         [v[0] for v in struct.iter_unpack("<12xI", (path / op / name / file).read_bytes())]
                         for file in ("baseline.bin", "candidate.bin")
                     ]
-            with zipfile.ZipFile(root / "fp32-probes.zip", "x", zipfile.ZIP_DEFLATED) as archive:
-                for file in sorted(path.rglob("*")):
-                    if file.is_file():
-                        archive.write(file, file.relative_to(path))
+            _archive_probes(path, root / "fp32-probes.zip")
     _script(root / "_reader" / "devices.js", "loadDeviceProbes", data)
+
+
+def _bind_glass(path: Path, data: dict, report: dict) -> str:
+    """Tie empirical results to both viewer programs and their precise SMT queries."""
+    selector = data["selector"]
+    programs = data["programs"]
+    row = next((r for r in report["shaders"] if r["selector"] == selector), None)
+    if not row or "restored" not in row:
+        raise ToolchainError("glass comparison missing from the ordered viewer")
+    folder = path / "proof" / selector[10:]
+    saved = json.loads((folder / "result.json").read_bytes())
+    if (programs["original"] != row["original_sha256"] or programs["fxc"] != row["rebuilt_sha256"]
+            or programs["restored"] != row["restored"]["rebuilt_sha256"]
+            or saved["query_sha256"] != row["query_sha256"]
+            or saved["restored"]["query_sha256"] != row["restored"]["query_sha256"]
+            or "shared" in report and saved["source_sha256"] != report["shared"][selector]["source_sha256"]):
+        raise ToolchainError("glass probe differs from the verified export")
+    # Deep-link the precise scalar assumption, even when the program uses
+    # other max swaps. Requiring its site keeps this independent of SSA IDs.
+    query = (folder / "query.smt2").read_bytes()
+    if hashlib.sha256(query).hexdigest() != row["query_sha256"]:
+        raise ToolchainError("glass query differs from the verified export")
+    match = re.search(
+        rf"(?m)^; rebuilt DWORD {data['offset']}\n[^;]*; symmetry of max at (v\d+),", query.decode(),
+    )
+    if not match:
+        raise ToolchainError("missing glass alpha swap in the verified query")
+    return match[1]
+
+
+def _glass_example(
+    corpus: Path, root: Path, device: str, cross_check: bool, harness: Path | None = None,
+) -> None:
+    from .glass_probe import probe_glass
+
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "glass"
+        data = probe_glass(corpus, device=device, cross_check=cross_check, harness=harness, evidence=path)
+        if any(result["differences"]["restored"] for result in data["devices"].values()):
+            raise ToolchainError("restored glass draw differs, run probe-glass --evidence to inspect it")
+        premise = _bind_glass(path, data, json.loads((root / "proofs.json").read_bytes()))
+        _archive_probes(path, root / "glass-probe.zip")
+        _script(root / "_reader" / "glass-data.js", "loadGlassProbe", {**data, "premise": premise})
 
 
 def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
     cross_check: bool = False, fp32: bool = False,
     probe_device: str | None = None, restore_order: bool = False,
+    glass_device: str | None = None, harness: Path | None = None,
     bindings: Bindings | None = None, verify_shared: bool = False,
     progress: Progress | None = None,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
+    if glass_device:
+        from .glass_probe import EXAMPLE
+
+        if not any(row["selector"] == "SM_SHADER_" + EXAMPLE for row in rows):
+            raise ToolchainError(f"--probe-glass needs main_part pixel shader {EXAMPLE} in the export")
     originals, groups, sources, laws = prepare_viewer(
-        corpus, root, records, rows, cross_check=cross_check, fp32=fp32, probe_device=probe_device,
+        corpus, root, records, rows, cross_check=cross_check, fp32=fp32, probe_device=probe_device, harness=harness,
     )
     if jobs is None:
         jobs = DEFAULT_WORKERS if len(rows) >= DEFAULT_WORKERS else 1
     with closing(comparisons(
         sources, jobs=min(jobs, len(rows)), cross_check=cross_check, restore_order=restore_order,
     )) as results:
-        return _publish(corpus, root, originals, groups, results, laws, bindings=bindings,
-                        shared_jobs=jobs if verify_shared else None, progress=progress)
+        summary = _publish(corpus, root, originals, groups, results, laws, bindings=bindings,
+                           shared_jobs=jobs if verify_shared else None, progress=progress)
+    if glass_device:
+        _glass_example(corpus, root, glass_device, cross_check, harness)
+    return summary
 
 
 def _bind_shared(
@@ -288,6 +346,7 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
 def prepare_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *,
     cross_check: bool = False, fp32: bool = False, probe_device: str | None = None,
+    harness: Path | None = None,
 ):
     """Share viewer assets and exact on-disk inputs between development and fresh exports."""
     assets = files("shader_toolchain").joinpath("reader")
@@ -300,11 +359,12 @@ def prepare_viewer(
 
         laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
     _script(data / "fp32.js", "loadFloatLaws", laws)
-    _device_tests(root, probe_device, cross_check)
+    _device_tests(root, probe_device, cross_check, harness)
+    _script(data / "glass-data.js", "loadGlassProbe", None)
     scripts = (
         "viewer.css", "code.js", "source.js", "names.js", "diff.js", "trace.js",
         "binary.js", "words.js", "execute.js", "lift.js", "check.js",
-        "check-library.js", "local.js", "probes.js", "packing.js", "summary.js", "viewer.js",
+        "check-library.js", "local.js", "probes.js", "glass.js", "packing.js", "summary.js", "viewer.js",
     )
     for path in (root / "index.html", *(data / p for p in scripts)):
         path.write_bytes(assets.joinpath(path.name).read_bytes())

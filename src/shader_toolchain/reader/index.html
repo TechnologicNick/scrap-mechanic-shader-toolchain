@@ -20,6 +20,8 @@
   <script defer src="_reader/local.js"></script>
   <script defer src="_reader/probes.js"></script>
   <script defer src="_reader/devices.js"></script>
+  <script defer src="_reader/glass.js"></script>
+  <script defer src="_reader/glass-data.js"></script>
   <script defer src="_reader/summary.js"></script>
   <script defer src="_reader/swaps.js"></script>
   <script defer src="_reader/fp32.js"></script>
@@ -178,6 +180,7 @@
         <option value="packed-restored" hidden>Packed ordered</option>
         <option value="swaps">Operand swaps</option>
         <option value="devices" hidden>Device probes</option>
+        <option value="glass" hidden>Glass alpha</option>
       </select>
       <input id="summaryQuery" type="search" placeholder="Find module" aria-label="Find module" autocomplete="off" spellcheck="false">
       <select id="summaryStage" aria-label="Filter by shader stage">
@@ -205,6 +208,10 @@
         or a variant count for the full list.</span>
       <span id="probeHint" hidden>These are synthetic compute shaders. The ZIP contains both programs, their conditional proofs and the captured input and result words.
         <a href="fp32-probes.zip" download>Probe evidence ZIP ↓</a>
+      </span>
+      <span id="glassHint" hidden>Single swap changes only the last max in FXC. Restored uses the entire verified plan.
+        This test uses synthetic inputs and makes no claim about visible differences in the game.
+        <a href="glass-probe.zip" download>Glass captures ZIP ↓</a>
       </span>
       <a id="proofReport" href="proofs.json" download>Results JSON ↓</a>
       <details id="offlineInfo">

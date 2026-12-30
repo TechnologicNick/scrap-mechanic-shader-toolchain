@@ -123,6 +123,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="include synthetic device measurements in the offline proof viewer",
     )
     export_parser.add_argument(
+        "--probe-glass", choices=("hardware", "warp", "both"),
+        help="include the main_part alpha capture in an ordered viewer (requires EC21452B378AE81B)",
+    )
+    export_parser.add_argument("--harness", type=Path, help="override the D3D11 probe executable")
+    export_parser.add_argument(
         "--define", action="append", help="require a recovered definition (repeatable)"
     )
     export_parser.add_argument(
@@ -343,6 +348,7 @@ def main() -> int:
                 args.corpus, args.output, modules=args.module, stage=args.stage,
                 required_defines=args.define, excluded_defines=args.without, viewer=args.viewer,
                 jobs=args.jobs, cross_check=args.cvc5, fp32=args.fp32, probe_device=args.probe_fp32,
+                glass_device=args.probe_glass, harness=args.harness,
                 restore_order=args.restore_order, verify_shared=args.verify_shared, original_cache=args.original_cache,
                 rebuilt_cache=args.rebuilt_cache, restored_cache=args.restored_cache,
                 require_all=args.require_all, progress=report_progress,

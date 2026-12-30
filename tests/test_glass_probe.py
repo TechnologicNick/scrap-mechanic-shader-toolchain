@@ -1,15 +1,19 @@
 """The directed glass example must bind a single FXC swap and exact word captures."""
 
+import hashlib
+import json
 import struct
 
 import pytest
 
 from shader_toolchain.dxbc import parse
+from shader_toolchain.export import export_library
 from shader_toolchain.glass_probe import _SEED, _check_capture, _isolate
 from shader_toolchain.proof.tokens import decode
 from shader_toolchain.reconstruct import ToolchainError
 from shader_toolchain.sbc import D3DCompiler
-from test_proof_batch import has_writer
+from shader_toolchain.viewer import _bind_glass
+from test_proof_batch import demo, has_writer
 
 
 @pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")
@@ -64,3 +68,40 @@ def test_glass_probe_checks_inputs_outputs_and_repeated_difference(tmp_path):
     (tmp_path / "candidate.bin").write_bytes(bytes(2044))
     with pytest.raises(ToolchainError, match="incomplete"):
         check()
+
+
+def test_glass_viewer_binds_the_programs_both_queries_and_one_specific_swap(tmp_path):
+    key = "1234567890ABCDEF"
+    selector = "SM_SHADER_" + key
+    folder = tmp_path / "proof" / key
+    folder.mkdir(parents=True)
+    query = b"; rebuilt DWORD 3\n; symmetry of max at v1,\n; rebuilt DWORD 5\n; symmetry of max at v9,\n"
+    (folder / "query.smt2").write_bytes(query)
+    proof = {
+        "selector": selector, "source_sha256": "shared", "original_sha256": "a", "rebuilt_sha256": "b",
+        "query_sha256": hashlib.sha256(query).hexdigest(),
+        "restored": {"rebuilt_sha256": "c", "query_sha256": "ordered"},
+    }
+    (folder / "result.json").write_text(json.dumps(proof))
+    data = {"selector": selector, "offset": 5, "programs": {"original": "a", "fxc": "b", "restored": "c"}}
+    report = {"shaders": [proof], "shared": {selector: {"source_sha256": "shared"}}}
+    assert _bind_glass(tmp_path, data, report) == "v9"
+    for side in data["programs"]:
+        with pytest.raises(ToolchainError, match="differs"):
+            _bind_glass(tmp_path, {**data, "programs": {**data["programs"], side: "wrong"}}, report)
+    with pytest.raises(ToolchainError, match="missing"):
+        _bind_glass(tmp_path, {**data, "offset": 7}, report)
+    with pytest.raises(ToolchainError, match="differs"):
+        _bind_glass(tmp_path, data, {**report, "shared": {selector: {"source_sha256": "other"}}})
+    (folder / "query.smt2").write_bytes(query.replace(b"v9", b"v8"))
+    with pytest.raises(ToolchainError, match="query differs"):
+        _bind_glass(tmp_path, data, report)
+
+
+def test_glass_viewer_rejects_missing_stages_and_shader(demo, tmp_path):
+    target = tmp_path / "export"
+    with pytest.raises(ToolchainError, match="requires --viewer"):
+        export_library(demo, target, glass_device="warp")
+    with pytest.raises(ToolchainError, match="needs main_part"):
+        export_library(demo, target, viewer=True, restore_order=True, glass_device="warp")
+    assert not target.exists()

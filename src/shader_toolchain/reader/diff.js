@@ -315,7 +315,7 @@ function showDiff() {
   $("diffBar").hidden = $("diffHead").hidden = false;
   $("trace").hidden = !diffData.query;
   prepareSource();
-  const {word, mode, expression, source, premise} = hashState();
+  const {word, mode, expression, source, premise, glass} = hashState();
   if (mode) $("diffMode").value = mode;
   if (!packedView && $("diffMode").value === "packing") $("diffMode").value = "container";
   $("ssaMode").disabled = !diffGraph?.sites.size;
@@ -324,7 +324,11 @@ function showDiff() {
     if (!word) history.replaceState(null, "", "#" + current.id + diffPath());
   }
   renderDiff();
-  if (word) jumpToWord(word.side, word.offset, false);
+  if (glass && glassProbe?.selector === current.selector) {
+    if (!restoredView) jumpToWord("rebuilt", glassProbe.offset, false);
+    openGlass();
+  }
+  else if (word) jumpToWord(word.side, word.offset, false);
   else if (premise) showPremise(premise);
   else if (source) findSource(source);
   else if (expression && $("diffMode").value === "ssa") jumpToExpression(expression, false);
@@ -699,6 +703,11 @@ function showEvidence() {
   add("p", r.source_name + " · " + r.entry_point + " · " + r.profile + " · " + r.compiler_flags);
   if (canReplay) sharedEvidence(add);
   packingEvidence(add);
+  if (glassProbe?.selector === current.selector) {
+    const glass = add("button", "Inspect glass alpha on devices ↗");
+    glass.className = "inspect";
+    glass.onclick = openGlass;
+  }
   orderEvidence(add);
   if (cacheEntry()) add("h3", "Before packing · " + verdicts[r.status]);
   if (r.dxbc_exact) add("p", (r.operand_order ? "The restored output" : "FXC") +

@@ -465,6 +465,15 @@ word and requires a stable repeat of each difference. The command exits
 2 for differences on the fully restored program. Raw differences are
 measurements, so their presence alone does not fail this test.
 
+For an offline demonstration add `--probe-glass both` to an
+`export --viewer --restore-order` that includes `EC21452B378AE81B`.
+Open `#EC21452B378AE81B/diff/glass` or **Proof summary → Glass alpha**.
+Choose a sampler, input alpha and target, then select a pixel. The
+**Open max** link jumps to the instruction and **Trace swap** opens its
+specific proof premise. The viewer export checks that the original, FXC
+and restored binaries and both proof queries match the captured draw.
+The separate `glass-probe.zip` contains the evidence directory above.
+
 ### 6. Check and reproduce the refutations
 
 [Z3](../src/shader_toolchain/proof/solver.py) checks the quantifier-free

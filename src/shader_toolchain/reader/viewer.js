@@ -459,6 +459,8 @@ function draw() {
 
 function hashState() {
   const hash = location.hash.replace(/\/diff(?:\/restored)?(?:\/packed)?(?=\/|$)/i, "/diff");
+  const glass = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/glass$/i);
+  if (glass) return {row: shaders.get(glass[1].toUpperCase()), tab: DIFF, mode: "asm", glass: true};
   const premise = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/premise\/(v\d+)$/i);
   if (premise) return {
     row: shaders.get(premise[1].toUpperCase()), tab: DIFF, mode: "asm", premise: premise[2].toLowerCase(),

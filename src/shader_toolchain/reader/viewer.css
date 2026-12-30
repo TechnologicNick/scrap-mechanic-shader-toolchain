@@ -333,6 +333,18 @@ dialog::backdrop { background: #000a }
 #proofInfo .gridHint { display: none }
 #proofInfo details.probeDetails { max-height: 52dvh }
 .probeDetails a { display: inline-block; color: var(--blue); margin-top: 8px }
+.probeOps a { color: var(--blue); padding: 5px 10px; border: 1px solid #3b5068; border-radius: 5px; text-decoration: none }
+.probeOps a:hover { border-color: var(--blue) }
+.glassInputs label { min-width: min(132px, 100%) }
+.glassInputs label:nth-child(2) { flex: 1.65; min-width: min(204px, 100%) }
+.glassGrid { grid-template-columns: repeat(8, 1fr); gap: 3px; width: min(166px, 95%); margin: 8px auto }
+.glassGrid span { border-radius: 3px }
+.glassResults .probePair code.wordChanged { color: var(--gold) }
+.glassResults .glassCount { font-size: 12px }
+@media (max-width: 780px) {
+  .glassResults .hasDifferences { order: -1 }
+  .glassGrid { width: min(214px, 98%) }
+}
 #summaryTable :is(th,td) { text-align: right; padding: 4px 10px; white-space: nowrap; border-bottom: 1px solid var(--edge) }
 #summaryTable th { font-weight: 500 }
 #summaryTable th:first-child { position: sticky; left: 0; text-align: left; padding-left: 18px; background: var(--panel) }

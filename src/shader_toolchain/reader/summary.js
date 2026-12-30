@@ -132,6 +132,7 @@ function initSummary() {
   const law = $("summaryLaw"), selectedStage = $("summaryStage"), query = $("summaryQuery");
   const mode = $("summaryMode");
   mode.querySelector('[value="devices"]').hidden = !deviceProbes;
+  mode.querySelector('[value="glass"]').hidden = !glassProbe;
   const names = {
     name: "Module", total: "Variants", "dxbc-exact": "Identical DXBC",
     "program-exact": "Same program", proved: "Proved in model", conditional: "Conditional",
@@ -157,16 +158,29 @@ function initSummary() {
   }
 
   function render() {
-    const swaps = mode.value === "swaps", probes = mode.value === "devices";
+    const swaps = mode.value === "swaps", glass = mode.value === "glass";
+    const probes = mode.value === "devices" || glass;
     const ordered = mode.value.endsWith("restored"), packed = mode.value.startsWith("packed");
     $("moduleHint").hidden = swaps || probes || ordered || packed;
     $("orderHint").hidden = !ordered || packed;
     $("packingHint").hidden = !packed;
     $("swapHint").hidden = !swaps;
-    $("probeTable").hidden = $("probeHint").hidden = !probes;
+    $("probeTable").hidden = !probes;
+    $("probeHint").hidden = mode.value !== "devices";
+    $("glassHint").hidden = !glass;
     table.hidden = query.hidden = selectedStage.hidden = probes;
     law.hidden = probes || ordered;
     $("proofReport").hidden = $("offlineInfo").hidden = probes;
+    if (glass) {
+      $("summaryTitle").textContent = "Glass alpha · main_part";
+      $("summaryStats").textContent = glassProbe.selector.slice(10) + " · " +
+        Object.entries(glassProbe.devices).map(([name, row]) =>
+          (name === "warp" ? "WARP" : row.adapter) + " · " + count(row.differences.fxc) +
+          " / " + count(row.cases.length * 512) + " raw FXC words differ").join("  |  ");
+      $("probeTable").parentElement.scrollTop = 0;
+      renderGlass($("probeTable"));
+      return;
+    }
     if (probes) {
       $("summaryTitle").textContent = "Device probes";
       $("summaryStats").textContent = Object.entries(deviceProbes.devices).map(([name, row]) =>
