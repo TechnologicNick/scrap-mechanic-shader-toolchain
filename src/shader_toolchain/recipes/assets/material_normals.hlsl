@@ -137,8 +137,9 @@ float2 MaterialCapUv(float3 normal, float3 view)
     // order with the octahedral projection.
     float inv = rcp(1.0 + view.z);
     float xy = (view.x * view.y) * inv;
-    float3 right = float3(-view.x, 1.0 - (view.x * view.x) * inv, xy);
-    float3 up = float3(-view.y, xy, 1.0 - (view.y * view.y) * inv);
+    float2 diagonal = 1.0 - (view.xy * view.xy) * inv;
+    float3 right = float3(-view.x, diagonal.x, xy);
+    float3 up = float3(-view.y, xy, diagonal.y);
 #if PS_PERM_GBUFFER || PS_PERM_IMPOSTOR
     float2 uv = float2(dot(right, normal.zxy), dot(up, normal.zxy));
 #else

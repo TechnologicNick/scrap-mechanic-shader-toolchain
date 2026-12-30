@@ -111,11 +111,8 @@ void BlendLocalLight(uint packed, float3 color, inout float3 strongest, inout fl
 #endif
 
 #if SM_CLUSTERED
-float PointIntensity(uint id, float3 viewPosition, out float3 direction)
+float PointIntensity(uint id, float distance)
 {
-    float3 offset = cb_arrPoint[id].vPosition - viewPosition;
-    float distance = length(offset);
-    direction = offset / max(0.001, distance);
     float radius = saturate(distance * cb_arrPoint[id].fRcpRadius);
     float fade = 1.0 - pow(max(0.01, radius), cb_arrPoint[id].fFalloffFactor);
     return min(cb_arrPoint[id].fMaxIntensity, cb_arrPoint[id].fIntensity * fade);

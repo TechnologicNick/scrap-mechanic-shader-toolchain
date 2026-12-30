@@ -30,7 +30,7 @@ WaterLighting LightWater(MaterialVaryings input, float3 view, float3 normal, flo
     {
         float facing = dot(normal, -cb_vDirectionalLightDirectionView);
 #if SM_WATER_SHADOWS
-        light.visibility = TransparentVisibility(input.worldPosition, -depth, facing);
+        light.visibility = TransparentVisibility(input.worldPosition, depth, facing);
 #endif
         light.sun = light.visibility * 0.2 + 0.8;
         float diffuse = min(light.sun, abs(facing) * 0.25 + 0.75);

@@ -86,13 +86,13 @@ float4 SampleDiffuse(MaterialVaryings input, float2 uv)
 float4 ReadDiffuse(MaterialVaryings input, float3 normal, float3 view)
 {
 #if PS_FBDRF_DIF
-    float light = dot(normal, cb_vDirectionalLightDirectionView);
+    float light = dot(normal, cb_vDirectionalLightDirectionView) * -0.5 + 0.5;
 #if SM_THICKNESS
     float facing = dot(view.zxy, normal.zxy);
 #else
     float facing = dot(normal, view);
 #endif
-    float2 uv = float2(light * -0.5 + 0.5, facing);
+    float2 uv = float2(light, facing);
     return SampleDiffuse(input, clamp(uv, 0.01, 0.99));
 #elif SM_FLOW && !PS_DIF_UV1
     FlowCoordinates flow = FlowUv(input.uv.xy);

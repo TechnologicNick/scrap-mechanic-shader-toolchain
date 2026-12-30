@@ -1,56 +1,98 @@
 #if SM_MATERIAL_SUN
 #if PS_GLASS || PS_GLASS_OPAQUE
+struct GlassView
+{
+    float3 direction;
+    float depth;
+    float distance;
+#if SM_GLASS_PASS && PS_SHADER_QUALITY_HIGH
+    float3 worldPosition;
+#endif
+};
+
+GlassView PrepareGlassView(float3 position, float3 direction)
+{
+    GlassView view;
+    view.direction = direction;
+    view.depth = -position.z;
+#if SM_GLASS_PASS && PS_SHADER_QUALITY_HIGH
+    view.worldPosition = mul(viewToWorld, float4(position, 1)).xyz;
+#endif
+    view.distance = length(position);
+    return view;
+}
+
+// The same gloss curve controls sun and local highlights. Its complement
+// sets the reflection and refraction mip levels.
+struct GlassResponse
+{
+    float roughness;
+    float scale;
+    float exponent;
+};
+
+GlassResponse PrepareGlassResponse(MaterialSurface surface)
+{
+    GlassResponse response;
+    float glossSquared = surface.gloss * surface.gloss;
+    response.roughness = 1.0 - surface.gloss;
+    response.scale = dot(surface.specular.xx, surface.gloss.xx);
+    response.exponent = glossSquared * 750.0 + 35.0;
+    return response;
+}
+
 struct GlassLighting
 {
     float3 illumination;
-    float highlight;
     float transmitted;
+    float highlight;
 };
 
-float GlassHighlight(MaterialSurface surface, float3 view, float3 light, float intensity)
+float GlassHighlight(GlassResponse response, float3 normal, float3 view,
+                     float3 light, float intensity)
 {
     float3 halfVector = normalize(light + view);
-    float alignment = abs(dot(halfVector, surface.normal) * 0.5 + 0.5);
-    float exponent = surface.gloss * surface.gloss * 750.0 + 35.0;
-    float scale = dot(surface.specular.xx, surface.gloss.xx);
-    return saturate(pow(alignment, exponent) * intensity * scale);
+    float alignment = abs(dot(halfVector, normal) * 0.5 + 0.5);
+    return saturate(pow(alignment, response.exponent) * intensity * response.scale);
 }
 
-GlassLighting GlassSun(MaterialSurface surface, float3 position, float3 view, float3 light,
-                       float distance, float occlusion, float visibility)
+GlassLighting GlassSun(MaterialSurface surface, GlassView view, GlassResponse response,
+                       float3 light, float occlusion, float visibility)
 {
     GlassLighting sun = (GlassLighting)0;
 #if SM_SIMPLE_OPAQUE_GLASS
     sun.illumination = 0.4;
 #endif
-    if (cb_fDirectionalLightIntensity != 0.0)
+    if (bool(cb_fDirectionalLightIntensity))
     {
         float nDotL = dot(surface.normal, light);
 #if SM_GLASS_PASS && PS_SHADER_QUALITY_HIGH
-        visibility = TransparentVisibility(mul(viewToWorld, float4(position, 1)).xyz, position.z, nDotL);
+        visibility = TransparentVisibility(view.worldPosition, view.depth, nDotL);
 #endif
+        float angle = SunAngle(nDotL);
 #if PS_TRANSMISSION
         float transmission = max(0.0, nDotL) * cb_glass.fTransmissionRange;
-        transmission = min(visibility, transmission + cb_glass.fTransmissionBase);
+        transmission = min(transmission + cb_glass.fTransmissionBase, visibility);
 #else
-        float transmission = min(visibility, abs(nDotL));
+        float transmission = min(abs(nDotL), visibility);
 #endif
-        sun.illumination = DirectionalColor(SunAngle(nDotL), distance, occlusion, visibility) * cb_fDirectionalLightIntensity;
-        sun.transmitted = (cb_fDirectionalLightIntensity * visibility) * transmission;
-        sun.highlight = GlassHighlight(surface, view, light, transmission);
+        sun.illumination = DirectionalColor(angle, view.distance, occlusion, visibility)
+                         * cb_fDirectionalLightIntensity;
+        sun.transmitted = transmission * (cb_fDirectionalLightIntensity * visibility);
+        sun.highlight = GlassHighlight(response, surface.normal, view.direction, light, transmission);
     }
     return sun;
 }
 
 float GlassFresnel(MaterialSurface surface, float3 view)
 {
-    float grazing = 1.0 - dot(view, surface.normal);
+    float facing = dot(view, surface.normal);
 #if PS_LEGACY_GLASS
     float base = surface.gloss * 0.12 + 0.01;
 #else
     float base = surface.gloss * 0.5 + 0.01;
 #endif
-    return base + (1.0 - base) * pow(grazing, 5.0);
+    return base + (1.0 - base) * pow(1.0 - facing, 5.0);
 }
 
 #endif

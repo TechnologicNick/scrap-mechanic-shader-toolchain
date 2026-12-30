@@ -1,9 +1,9 @@
 #if (SM_INDIRECT_CLUSTER && PS_REFLECTION) || (PS_REFLECTION_MULTI && (SM_CLUSTERED || (PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE)))
 struct ProbeBlend
 {
+    float3 local;
     float3 fallback;
     float fallbackWeight;
-    float3 local;
     float localWeight;
     float coverage;
 #if PS_PROBE_GI
@@ -23,8 +23,9 @@ struct ProbeLighting
 float ProbeBoxDistance(float3 position, float3 center, float3 extent)
 {
     float3 delta = abs(center - position) - extent;
+    float outside = length(max(0.0, delta));
     float inside = min(0.0, max(max(delta.x, delta.y), delta.z));
-    return length(max(0.0, delta)) + inside;
+    return outside + inside;
 }
 
 float3 ProbeExitRay(uint id, float3 world, float3 ray, float3 inverseRay)
@@ -44,17 +45,18 @@ float LocalProbeScore(uint id, float3 world, float3 ray, float3 direction,
     float depth = DecodeProbeDepth(encodedDepth);
     float3 hit = cb_reflections.vecProbes[id].vPosition + direction * depth;
     float3 delta = world - hit;
-    float proximity = 1.0 - min(1.0, dot(delta, delta) * (1.0 / 4096.0));
+    float distanceSquared = dot(delta, delta);
     float distance = ProbeBoxDistance(hit, cb_reflections.vecProbes[id].vGpuPosition,
                                      cb_reflections.vecProbes[id].vGpuExtents);
     distance -= cb_reflections.vecProbes[id].fGpuMargin;
     float visibility = saturate(-distance * cb_reflections.vecProbes[id].fGpuMarginRcp);
     float alignment = dot(ray, direction) * 0.5 + 0.5;
     alignment *= alignment;
-    float confidence = visibility * (proximity * proximity);
-    float boost = (fade * (alignment * confidence)) * 10.0 + 1.0;
-    float weight = fade * max(visibilityFloor, visibility);
-    return weight * alignment * boost;
+    float proximity = 1.0 - min(1.0, distanceSquared * (1.0 / 4096.0));
+    float confidence = (proximity * proximity) * visibility;
+    float boost = ((confidence * alignment) * fade) * 10.0 + 1.0;
+    float weight = max(visibilityFloor, visibility) * fade;
+    return boost * (weight * alignment);
 }
 
 #if PS_PROBE_GI
@@ -79,7 +81,6 @@ float4 ProbeIrradiance(uint id, float3 world, float3 normal, float slot)
 ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 ray,
                                   float roughness, float3 worldNormal)
 {
-    float3 inverseRay = rcp(ray);
     float lod = roughness * 5.0;
 #if SM_INDIRECT_CLUSTER
     float visibilityFloor = 1.0 - saturate(roughness * 0.5);
@@ -89,6 +90,7 @@ ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 
     float blur = lod - 3.0;
     float parallaxFade = 1.0 - saturate(blur + blur);
 
+    float3 inverseRay = rcp(ray);
     ProbeBlend blend = (ProbeBlend)0;
     uint words = cluster.header & 0xff000000u;
     while (words)
@@ -106,13 +108,14 @@ ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 
             {
                 float fade = saturate(-distance * cb_reflections.vecProbes[id].fMarginRcp);
                 float fallback = cb_reflections.vecProbes[id].fIsFallback;
-                float weight = (fallback != 0.0 ? 1.0 : fade) * cb_reflections.vecProbes[id].fBlend;
+                float weight = (bool(fallback) ? 1.0 : fade) * cb_reflections.vecProbes[id].fBlend;
                 float parallax = cb_reflections.vecProbes[id].fParallax;
                 float slot = cb_reflections.vecProbes[id].fSlotIndex;
                 if (fallback == 1.0)
                 {
+                    bool project = parallax == 1.0;
                     float3 exit = ProbeExitRay(id, world, ray, inverseRay);
-                    float3 direction = parallax == 1.0 ? exit : ray;
+                    float3 direction = project ? exit : ray;
                     float3 uv = float3(ProbeUv(direction), slot);
                     float3 color = taReflection.SampleLevel(LinearMirrorMirror, uv, lod).rgb;
                     blend.fallbackWeight += weight;
@@ -120,15 +123,19 @@ ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 
                 }
                 else
                 {
+                    float amount = parallaxFade * parallax;
                     float3 exit = ProbeExitRay(id, world, ray, inverseRay);
-                    float3 direction = normalize(lerp(ray, normalize(exit), parallaxFade * parallax));
+                    float3 direction = normalize(lerp(ray, normalize(exit), amount));
                     float3 uv = float3(ProbeUv(direction), slot);
                     float4 probe = taReflection.SampleLevel(LinearMirrorMirror, uv, lod);
                     float score = LocalProbeScore(id, world, ray, direction, probe.a, fade, visibilityFloor);
+                    // The weight sum uses a MAD. The color path multiplies in
+                    // the opposite order and rounds before applying the mask.
+                    float contribution = score * weight;
+                    blend.localWeight += weight * score;
                     float valid = float(score > 0.0);
-                    blend.localWeight += score * weight;
                     blend.coverage += weight * valid;
-                    blend.local += probe.rgb * (weight * score) * valid;
+                    blend.local += probe.rgb * contribution * valid;
                 }
 #if PS_PROBE_GI
                 if (cb_reflections.vecProbes[id].fGiEnable != 0.0)

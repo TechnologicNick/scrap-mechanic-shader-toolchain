@@ -144,14 +144,15 @@ float CascadeVisibility(float3 world, float cameraFade)
 }
 
 #if !SM_DEFERRED_LIGHT && !SM_UPSCALE
-float TransparentVisibility(float3 world, float viewZ, float nDotL)
+float TransparentVisibility(float3 world, float viewDepth, float nDotL)
 {
     float visibility = 1.0;
     if (cb_fTransparentUseCascade != 0.0)
     {
+        float cameraFade = 1.0 - viewDepth * cb_vInverseCameraRange.x;
+        float cascade = CascadeVisibility(world, cameraFade);
         float fade = min(1.0, (abs(nDotL) + 0.4) * (1.0 / 0.6));
-        float cameraFade = 1.0 + viewZ * cb_vInverseCameraRange.x;
-        visibility = fade * fade * (3.0 + -2.0 * fade) * CascadeVisibility(world, cameraFade);
+        visibility = cascade * ((3.0 + -2.0 * fade) * (fade * fade));
     }
     return saturate(visibility - CloudShadow(world));
 }
