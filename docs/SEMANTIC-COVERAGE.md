@@ -98,12 +98,18 @@ and `--stage compute` with `--cases 1024` on their respective modules.
 ```powershell
 .\scripts\build-gpu-harness.ps1
 uv run python scripts\fuzz-module-batch.py output indirect_light --all `
-  --stage pixel --jobs 4 --cases 1024 --seed 0x534D5F5348415245
+  --stage pixel --jobs 4 --cases 1024 --seed 0x534D5F5348415245 --bitwise --prove
 uv run python scripts\fuzz-module-batch.py output indirect_light --all `
-  --stage pixel --jobs 4 --cases 1024 --seed 0x534D5F5348415245 --warp
-uv run python scripts\check-shader-coverage.py output --warp --cases 64 --prove `
+  --stage pixel --jobs 4 --cases 1024 --seed 0x534D5F5348415245 --bitwise --prove --warp
+uv run python scripts\check-shader-coverage.py output --warp --cases 64 --prove --bitwise `
   --report build\mutations.json
 ```
+
+For the ordered campaign, replace `--prove` with `--restore-order` in the
+two batch commands. The tool checks the original and emitted shader hashes
+against the proof and tests that exact pair. To retain each proof result
+and device comparison, add `--report build\module-results.json` with a
+different filename for each command.
 
 `gpu-fuzz --prove` validates the exact shader pair sent to the harness.
 The coverage script injects temporary source edits. A successful mutation

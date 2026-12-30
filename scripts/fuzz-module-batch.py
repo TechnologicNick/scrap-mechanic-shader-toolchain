@@ -11,6 +11,7 @@ from shader_toolchain.cli import add_source_options
 from shader_toolchain.gpu_fuzz import fuzz_semantic_shader
 from shader_toolchain.library import open_library
 from shader_toolchain.materialize import expand_semantic_records
+from shader_toolchain.proof.solver import SUCCESS
 from shader_toolchain.reconstruct import ToolchainError
 
 
@@ -29,6 +30,9 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
     parser.add_argument("--bitwise", action="store_true", help="require identical readback bits")
+    parser.add_argument("--prove", action="store_true", help="require a proof for each tested program")
+    parser.add_argument("--restore-order", action="store_true",
+                        help="also restore operand order and test the verified ordered program")
     add_source_options(parser)
     device = parser.add_mutually_exclusive_group()
     device.add_argument("--warp", action="store_true")
@@ -69,13 +73,32 @@ def main() -> int:
                     args.corpus, source_name=name, pixel_selector=shader["selector"],
                     cases=args.cases, seed=args.seed, warp=args.warp, verify_corpus=False,
                     driver_defaults=args.driver_defaults, bitwise=args.bitwise,
+                    prove=args.prove, restore_order=args.restore_order,
                     manifest=manifest, expanded_sources=sources,
                 )
                 if report["baseline_dxbc_sha256"] != shader["dxbc_sha256"]:
                     raise ToolchainError("the baseline DXBC differs from the manifest")
                 comparison = report["comparison"]
                 passed = comparison["passed"] and comparison["tested_cases"] == args.cases
-                if not passed:
+                if args.bitwise and passed and (
+                    not comparison.get("bitwise") or not comparison.get("compared_values")
+                    or comparison.get("exact_values") != comparison["compared_values"]
+                ):
+                    raise ToolchainError("incomplete bitwise comparison")
+                if args.prove or args.restore_order:
+                    proof = report["validation"]
+                    if (proof["original_sha256"] != report["baseline_dxbc_sha256"]
+                            or proof["rebuilt_sha256"] != report["candidate_dxbc_sha256"]):
+                        raise ToolchainError("validation does not describe the tested DXBC")
+                    row["validation"] = proof
+                    if "fxc_validation" in report:
+                        row["fxc_validation"] = report["fxc_validation"]
+                    if proof["status"] not in SUCCESS or (
+                        args.restore_order and (proof["status"] == "conditional" or proof["assumptions"])
+                    ):
+                        passed = False
+                        print(f"UNPROVED {name} {shader['selector']} {proof['status']}", flush=True)
+                if not comparison["passed"] or comparison["tested_cases"] != args.cases:
                     case = comparison.get("failed_case", "?")
                     output = comparison.get("worst_output") or comparison.get("failed_semantic")
                     replay = comparison.get("replay", {})

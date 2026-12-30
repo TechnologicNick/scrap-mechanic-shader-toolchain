@@ -62,3 +62,46 @@ def test_empty_batch_cannot_report_success(tmp_path, monkeypatch) -> None:
     with pytest.raises(SystemExit) as exit_code:
         runpy.run_path(str(SCRIPT))["main"]()
     assert exit_code.value.code != 0
+
+
+@pytest.mark.parametrize("flag,status,ok", [
+    ("--prove", "proved", True),
+    ("--prove", "conditional", True),
+    ("--prove", "inconclusive", False),
+    ("--restore-order", "conditional", False),
+    ("--restore-order", "proved", True),
+    ("--restore-order", "stale", False),
+    ("--restore-order", "zero-values", False),
+])
+def test_batch_requires_proof_for_the_actual_tested_bytes(tmp_path, monkeypatch, flag, status, ok):
+    row = {
+        "stage": "pixel", "source_name": "demo", "selector": "SM_SHADER_0000000000000001",
+        "semantic_hlsl_path": "semantic/demo.hlsl", "dxbc_sha256": "original",
+    }
+    (tmp_path / "manifest.json").write_text(json.dumps({"shaders": [row]}))
+
+    def compare(*args, **kwargs):
+        assert kwargs["prove"] == (flag == "--prove")
+        assert kwargs["restore_order"] == (flag == "--restore-order")
+        count = 0 if status == "zero-values" else 8
+        proof = {
+            "status": "proved" if status in {"stale", "zero-values"} else status,
+            "assumptions": ["symmetric-min"] if status == "conditional" else [],
+            "original_sha256": "original", "rebuilt_sha256": "stale" if status == "stale" else "new",
+        }
+        return {
+            "baseline_dxbc_sha256": "original", "candidate_dxbc_sha256": "new",
+            "comparison": {"passed": True, "bitwise": True, "tested_cases": kwargs["cases"],
+                           "compared_values": count, "exact_values": count},
+            "validation": proof,
+        }
+
+    monkeypatch.setattr(gpu_fuzz, "fuzz_semantic_shader", compare)
+    target = tmp_path / "results.json"
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(tmp_path), "demo", flag, "--bitwise",
+                                      "--report", str(target)])
+    assert runpy.run_path(str(SCRIPT))["main"]() == (0 if ok else 2)
+    item, = json.loads(target.read_bytes())
+    assert item["passed"] == ok
+    if "error" not in item:
+        assert item["validation"]["status"] == status
