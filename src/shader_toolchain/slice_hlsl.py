@@ -162,11 +162,12 @@ def slice_entry_point(source: str, entry_point: str | None = None) -> str:
         # other records. HLSL declares each type before use, so a backwards
         # walk finds the transitive layout even when mainCS names only the UAV.
         bindings = []
-        for text, code in reversed(list(_declarations(header))):
+        declarations = list(_declarations(header))
+        types = {match[1] for _, code in declarations if (match := _RECORD.fullmatch(code))}
+        for text, code in reversed(declarations):
             if not _exports(code).isdisjoint(live):
                 bindings.append(text)
-                if code.startswith(("struct ", "StructuredBuffer", "RWStructuredBuffer")):
-                    live.update(_IDENTIFIER.findall(code))
+                live.update(types.intersection(_IDENTIFIER.findall(code)))
     except _Unsupported:
         return source
     # Keep compiler inputs byte-identical where specialization has no effect.

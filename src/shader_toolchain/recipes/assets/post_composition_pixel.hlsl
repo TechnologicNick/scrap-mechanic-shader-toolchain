@@ -28,7 +28,7 @@ float3 EvaluateReflection(int3 pixel, float3 viewPosition, float4 material)
     float3 viewDirection = normalize(-viewPosition);
     float3 reflected = mul((float3x3)viewToWorld, reflect(-viewDirection, normal));
     float3 reflection = taReflection.SampleLevel(
-        LinearMirrorMirror_s, float3(ProbeUv(reflected), 0), ProbeLod(material.y)).rgb * material.x;
+        LinearMirrorMirror, float3(ProbeUv(reflected), 0), ProbeLod(material.y)).rgb * material.x;
 #endif
 #if PS_CASCADE
     float daylightFloor = (1.0 - cb_fTodFactor) * 0.25 + 0.75;
@@ -85,7 +85,7 @@ CompositionOutput mainPS(float4 position : SV_Position, float2 uv : UNSCALED_UV0
 
 #if PS_UNDER_WATER_FOG
     float2 waterUv = world.xy / cb_fWaterMapPatchSize;
-    float height = tWaterHeight.SampleLevel(PointWrapWrap_s, waterUv, 0.0)
+    float height = tWaterHeight.SampleLevel(PointWrapWrap, waterUv, 0.0)
         * cb_fWaterHeightScale + cb_fWaterSurface;
     uint fogLayer = uint(world.z < height);
     if (fogLayer)

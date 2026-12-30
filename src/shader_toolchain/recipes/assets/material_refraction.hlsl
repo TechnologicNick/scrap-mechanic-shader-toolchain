@@ -42,8 +42,8 @@ float WaterCaustics(float2 bed, float height)
     float2 scale = max(0.1, 1.25 - (layers * fade) * 0.3);
     float3 falloff = float3(1, 2, 1) - saturate(distance * float3(0.1, 0.05, 0.02));
     float lod = falloff.x + falloff.x;
-    float2 a = tWaterNormal.SampleLevel(LinearWrapWrap_s, uv * scale.x, lod);
-    float2 b = tWaterNormal.SampleLevel(LinearWrapWrap_s, uv * scale.y, lod);
+    float2 a = tWaterNormal.SampleLevel(LinearWrapWrap, uv * scale.x, lod);
+    float2 b = tWaterNormal.SampleLevel(LinearWrapWrap, uv * scale.y, lod);
     float2 slope = lerp(a, b, (distance - layer * 4.0) * 0.25) * 2.0 - 1.0;
     float focus = pow(1.0 - min(1.0, abs(dot(slope, 1.0))), falloff.y);
     float intensity = falloff.z * (cb_fDirectionalLightIntensity * 0.0500000119 + 0.25);

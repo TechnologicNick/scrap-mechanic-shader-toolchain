@@ -90,10 +90,10 @@ void mainPS(DecalVaryings input)
     uint4 layers = cb_arrDecals[input.decalIndex].vArrayIndicesColor;
 #if PS_DIFFUSE_OUTPUT || PS_MATERIAL_OUTPUT
     float4 tint = UnpackPaint(layers.w).wzyx;
-    float4 diffuse = tint * tDif.SampleLevel(LinearClampClamp_s, float3(atlasUv, layers.x), mip);
+    float4 diffuse = tint * tDif.SampleLevel(LinearClampClamp, float3(atlasUv, layers.x), mip);
 #endif
 #if PS_SAMPLE_AGS || PS_MATERIAL_OUTPUT
-    float3 ags = tAgs.SampleLevel(LinearClampClamp_s, float3(atlasUv, layers.z), mip);
+    float3 ags = tAgs.SampleLevel(LinearClampClamp, float3(atlasUv, layers.z), mip);
 #endif
 #if PS_DIFFUSE_OUTPUT
     output.diffuse = diffuse;
@@ -105,7 +105,7 @@ void mainPS(DecalVaryings input)
     output.material = float4(ags.zy * ags.x, 0.0, diffuse.a);
 #endif
 #if PS_NORMAL_OUTPUT
-    float2 detail = tNor.SampleLevel(LinearClampClamp_s, float3(atlasUv, layers.y), mip);
+    float2 detail = tNor.SampleLevel(LinearClampClamp, float3(atlasUv, layers.y), mip);
     float2 base = tGbufferNormal.Load(int3(pixel, 0));
     output.normal = ApplyDecalNormal(viewPosition, atlasUv, detail * (254.0 / 255.0 * 2.0) - 1.0, base);
 #endif

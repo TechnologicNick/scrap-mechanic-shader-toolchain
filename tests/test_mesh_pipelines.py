@@ -26,9 +26,9 @@ cbuffer CB_PROJECTION : register(b5) {
 }
 cbuffer CB_LINE : register(b0) { float fLineWidth, fTextureAspect, fScroll; }
 Texture2D<float4> tDif : register(t0);
-SamplerState LinearWrapWrap_s : register(s3);
+SamplerState LinearWrapWrap : register(s3);
 Texture2D<float> tDepth : register(t7);
-SamplerState PointClampClamp_s : register(s1);
+SamplerState PointClampClamp : register(s1);
 """
     flags = [
         "PIXEL_SHADER", "TRANSFER_SCREEN_UV", "PS_PERM_VISUALIZATION", "PS_END_FADE",
@@ -59,7 +59,7 @@ cbuffer CB_CLUTTER_IMPOSTOR : register(b6) {
     struct { float fScaleVariance; float2 vSize; float padding; } vecClutterSlots[256];
 }
 Texture2DArray<float4> taDiffuse : register(t0);
-SamplerState LinearClampClamp_s : register(s6);
+SamplerState LinearClampClamp : register(s6);
 """
     compiler = D3DCompiler()
     vs = stage_source(CLUTTER_IMPOSTOR, ["VERTEX_SHADER", "GBUFFER"], declarations)
@@ -84,9 +84,9 @@ cbuffer CB_IMPOSTORS : register(b6) {
 }
 Texture2DArray<float4> taDif : register(t0), taNormalMaterial : register(t1);
 Texture2D<float4> tDitherNoise : register(t14);
-SamplerState PointWrapWrap_s : register(s0);
-SamplerState PointClampClamp_s : register(s1);
-SamplerState LinearClampClamp_s : register(s6);
+SamplerState PointWrapWrap : register(s0);
+SamplerState PointClampClamp : register(s1);
+SamplerState LinearClampClamp : register(s6);
 """
     compiler = D3DCompiler()
     for mode in ("DEPTH", "GBUFFER"):
@@ -128,8 +128,8 @@ cbuffer CB_TILE_INFO : register(b0) {
 Texture2DArray<float4> taMatA : register(t3), taMatB : register(t4);
 #endif
 Texture2DArray<float4> taDif : register(t0), taAsg : register(t1), taNor : register(t2);
-SamplerState LinearWrapWrap_s : register(s3);
-SamplerState LinearClampClamp_s : register(s6);
+SamplerState LinearWrapWrap : register(s3);
+SamplerState LinearClampClamp : register(s6);
 """
     compiler = D3DCompiler()
     for module, maps in [("main_editor_terrain_surface", 1), ("main_terrain_surface", 6)]:

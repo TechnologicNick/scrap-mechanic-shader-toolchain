@@ -50,7 +50,7 @@ cbuffer CB_VOXEL_MATERIALS : register(b0) {
         } arrSurfaces[60];
     } cb_materialSet;
 }
-SamplerState LinearWrapWrap_s : register(s3);
+SamplerState LinearWrapWrap : register(s3);
 Texture2DArray<float4> taDiffuseAsg : register(t0);
 Texture2DArray<float2> taNormalVp : register(t1);
 Texture2DArray<float4> taHeight : register(t2);

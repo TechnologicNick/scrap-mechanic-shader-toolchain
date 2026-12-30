@@ -52,7 +52,7 @@ float ParticleSpotVisibility(uint id, float3 world)
     float2 uv = projection.xy * 0.5 + 0.5;
     float2 scale = float2(cb_cluster.fShadowAtlasAspect, 1) * cb_arrSpot[id].shadowProps.fScale;
     uv = uv * scale + cb_arrSpot[id].shadowProps.vPosition;
-    float4 taps = tShadowAtlas.GatherCmp(sShadowSamplerLinear_s, uv, projection.z);
+    float4 taps = tShadowAtlas.GatherCmp(sShadowSamplerLinear, uv, projection.z);
     return min(1.0, dot(taps, 0.25) + cb_arrSpot[id].shadowProps.fFade);
 }
 #endif

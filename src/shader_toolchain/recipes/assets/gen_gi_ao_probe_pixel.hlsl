@@ -10,7 +10,7 @@ cbuffer CB_PARAMS : register(b0)
     } cb_param : packoffset(c0);
 }
 
-SamplerState PointClampClamp_s : register(s1);
+SamplerState PointClampClamp : register(s1);
 TextureCubeArray<float4> taCubes : register(t0);
 // SM_BINDINGS_END
 
@@ -57,7 +57,7 @@ ProbeResult mainPS(
         sampleDirection = normalize(sampleDirection);
 
         float4 sample = taCubes.SampleLevel(
-            PointClampClamp_s,
+            PointClampClamp,
             float4(sampleDirection, cb_param.fIndex),
             0.0
         );

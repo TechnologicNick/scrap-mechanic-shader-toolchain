@@ -1,8 +1,8 @@
 // SM_BINDINGS_BEGIN
 #include "include/perframe_abi.hlsl"
 
-SamplerState PointClampClamp_s : register(s1);
-SamplerState LinearWrapClamp_s : register(s4);
+SamplerState PointClampClamp : register(s1);
+SamplerState LinearWrapClamp : register(s4);
 Texture2D<float4> tSkyColorMap : register(t0);
 Texture2D<float4> tLightColorMap : register(t1);
 Texture2DArray<float4> tSky : register(t2);
@@ -15,20 +15,20 @@ float3 DetailLighting(float3 detail)
 {
     float luminance = Luminance(detail);
     return tLightColorMap.Sample(
-        LinearWrapClamp_s, float2(cb_fTimeOfDay, luminance * 0.5 + 0.5)
+        LinearWrapClamp, float2(cb_fTimeOfDay, luminance * 0.5 + 0.5)
     ).rgb;
 }
 
 float4 ComposeSkyFace(float2 uv, float layer)
 {
     float skyCoordinate = tSky.Sample(
-        PointClampClamp_s, float3(uv, layer)
+        PointClampClamp, float3(uv, layer)
     ).r;
     float4 detail = tDetail.Sample(
-        PointClampClamp_s, float3(uv, layer)
+        PointClampClamp, float3(uv, layer)
     );
     float3 sky = tSkyColorMap.Sample(
-        LinearWrapClamp_s, float2(cb_fTimeOfDay, skyCoordinate)
+        LinearWrapClamp, float2(cb_fTimeOfDay, skyCoordinate)
     ).rgb;
     float3 litDetail = detail.rgb * DetailLighting(detail.rgb);
     return float4(lerp(sky, litDetail, detail.a), 1.0);
@@ -37,7 +37,7 @@ float4 ComposeSkyFace(float2 uv, float layer)
 float4 ComposeGroundFace(float2 uv)
 {
     float3 detail = tDetail.Sample(
-        PointClampClamp_s, float3(uv, 3.0)
+        PointClampClamp, float3(uv, 3.0)
     ).rgb;
     return float4(detail * DetailLighting(detail), 1.0);
 }

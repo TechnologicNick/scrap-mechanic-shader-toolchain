@@ -56,7 +56,7 @@ float3 ResolveIndirect(float3 current, float3 previous, float edge, float depth,
 // selects its counterpart in the previous frame before blending.
 float4 PreviousScreenShadows(float2 uv)
 {
-    float4 history = tTemporalSSS.SampleLevel(LinearClampClamp_s, uv, 0);
+    float4 history = tTemporalSSS.SampleLevel(LinearClampClamp, uv, 0);
     uint4 channels = cb_settings.vuSSSwaps;
     return float4(history[channels.x], history[channels.y], history[channels.z], history[channels.w]);
 }
@@ -75,8 +75,8 @@ void ResolveHistory(float2 uv, float3 view, float3 world, inout UpscaledLight li
         float cameraStability = CameraStability(depth, motion);
         float motionWeight = lerp(0.4, 1.0, cameraStability);
 
-        float4 neighbors = tVolatile.Gather(LinearClampClamp_s, uv);
-        float center = tVolatile.SampleLevel(LinearClampClamp_s, uv, 0);
+        float4 neighbors = tVolatile.Gather(LinearClampClamp, uv);
+        float center = tVolatile.SampleLevel(LinearClampClamp, uv, 0);
 #if SM_UPSCALE_FILTER
         float depthWeight = NearHistoryWeight(depth);
         float volatility = any(neighbors < 0.0) ? -1.0 : center;
@@ -96,7 +96,7 @@ void ResolveHistory(float2 uv, float3 view, float3 world, inout UpscaledLight li
 #endif
         previousUv = min(previousUv, cb_vPrevUvLimit);
 #if SM_UPSCALE_AO || (PS_CASCADE && !PS_DISABLE_CASCADE_TEMPORAL)
-        float2 previous = tTemporalAo.SampleLevel(LinearClampClamp_s, previousUv, 0);
+        float2 previous = tTemporalAo.SampleLevel(LinearClampClamp, previousUv, 0);
         float2 current = float2(light.indirectAo.w, light.cascade);
         float2 weight = 0.0;
 #if SM_UPSCALE_AO
@@ -133,7 +133,7 @@ void ResolveHistory(float2 uv, float3 view, float3 world, inout UpscaledLight li
         light.shadows = lerp(light.shadows, previousShadows, shadowWeight);
 #endif
 #if PS_INDIRECT
-        float3 previousLight = tTemporalIndirect.SampleLevel(LinearClampClamp_s, previousUv, 0);
+        float3 previousLight = tTemporalIndirect.SampleLevel(LinearClampClamp, previousUv, 0);
         light.indirectAo.xyz = ResolveIndirect(light.indirectAo.xyz, previousLight,
             light.edge, depth, motion, reproject, stability, depthWeight);
 #endif

@@ -21,7 +21,7 @@ FlowCoordinates FlowUv(float2 uv)
 {
     float time = cb_flow_map.fFlowSpeed * cb_fTime;
     float2 phase = frac(float2(time, time + 0.5));
-    float2 velocity = tFlowMap.Sample(LinearWrapWrap_s, uv) * 2.0 - 1.0;
+    float2 velocity = tFlowMap.Sample(LinearWrapWrap, uv) * 2.0 - 1.0;
     FlowCoordinates flow;
     flow.first = uv - velocity * phase.x;
     flow.second = uv - velocity * phase.y;
@@ -36,7 +36,7 @@ void TestCoverage(MaterialVaryings input)
 {
 #if PS_LASER
 #if PS_PERM_DEPTH && PS_LASER_MASK
-    if (tLaserMask.Sample(LinearWrapWrap_s, input.uv.xy).r < 0.1)
+    if (tLaserMask.Sample(LinearWrapWrap, input.uv.xy).r < 0.1)
         discard;
 #endif
 #elif PS_ALPHA_CUTOFF
@@ -54,18 +54,18 @@ void TestCoverage(MaterialVaryings input)
 #endif
 #if PS_FLOW_MAP_UV0
     FlowCoordinates flow = FlowUv(uv);
-    float a = tAsg.SampleBias(LinearWrapWrap_s, flow.first, cb_fMipBias).r;
-    float b = tAsg.SampleBias(LinearWrapWrap_s, flow.second, cb_fMipBias).r;
+    float a = tAsg.SampleBias(LinearWrapWrap, flow.first, cb_fMipBias).r;
+    float b = tAsg.SampleBias(LinearWrapWrap, flow.second, cb_fMipBias).r;
     float coverage = lerp(a, b, flow.blend);
 #elif PS_TEXTURE_ARRAYS
     float3 address = float3(uv, MaterialLayers(input).y);
-    float coverage = taAsg.SampleBias(PointWrapWrap_s, address, cb_fMipBias).r;
+    float coverage = taAsg.SampleBias(PointWrapWrap, address, cb_fMipBias).r;
 #elif PS_HIGH_PRECISION_ALPHA
-    float coverage = tAsg.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias).r;
+    float coverage = tAsg.SampleBias(LinearWrapWrap, uv, cb_fMipBias).r;
 #elif PS_ASG_TEX
-    float coverage = tAsg.SampleBias(PointWrapWrap_s, uv, cb_fMipBias).r;
+    float coverage = tAsg.SampleBias(PointWrapWrap, uv, cb_fMipBias).r;
 #else
-    float coverage = tDif.SampleBias(PointWrapWrap_s, uv, cb_fMipBias).a;
+    float coverage = tDif.SampleBias(PointWrapWrap, uv, cb_fMipBias).a;
 #endif
     if (coverage < 0.5)
         discard;
@@ -85,7 +85,7 @@ float DissolveSample(MaterialVaryings input)
 #else
     float3 p = scroll;
 #endif
-    return tCutoff.Sample(LinearWrapWrap_s, p);
+    return tCutoff.Sample(LinearWrapWrap, p);
 #else
 #if PS_DISSOLVE_UV1
     float2 uv = input.detailUv;
@@ -93,7 +93,7 @@ float DissolveSample(MaterialVaryings input)
     float2 uv = input.uv.xy;
 #endif
     float2 p = uv * cb_dissolve.fScale + cb_dissolve.vScrollSpeed.xy * cb_fTime;
-    float4 taps = tCutoff.Gather(LinearWrapWrap_s, p);
+    float4 taps = tCutoff.Gather(LinearWrapWrap, p);
     float2 pairMax = max(taps.xz, taps.yw);
     float threshold = max(pairMax.x, pairMax.y) - 0.125;
     float4 keep = float4(taps > threshold);

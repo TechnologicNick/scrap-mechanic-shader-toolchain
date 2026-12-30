@@ -1,7 +1,7 @@
 // Ground clutter always uses the diffuse alpha for coverage, even with ASG.
 float4 ClutterDiffuse(float2 uv)
 {
-    float4 color = tDiffuse.SampleBias(LinearClampClamp_s, uv, cb_fMipBias);
+    float4 color = tDiffuse.SampleBias(LinearClampClamp, uv, cb_fMipBias);
 #if PS_ALPHA_CUTOFF
     if (color.a < 0.2)
         discard;
@@ -33,13 +33,13 @@ GBuffer commonPS(MaterialVaryings input)
     float3 diffuse = ClutterDiffuse(input.uv).rgb;
 #endif
 #if PS_ASG_TEX
-    float4 asg = tAsg.SampleBias(LinearClampClamp_s, input.uv, cb_fMipBias);
+    float4 asg = tAsg.SampleBias(LinearClampClamp, input.uv, cb_fMipBias);
 #else
     float4 asg = float4(1, 0.28, 0, 0.07);
 #endif
     float4 color = float4(input.color * diffuse, asg.b);
 #if PS_LIGHT_CAP || PS_LIGHT_CAP_MASKED
-    float4 cap = tLightCap.SampleBias(LinearClampClamp_s, capUv, cb_fMipBias);
+    float4 cap = tLightCap.SampleBias(LinearClampClamp, capUv, cb_fMipBias);
     // Keep the original glow as an additive term in both cap variants.
 #if PS_LIGHT_CAP_MASKED
     color = lerp(float4(color.rgb, 0), cap, cap.a * color.a);

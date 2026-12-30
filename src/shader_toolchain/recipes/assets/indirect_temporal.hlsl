@@ -49,7 +49,7 @@ TemporalHistory EvaluateTemporalHistory(
     float tolerance = max(0.01 * distance * distance, mad(upward, 0.1, 0.001));
 
     float2 historyUv = cb_vPrevRenderScale * history.viewUv;
-    float previousDepth = tPrevHzb.SampleLevel(LinearClampClamp_s, historyUv, depthMip);
+    float previousDepth = tPrevHzb.SampleLevel(LinearClampClamp, historyUv, depthMip);
     float2 previousScreen = float2(
         history.viewUv.x, mad(-history.scaledUv.y, cb_vInvRenderScale.y, 1.0));
     float2 previousRay = cb_vPrevViewCorner * (previousScreen * 2.0 - 1.0);
@@ -57,9 +57,9 @@ TemporalHistory EvaluateTemporalHistory(
         float4(previousRay * previousDepth, -previousDepth, 1.0)).xyz;
     bool moved = tolerance < length(world - previousWorld);
 
-    float4 neighbors = tPrevHzb.Gather(LinearClampClamp_s, uv);
+    float4 neighbors = tPrevHzb.Gather(LinearClampClamp, uv);
     bool depthChanged = DepthTolerance(depth) < abs(dot(neighbors, 0.25) - depth);
-    float previous = tPrevVolatile.SampleLevel(LinearClampClamp_s, historyUv, 0.0);
+    float previous = tPrevVolatile.SampleLevel(LinearClampClamp, historyUv, 0.0);
     float attenuation = mad(saturate(depth / 6.0), -0.0399999619, 0.96);
     float decayed = previous < 0.0 ? 1.0 : dot(previous.xxxx, 0.25) * attenuation;
     decayed = 0.0944881886 >= decayed ? 0.0 : decayed;
@@ -80,7 +80,7 @@ float3 ResolveIndirect(float depth, float2 viewUv, TemporalHistory history)
     float2 motion = mad(-history.scaledUv, cb_vInvRenderScale, viewUv);
     float2 motionUv = history.viewUv + history.discontinuity * motion;
     float2 packed = tSSGIPrePass.SampleLevel(
-        PointClampClamp_s, cb_vPrevRenderScale * motionUv, 0.0);
+        PointClampClamp, cb_vPrevRenderScale * motionUv, 0.0);
 
     // Decode the stored depth using the previous frame's depth range.
     float previousDepth = mad(packed.y * packed.y, cb_hdr.fPrevMaxDepth - 0.1, 0.1);
@@ -91,7 +91,7 @@ float3 ResolveIndirect(float depth, float2 viewUv, TemporalHistory history)
 
     float2 historyUv = cb_vPrevRenderScale * history.viewUv;
     float3 stationary = UnpackRadiance(
-        tSSGIPrePass.SampleLevel(PointClampClamp_s, historyUv, 0.0).x);
+        tSSGIPrePass.SampleLevel(PointClampClamp, historyUv, 0.0).x);
     float blend = mad(abs(history.volatility), -0.375, 0.5);
     return lerp(moving, stationary, blend);
 }
@@ -99,7 +99,7 @@ float3 ResolveIndirect(float depth, float2 viewUv, TemporalHistory history)
 float3 ReprojectHdr(TemporalHistory history, float3 indirect)
 {
     float2 historyUv = cb_vPrevRenderScale * history.viewUv;
-    float3 color = CompressIndirectHdr(tPrevHdr.SampleLevel(LinearClampClamp_s, historyUv, 0.0));
+    float3 color = CompressIndirectHdr(tPrevHdr.SampleLevel(LinearClampClamp, historyUv, 0.0));
     color *= max(1.0, dot(indirect, 1.0 / 3.0) * 0.125);
     return color * mad(1.0 - abs(history.volatility), 0.2, 0.8);
 }
@@ -122,7 +122,7 @@ TemporalOutput mainPS(float4 position : SV_Position, float2 uv : UV0,
 #else
     const float depthMip = 2.0;
 #endif
-    float depth = tHzb.SampleLevel(PointClampClamp_s, uv, depthMip);
+    float depth = tHzb.SampleLevel(PointClampClamp, uv, depthMip);
     TemporalHistory history = EvaluateTemporalHistory(depth, uv, viewUv, depthMip);
     TemporalOutput output;
     output.volatility = history.volatility;

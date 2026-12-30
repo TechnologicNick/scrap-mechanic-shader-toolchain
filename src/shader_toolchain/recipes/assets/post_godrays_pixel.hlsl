@@ -44,7 +44,7 @@ float SampleSunShadow(float3 cascade)
     float2 texel = cascade.xy * cb_vCascadeSize + 0.5;
     float2 base = floor(texel);
     float3 uv = float3(base * cb_vCascadePixelSize, 1.0);
-    return FilterShadowSeven(taCascades, sShadowSamplerLinear_s, uv, cascade.z, texel - base);
+    return FilterShadowSeven(taCascades, sShadowSamplerLinear, uv, cascade.z, texel - base);
 }
 
 #if PS_UNDER_WATER
@@ -82,7 +82,7 @@ float3 EncodeHdrColor(float3 color)
 GodRayPixelOutput mainPS(GodRayPixelInput input)
 {
     GodRayPixelOutput output;
-    float viewDepth = tHzb.SampleLevel(PointClampClamp_s, input.uv, 0.0);
+    float viewDepth = tHzb.SampleLevel(PointClampClamp, input.uv, 0.0);
     float3 viewRay = ReconstructNormalizedViewRay(input.unscaledUv, viewDepth);
     float3 worldRay = TransformViewRayToWorld(viewRay);
     float3 worldPosition = viewToWorld._m03_m13_m23;
@@ -174,9 +174,9 @@ GodRayPixelOutput mainPS(GodRayPixelInput input)
     if (historyValid)
     {
         previousVisibility =
-            tTemporal.SampleLevel(LinearClampClamp_s, previousUv, 0.0);
+            tTemporal.SampleLevel(LinearClampClamp, previousUv, 0.0);
         float volatility =
-            tVolatile.SampleLevel(LinearClampClamp_s, input.unscaledUv, 0.0);
+            tVolatile.SampleLevel(LinearClampClamp, input.unscaledUv, 0.0);
         historyWeight = 1.0 - abs(volatility);
     }
 

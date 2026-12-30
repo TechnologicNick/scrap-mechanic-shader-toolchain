@@ -31,8 +31,8 @@ ForwardOutput BakedLight(MaterialVaryings input, float3 albedo)
     float rim = 1.0 - abs(dot(view, normal));
     float specular = 0.175 * min(1.0, 0.5 * (rim * rim));
     float3 ray = mul((float3x3)viewToWorld, reflect(view, normal));
-    float3 reflection = taReflection.SampleLevel(LinearMirrorMirror_s, float3(ProbeUv(ray), 5), 0).rgb;
-    float3 diffuse = albedo * tLightMap.Sample(LinearClampClamp_s, input.detailUv).r;
+    float3 reflection = taReflection.SampleLevel(LinearMirrorMirror, float3(ProbeUv(ray), 5), 0).rgb;
+    float3 diffuse = albedo * tLightMap.Sample(LinearClampClamp, input.detailUv).r;
     float3 color = reflection * specular + (diffuse + diffuse);
     float height = mul(viewToWorld, float4(input.viewPosition, 1)).z;
     float4 fog = MaterialFog(height, length(input.viewPosition));
@@ -41,7 +41,7 @@ ForwardOutput BakedLight(MaterialVaryings input, float3 albedo)
 #elif PS_HOLOGRAM
 ForwardOutput Hologram(MaterialVaryings input, float4 pattern)
 {
-    float depth = tDepth.Sample(LinearWrapWrap_s, input.screen.xy).r;
+    float depth = tDepth.Sample(LinearWrapWrap, input.screen.xy).r;
 #if PS_PERM_FORWARD_BEHIND
     if (input.screen.z < depth)
         discard;
@@ -64,7 +64,7 @@ ForwardOutput Hologram(MaterialVaryings input, float4 pattern)
 #elif LIGHT_CONE
 ForwardOutput LightCone(MaterialVaryings input, float3 albedo)
 {
-    float depth = tDepth.Sample(PointClampClamp_s, input.screen.xy).r;
+    float depth = tDepth.Sample(PointClampClamp, input.screen.xy).r;
     float2 depths = cb_xViewToProjection._m23 / (float2(depth, input.screen.z) + cb_xViewToProjection._m22);
     float contact = 1.0 - saturate((depths.x - depths.y) * cb_lightCone.fInvDepthDist);
     float distance = length(input.viewPosition);
@@ -91,7 +91,7 @@ ForwardOutput ShadeEffect(MaterialVaryings input)
 #if PS_EDITOR_VISUALIZATION
     return EditorGrid(input);
 #else
-    float4 diffuse = tDif.SampleBias(LinearWrapWrap_s, input.uv.xy, cb_fMipBias);
+    float4 diffuse = tDif.SampleBias(LinearWrapWrap, input.uv.xy, cb_fMipBias);
 #if PS_HOLOGRAM
     return Hologram(input, diffuse);
 #else
@@ -105,7 +105,7 @@ ForwardOutput ShadeEffect(MaterialVaryings input)
         discard;
     return WriteForward(albedo, 0.0, diffuse.a);
 #elif PS_ASG_TEX
-    float glow = tAsg.SampleBias(LinearWrapWrap_s, input.uv.xy, cb_fMipBias).b;
+    float glow = tAsg.SampleBias(LinearWrapWrap, input.uv.xy, cb_fMipBias).b;
     return WriteForward(albedo, glow * input.color.a, 1.0);
 #else
     return WriteForward(albedo, 0.0, 1.0);

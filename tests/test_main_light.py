@@ -55,7 +55,7 @@ def test_spot_shadow_selects_between_nine_quads_and_a_single_compare(quality, li
 struct Cluster { float2 vShadowAtlasDims, vShadowAtlasPixelSize; };
 Cluster cb_cluster;
 Texture2D<float> tShadowAtlas : register(t6);
-SamplerComparisonState sShadowSamplerLinear_s : register(s12);
+SamplerComparisonState sShadowSamplerLinear : register(s12);
 """
     flags = ["SM_DEFERRED_LIGHT", "PS_SHADER_QUALITY_" + quality]
     source += specialize_features(

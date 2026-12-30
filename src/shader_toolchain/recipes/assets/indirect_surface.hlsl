@@ -38,9 +38,9 @@ float3 DepthGridPosition(float2 uv, float2 size, float depth)
 float ReadAoDepth(float2 uv, float mip)
 {
 #if PS_ULTRA
-    float value = tAoDepth.SampleLevel(PointClampClamp_s, uv, mip);
+    float value = tAoDepth.SampleLevel(PointClampClamp, uv, mip);
 #else
-    float value = tAoDepth.SampleLevel(LinearClampClamp_s, uv, mip);
+    float value = tAoDepth.SampleLevel(LinearClampClamp, uv, mip);
 #endif
     return DecodeAoDepth(value);
 }
@@ -48,7 +48,7 @@ float ReadAoDepth(float2 uv, float mip)
 // A large jump across the depth quad forces sampling at full resolution.
 float RelativeDepthJump(float2 uv, float depth)
 {
-    float4 values = tAoDepth.Gather(LinearClampClamp_s, uv, int2(4, 4)).zwyx;
+    float4 values = tAoDepth.Gather(LinearClampClamp, uv, int2(4, 4)).zwyx;
     float4 z = DecodeAoDepthQuad(values);
     float4 edges = z.wzwy - z;
     float2 largest = max(abs(edges.xz), abs(edges.yw));

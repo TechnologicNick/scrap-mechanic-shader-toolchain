@@ -3,7 +3,7 @@
 // transposed coordinates so the two wave patterns cross at right angles.
 float3 WaveNormal(float2 uv)
 {
-    float2 xy = tWaterNormal.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias) * 2.0 - 1.0;
+    float2 xy = tWaterNormal.SampleBias(LinearWrapWrap, uv, cb_fMipBias) * 2.0 - 1.0;
     return normalize(float3(xy, 1.0 - abs(xy.x) - abs(xy.y)));
 }
 

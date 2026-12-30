@@ -20,15 +20,15 @@ float4 commonPS(BillboardVaryings input) : SV_Target0
         discard;
     return float4(color.rgb * color.rgb, color.a);
 #else
-    float4 diffuse = taDiffuse.Sample(LinearClampClamp_s, input.texcoord);
+    float4 diffuse = taDiffuse.Sample(LinearClampClamp, input.texcoord);
 
 #if defined(PS_BLUR)
-    float alphaMask = taAlphaMask.Sample(LinearClampClamp_s, input.texcoord.xy);
+    float alphaMask = taAlphaMask.Sample(LinearClampClamp, input.texcoord.xy);
     if (alphaMask < 0.5)
         discard;
 
     float blend = diffuse.a < 0.5 ? diffuse.a * color.a : diffuse.a;
-    float3 background = tBlur.SampleLevel(LinearClampClamp_s, unscaledScreenUv, 0).rgb;
+    float3 background = tBlur.SampleLevel(LinearClampClamp, unscaledScreenUv, 0).rgb;
 #if defined(PS_BLUR_COLOR)
     background *= color.rgb;
 #endif

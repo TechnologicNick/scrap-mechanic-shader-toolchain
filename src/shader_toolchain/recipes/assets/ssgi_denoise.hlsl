@@ -2,7 +2,7 @@ bool AcceptNeighborhood(float2 scaledUv, float2 offset, float2 stepSize,
                         float centerDepth, float thresholdSquared)
 {
     float4 depths = tAoDepth.Gather(
-        LinearClampClamp_s, scaledUv + offset * stepSize);
+        LinearClampClamp, scaledUv + offset * stepSize);
     depths = DecodeAoDepthQuad(depths) - centerDepth;
     float4 accepted = float4(depths * depths < thresholdSquared);
     return dot(accepted, 1.0) == 4.0;
@@ -24,7 +24,7 @@ DenoiseOutput mainPS(
     DenoiseOutput output;
     float2 scaledUv = cb_settings.vRenderScale * unscaledUv;
     float centerDepth = DecodeAoDepth(
-        tAoDepth.SampleLevel(PointClampClamp_s, scaledUv, 0.0));
+        tAoDepth.SampleLevel(PointClampClamp, scaledUv, 0.0));
     if (centerDepth >= cb_vNearFarViewCorner.y - 1.0)
     {
         output.indirect = float4(0.0, 0.0, 0.0, 1.0);
@@ -34,7 +34,7 @@ DenoiseOutput mainPS(
         return output;
     }
 
-    float material = tMaterial.SampleLevel(PointClampClamp_s, scaledUv, 0.0);
+    float material = tMaterial.SampleLevel(PointClampClamp, scaledUv, 0.0);
     float shapedMaterial = 1.0 - pow(abs(1.0 - material), 0.75);
     float edgeMix = saturate(3.6 * shapedMaterial * material);
     edgeMix = min(1.0, max(0.0, edgeMix - 0.15) * 1.42857146);
@@ -43,14 +43,14 @@ DenoiseOutput mainPS(
     float neighborWeight = edgeMix * edgeMix;
     float centerWeight = max(0.0001, 1.0 - neighborWeight);
 
-    float4 center = tIndirect.SampleLevel(PointClampClamp_s, uv, 0.0);
+    float4 center = tIndirect.SampleLevel(PointClampClamp, uv, 0.0);
     float3 indirectSum = center.rgb * centerWeight;
     float weightSum = centerWeight;
     float aoSum = center.a;
     float sampleCount = 1.0;
 #if PS_SSS_COUNT
     ScreenShadows shadowSum = tSSS.SampleLevel(
-        PointClampClamp_s, min(cb_settings.vUvLimit, uv), 0.0);
+        PointClampClamp, min(cb_settings.vUvLimit, uv), 0.0);
 #endif
 
     float2 stepSize = cb_vContainerPixelSize * (neighborWeight + 0.25);
@@ -73,14 +73,14 @@ DenoiseOutput mainPS(
         {
             float2 sampleUv = min(cb_settings.vUvLimit, uv + offset * stepSize);
             float4 neighbor = tIndirect.SampleLevel(
-                LinearClampClamp_s, sampleUv, 0.0);
+                LinearClampClamp, sampleUv, 0.0);
             indirectSum += neighbor.rgb * neighborWeight;
             weightSum += neighborWeight;
             aoSum += neighbor.a;
             sampleCount += 1.0;
 #if PS_SSS_COUNT
             shadowSum += tSSS.SampleLevel(
-                LinearClampClamp_s, sampleUv, 0.0);
+                LinearClampClamp, sampleUv, 0.0);
 #endif
         }
     }

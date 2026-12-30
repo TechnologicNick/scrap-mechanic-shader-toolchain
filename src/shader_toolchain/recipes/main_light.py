@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..reflect import ShaderReflector
+from .abi_names import ReflectedNames
 from .common import asset, emit_validated_module, ensure_asset_include
 from .material_bindings import feature_header
 
@@ -20,8 +21,10 @@ LIGHT_PASSES = (
 QUALITY = {"PS_SHADER_QUALITY_LOW", "PS_SHADER_QUALITY_MEDIUM", "PS_SHADER_QUALITY_HIGH"}
 
 
-def light_source(staging: Path, definitions: dict[str, list[str]]) -> str:
-    lines = feature_header(staging, "main_light", definitions, flag="SM_DEFERRED_LIGHT")
+def light_source(
+    staging: Path, definitions: dict[str, list[str]], names: ReflectedNames | None = None,
+) -> str:
+    lines = feature_header(staging, "main_light", definitions, flag="SM_DEFERRED_LIGHT", names=names)
     for name in LIGHT_PASSES:
         ensure_asset_include(staging, name + ".hlsl")
         lines.append(f'#include "include/{name}.hlsl"')
@@ -103,7 +106,7 @@ def apply_main_light_recipe(
     return emit_validated_module(
         staging, shaders, blobs, compiler,
         recipe_name="main_light",
-        shared_source=light_source(staging, definitions),
+        shared_source=light_source(staging, definitions, ReflectedNames.read(shaders, blobs, compiler)),
         executions={
             shader["selector"]: _execution(
                 blobs[shader["bundle_index"]], orthographic="ORTHO" in shader["defines"]

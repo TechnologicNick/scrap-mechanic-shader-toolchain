@@ -15,7 +15,7 @@ struct TerrainBlend
 void PaletteSurface(uint id, float2 uv, out float3 albedo, out float3 material)
 {
     uint layer = cb_materialSet.arrSurfaces[id].uVpIndex;
-    float2 sample = taNormalVp.SampleLevel(LinearWrapWrap_s, float3(uv, layer), cb_fMipBias);
+    float2 sample = taNormalVp.SampleLevel(LinearWrapWrap, float3(uv, layer), cb_fMipBias);
     float2 midpoint = cb_materialSet.arrSurfaces[id].vVpMidPoints;
     bool2 high = sample > midpoint;
     float2 width = high ? cb_materialSet.arrSurfaces[id].vVpInvMidPoints : midpoint;
@@ -34,7 +34,7 @@ void PaletteSurface(uint id, float2 uv, out float3 albedo, out float3 material)
 float3 TerrainNormal(uint id, float2 uv, float3 tangent, float3 bitangent, float3 normal)
 {
     uint layer = cb_materialSet.arrSurfaces[id].uNormalIndex;
-    float2 xy = taNormalVp.SampleLevel(LinearWrapWrap_s, float3(uv, layer), cb_fMipBias);
+    float2 xy = taNormalVp.SampleLevel(LinearWrapWrap, float3(uv, layer), cb_fMipBias);
     xy = xy * (508.0 / 255.0) - 1.0;
     float z = sqrt(max(0.0, 1.0 - dot(xy, xy)));
     return normalize(tangent * xy.x + bitangent * xy.y + normal * z);
@@ -75,8 +75,8 @@ void SampleTerrain(uint id, float2 coord, float amount, float projectionWeight, 
     {
         uint diffuse = cb_materialSet.arrSurfaces[id].uDiffuseIndex;
         uint asg = cb_materialSet.arrSurfaces[id].uAsgIndex;
-        albedo = taDiffuseAsg.SampleLevel(LinearWrapWrap_s, float3(uv, diffuse), cb_fMipBias).rgb;
-        material = taDiffuseAsg.SampleLevel(LinearWrapWrap_s, float3(uv, asg), cb_fMipBias).yzw;
+        albedo = taDiffuseAsg.SampleLevel(LinearWrapWrap, float3(uv, diffuse), cb_fMipBias).rgb;
+        material = taDiffuseAsg.SampleLevel(LinearWrapWrap, float3(uv, asg), cb_fMipBias).yzw;
         result.albedo += albedo * weight;
         result.material += material * weight;
     }

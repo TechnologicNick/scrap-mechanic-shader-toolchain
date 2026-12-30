@@ -17,6 +17,7 @@ from pathlib import Path
 from ..hlsl import BINDINGS_BEGIN, BINDINGS_END, FEATURE_MARKER, hlsl_tokens, module_variants
 from ..specialize_calls import SPECIALIZE_MARKER
 from ..slice_hlsl import ENTRY_MARKER
+from .abi_names import ReflectedNames
 from .common import asset, ensure_asset_include, write_recovered_cbuffer
 
 _DECLARATION = re.compile(
@@ -140,12 +141,19 @@ def material_bindings(raw_module: str, definitions: dict[str, list[str]]) -> str
     return "\n".join(lines) + "\n"
 
 
-def share_binding_layouts(staging: Path, header: str) -> str:
+def share_binding_layouts(
+    staging: Path, header: str, names: ReflectedNames | None = None,
+) -> str:
     """Keep pass-local slots and stage guards around shared ABI includes."""
     def replace(match: re.Match[str]) -> str:
+        buffer, _, resource, kind, slot = match.groups()
+        if names and kind == "s":
+            sampler = names.sampler(resource, int(slot))
+            return re.sub(rf"\b{resource}\b", sampler, match[0])
+        declaration = names.buffer(match[0]) if names and buffer else match[0]
         filename = _SHARED_BUFFERS.get((match[1], match[2]))
         if not filename:
-            return match[0]
+            return declaration
         if filename == "projection_abi.hlsl":
             # Some passes declare a shorter projection buffer at the same
             # slot. Leave it local, regardless of which pass was seen first.
@@ -153,7 +161,7 @@ def share_binding_layouts(staging: Path, header: str) -> str:
                 return match[0]
             ensure_asset_include(staging, filename)
         else:
-            write_recovered_cbuffer(staging, filename, match[0])
+            write_recovered_cbuffer(staging, filename, declaration)
         return f'#include "{filename}"'
 
     return _DECLARATION.sub(replace, header)
@@ -161,7 +169,7 @@ def share_binding_layouts(staging: Path, header: str) -> str:
 
 def feature_header(
     staging: Path, source_name: str, definitions: dict[str, list[str]], *,
-    flag: str = "", entries: tuple[str, ...] = ("mainPS",),
+    flag: str = "", entries: tuple[str, ...] = ("mainPS",), names: ReflectedNames | None = None,
 ) -> list[str]:
     """Write the recovered ABI once and start a shared, feature-specialized module."""
     root = staging / "semantic" / "include"
@@ -170,7 +178,7 @@ def feature_header(
     header = f"{source_name}_bindings.hlsl"
     declarations = material_bindings(raw, definitions)
     (root / header).write_text(
-        share_binding_layouts(staging, declarations), encoding="utf-8", newline="\n"
+        share_binding_layouts(staging, declarations, names), encoding="utf-8", newline="\n"
     )
     lines = [FEATURE_MARKER, ENTRY_MARKER + " ".join(entries), SPECIALIZE_MARKER]
     if flag:

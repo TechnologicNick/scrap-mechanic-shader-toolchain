@@ -11,14 +11,14 @@ float2 mainPS(float4 position : SV_Position, float2 uv : UV0,
     float depthScale = cb_hdr.fMaxDepth - nearDepth;
 #if PS_FINAL
     // SM_COVERAGE_CANARY: final_resolve
-    float depth = tHzb.SampleLevel(PointClampClamp_s, uv, 2);
+    float depth = tHzb.SampleLevel(PointClampClamp, uv, 2);
 #elif PS_DOWN_RES
     // SM_COVERAGE_CANARY: downsample
-    float4 taps = GatherCascadeDepth(tSsgi, PointClampClamp_s, uv, depthScale);
+    float4 taps = GatherCascadeDepth(tSsgi, PointClampClamp, uv, depthScale);
     float depth = MinimumCascadeDepth(taps);
 #else
     // SM_COVERAGE_CANARY: parent_upscale
-    float4 parent = GatherCascadeDepth(tSsgiUp, PointClampClamp_s, uv, depthScale);
+    float4 parent = GatherCascadeDepth(tSsgiUp, PointClampClamp, uv, depthScale);
     float depth = MinimumCascadeDepth(parent);
 #endif
     if (depth > 800.0)
@@ -30,14 +30,14 @@ float2 mainPS(float4 position : SV_Position, float2 uv : UV0,
     float depthSquared = depth * depth;
 #if SM_PARENT_UPSCALE
     // A depth discontinuity reduces the weight of the coarser cascade.
-    float3 center = 0.25 * GatherCascadeCenterIndirect(tSsgiUp, LinearClampClamp_s, uv);
+    float3 center = 0.25 * GatherCascadeCenterIndirect(tSsgiUp, LinearClampClamp, uv);
     float2 limits = clamp(0.25 * depthSquared, float2(2, 2), float2(6, 10));
     float spread = abs(depth - dot(parent, 0.25));
     float confidence = 1.0 - min(1.0, spread / limits.x);
     float centerWeight = (confidence * limits.y) * 0.5;
     float3 centerContribution = center * centerWeight;
 #else
-    float3 center = GatherCascadeCenterIndirect(tSsgi, LinearClampClamp_s, uv);
+    float3 center = GatherCascadeCenterIndirect(tSsgi, LinearClampClamp, uv);
 #if PS_FINAL
     float centerWeight = 0.01;
     float3 centerContribution = center * 0.0025;
@@ -49,7 +49,7 @@ float2 mainPS(float4 position : SV_Position, float2 uv : UV0,
 
     float3 viewPosition = ReconstructCascadeViewPosition(viewUv, depth, cb_vNearFarViewCorner.zw);
 #if PS_FIRST || PS_FINAL
-    float3 normal = DecodeCascadeNormal(tNormal.SampleLevel(PointClampClamp_s, uv, 0));
+    float3 normal = DecodeCascadeNormal(tNormal.SampleLevel(PointClampClamp, uv, 0));
 #else
     float3 normal = -normalize(viewPosition);
 #endif
@@ -71,7 +71,7 @@ float2 mainPS(float4 position : SV_Position, float2 uv : UV0,
         viewUv, spacing, cb_vRenderScale, cb_vUvLimitMipDown, cb_vNearFarViewCorner.zw
     };
     CascadeAccumulator filtered = FilterCascadePerimeter(
-        tSsgi, PointClampClamp_s, grid, context, centerWeight, centerContribution);
+        tSsgi, PointClampClamp, grid, context, centerWeight, centerContribution);
 
 #if SM_PARENT_UPSCALE
     float3 indirect = filtered.indirect / max(0.001, filtered.weight);

@@ -29,12 +29,12 @@ ForwardOutput ShadeWater(MaterialVaryings input)
     float3 reflection = 0.12;
 #if PS_REFLECTION_SINGLE
     float3 ray = mul((float3x3)viewToWorld, reflect(-view, surface.normal));
-    reflection = taReflection.SampleLevel(LinearMirrorMirror_s, float3(ProbeUv(ray), 0), ProbeLod(surface.gloss)).rgb;
+    reflection = taReflection.SampleLevel(LinearMirrorMirror, float3(ProbeUv(ray), 0), ProbeLod(surface.gloss)).rgb;
     float3 ambient = 0.0;
     if (cb_fDirectionalLightIntensity == 0.0)
     {
         float3 normal = mul((float3x3)viewToWorld, surface.normal);
-        ambient = taReflection.SampleLevel(LinearMirrorMirror_s, float3(ProbeUv(normal), 0), 5).rgb + 0.125;
+        ambient = taReflection.SampleLevel(LinearMirrorMirror, float3(ProbeUv(normal), 0), 5).rgb + 0.125;
     }
     illumination += ambient;
 #endif
@@ -70,7 +70,7 @@ ForwardOutput ShadeWater(MaterialVaryings input)
 #if PS_REFLECTION_SINGLE
     float3 ray = mul((float3x3)viewToWorld, reflect(-view, surface.normal));
     float3 address = float3(ProbeUv(ray), 0);
-    reflection = taReflection.SampleLevel(LinearMirrorMirror_s, address, ProbeLod(surface.gloss)).rgb * surface.specular;
+    reflection = taReflection.SampleLevel(LinearMirrorMirror, address, ProbeLod(surface.gloss)).rgb * surface.specular;
 #endif
     LocalLighting lights = (LocalLighting)0;
     lights.strongest = cb_vDirectionalLightColor;
@@ -93,7 +93,7 @@ ForwardOutput ShadeWater(MaterialVaryings input)
     if (response.y > 0.001)
     {
         float2 uv = WaterFrameUv(input, view, surface.normal);
-        float3 frame = tFrame.Sample(LinearClampClamp_s, uv).rgb;
+        float3 frame = tFrame.Sample(LinearClampClamp, uv).rgb;
         color = lerp(frame, color, response.y);
     }
 #if PS_SHADER_QUALITY_HIGH

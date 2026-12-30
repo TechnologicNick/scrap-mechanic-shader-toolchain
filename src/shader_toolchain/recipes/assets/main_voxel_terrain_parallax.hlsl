@@ -1,7 +1,7 @@
 #if PARALLAX
 float SurfaceHeight(uint layer, float2 uv, float height, float mip)
 {
-    float depth = 1.0 - taHeight.SampleLevel(LinearWrapWrap_s, float3(uv, layer), mip).r;
+    float depth = 1.0 - taHeight.SampleLevel(LinearWrapWrap, float3(uv, layer), mip).r;
     return height * 0.5 - height * depth;
 }
 

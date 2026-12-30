@@ -9,32 +9,6 @@ struct Bounds
     float _padding1;
 };
 
-struct ReflectionProps
-{
-    float3 vPosition;
-    float fSlotIndex;
-    float3 vExtents;
-    float fParallax;
-    float fBlend;
-    float fGiInfinit;
-    float fGiEnable;
-    float fMarginRcp;
-    float3 vMin;
-    float fMinDistance;
-    float3 vMax;
-    float fMargin;
-    float3 vOrignalPosition;
-    float fIsFallback;
-    float fGpuEnable;
-    float3 vGpuExtents;
-    float3 vGpuPosition;
-    float fGpuMargin;
-    float3 vGpuMin;
-    float fGpuMarginRcp;
-    float3 vGpuMax;
-    float _padding;
-};
-
 StructuredBuffer<Bounds> sbBounds : register(t0);
 RWStructuredBuffer<ReflectionProps> sbProps : register(u0);
 // SM_BINDINGS_END

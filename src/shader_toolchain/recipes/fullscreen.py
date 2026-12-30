@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..reflect import ShaderReflector
+from .abi_names import ReflectedNames
 from .common import asset, emit_validated_module, ensure_asset_include
 from .material_bindings import feature_header
 
@@ -125,7 +126,10 @@ def apply_fullscreen_recipe(
         return None
 
     entries = ("triangleVS", "mainPS") if triangle else ("mainPS",)
-    lines = feature_header(staging, name, definitions, flag=flag, entries=entries)
+    lines = feature_header(
+        staging, name, definitions, flag=flag, entries=entries,
+        names=ReflectedNames.read(shaders, blobs, compiler),
+    )
     if triangle:
         ensure_asset_include(staging, "fullscreen_triangle.hlsl")
         lines.extend([

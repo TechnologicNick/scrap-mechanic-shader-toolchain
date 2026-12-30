@@ -10,13 +10,13 @@ SurfaceLayer ReadLayer(float2 worldUv, uint index)
     float3 uv = float3(worldUv, index);
     SurfaceLayer layer;
 #if SM_EDITOR_TERRAIN_SURFACE
-    layer.diffuse = taDif.Sample(LinearWrapWrap_s, uv);
-    layer.asg = taAsg.Sample(LinearWrapWrap_s, uv).yzw;
-    layer.normal = taNor.Sample(LinearWrapWrap_s, uv).xy;
+    layer.diffuse = taDif.Sample(LinearWrapWrap, uv);
+    layer.asg = taAsg.Sample(LinearWrapWrap, uv).yzw;
+    layer.normal = taNor.Sample(LinearWrapWrap, uv).xy;
 #else
-    layer.diffuse = taDif.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias);
-    layer.asg = taAsg.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias).yzw;
-    layer.normal = taNor.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias).xy;
+    layer.diffuse = taDif.SampleBias(LinearWrapWrap, uv, cb_fMipBias);
+    layer.asg = taAsg.SampleBias(LinearWrapWrap, uv, cb_fMipBias).yzw;
+    layer.normal = taNor.SampleBias(LinearWrapWrap, uv, cb_fMipBias).xy;
 #endif
     return layer;
 }

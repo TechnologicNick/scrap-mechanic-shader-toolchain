@@ -90,7 +90,7 @@ ScreenBounce ResolveScreenGi(IndirectSurface surface, float materialTag, float s
         if (visibility * (density * FourthPower(Square(shiny))) > 0.1)
         {
 #if PS_ULTRA
-            float3 reflected = tSSR.SampleLevel(LinearClampClamp_s, trace.lastUv, search.mip);
+            float3 reflected = tSSR.SampleLevel(LinearClampClamp, trace.lastUv, search.mip);
 #else
             uint2 pixel = uint2(trace.lastUv * search.gridSize);
             float3 reflected = tSSR.Load(int3(pixel, search.mip));

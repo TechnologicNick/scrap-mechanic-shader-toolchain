@@ -10,6 +10,7 @@ from typing import Any
 from ..hlsl import FEATURE_MARKER
 from ..reflect import ShaderReflector
 from ..slice_hlsl import ENTRY_MARKER
+from .abi_names import ReflectedNames
 from .common import (
     asset, emit_validated_module, ensure_asset_include, ensure_recovered_cbuffer_include,
 )
@@ -115,8 +116,10 @@ def apply_compute_recipe(
 
     for helper in includes:
         ensure_asset_include(staging, helper + ".hlsl")
-    for buffer, header in recovered:
-        ensure_recovered_cbuffer_include(staging, name, buffer, header + ".hlsl")
+    if recovered:
+        names = ReflectedNames.read(shaders, blobs, compiler)
+        for buffer, header in recovered:
+            ensure_recovered_cbuffer_include(staging, name, buffer, header + ".hlsl", names)
     body = asset((kernel or name) + ".hlsl")
     source = f"{FEATURE_MARKER}\n{ENTRY_MARKER}mainCS\n{body}"
     reflector = ShaderReflector()

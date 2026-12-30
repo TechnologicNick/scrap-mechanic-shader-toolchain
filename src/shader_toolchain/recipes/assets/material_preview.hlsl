@@ -27,7 +27,7 @@ float4 CharacterIcon(MaterialVaryings input)
     float3 view = normalize(-input.viewPosition);
     float3 ray = mul((float3x3)viewToWorld, reflect(-view, surface.normal));
     float3 address = float3(ProbeUv(ray), 0);
-    float3 probe = taReflection.SampleLevel(LinearMirrorMirror_s, address, ProbeLod(surface.gloss)).rgb;
+    float3 probe = taReflection.SampleLevel(LinearMirrorMirror, address, ProbeLod(surface.gloss)).rgb;
     lit += probe * surface.specular;
 #endif
     float3 color = lerp(lit, surface.albedo, surface.glow);
@@ -67,7 +67,7 @@ float3 PreviewSolid(MaterialSurface surface, float3 view)
     float3 ray = mul((float3x3)viewToWorld, reflect(-view, surface.normal));
     float3 address = float3(ProbeUv(ray), 0);
     float lod = ProbeLod(surface.gloss);
-    reflection = taReflection.SampleLevel(LinearMirrorMirror_s, address, lod).rgb * surface.specular;
+    reflection = taReflection.SampleLevel(LinearMirrorMirror, address, lod).rgb * surface.specular;
 #endif
     float3 lit = surface.albedo * illumination + highlight + reflection;
     float3 color = lerp(lit, surface.albedo, surface.glow);

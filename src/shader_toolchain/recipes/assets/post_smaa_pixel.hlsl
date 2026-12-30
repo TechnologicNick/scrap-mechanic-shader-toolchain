@@ -7,13 +7,13 @@
 #define SMAA_PREDICATION_THRESHOLD 0.001
 #define SMAATexture2D(tex) Texture2D<float4> tex
 #define SMAATexturePass2D(tex) tex
-#define SMAASampleLevelZero(tex, coord) tex.SampleLevel(LinearClampClamp_s, coord, 0.0)
-#define SMAASampleLevelZeroPoint(tex, coord) tex.SampleLevel(PointClampClamp_s, coord, 0.0)
-#define SMAASampleLevelZeroOffset(tex, coord, offset) tex.SampleLevel(LinearClampClamp_s, coord, 0.0, offset)
-#define SMAASample(tex, coord) tex.Sample(LinearClampClamp_s, coord)
-#define SMAASamplePoint(tex, coord) tex.Sample(PointClampClamp_s, coord)
-#define SMAASampleOffset(tex, coord, offset) tex.Sample(LinearClampClamp_s, coord, offset)
-#define SMAAGather(tex, coord) tex.Gather(LinearClampClamp_s, coord, 0)
+#define SMAASampleLevelZero(tex, coord) tex.SampleLevel(LinearClampClamp, coord, 0.0)
+#define SMAASampleLevelZeroPoint(tex, coord) tex.SampleLevel(PointClampClamp, coord, 0.0)
+#define SMAASampleLevelZeroOffset(tex, coord, offset) tex.SampleLevel(LinearClampClamp, coord, 0.0, offset)
+#define SMAASample(tex, coord) tex.Sample(LinearClampClamp, coord)
+#define SMAASamplePoint(tex, coord) tex.Sample(PointClampClamp, coord)
+#define SMAASampleOffset(tex, coord, offset) tex.Sample(LinearClampClamp, coord, offset)
+#define SMAAGather(tex, coord) tex.Gather(LinearClampClamp, coord, 0)
 #define SMAA_FLATTEN [flatten]
 #define SMAA_BRANCH [branch]
 #include "include/SMAA.hlsl"

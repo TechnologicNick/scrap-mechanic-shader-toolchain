@@ -20,7 +20,7 @@ float2 OrientDetailNormal(MaterialVaryings input, float2 detail)
 #if (PS_SCROLL_MAP_UV0 || (PS_SCROLL_MAP_UV1 && !PS_PERM_VISUALIZATION)) && !PS_SHADER_QUALITY_LOW
 float2 ScrollUv(float2 uv)
 {
-    float2 encoded = tScrollMap.Sample(LinearWrapWrap_s, uv);
+    float2 encoded = tScrollMap.Sample(LinearWrapWrap, uv);
 #if PS_PERM_VISUALIZATION
     float2 speed = encoded == (128.0 / 255.0) ? 0.0 : encoded * 2.0 - 1.0;
 #else
@@ -46,17 +46,17 @@ float2 ReadNormalMap(MaterialVaryings input)
     uv = ScrollUv(uv);
 #endif
 #if SM_CLUTTER
-    return tNor.SampleBias(LinearClampClamp_s, uv, cb_fMipBias).xy;
+    return tNor.SampleBias(LinearClampClamp, uv, cb_fMipBias).xy;
 #elif PS_TEXTURE_ARRAYS
     float3 address = float3(uv, MaterialLayers(input).z);
-    return taNor.SampleBias(LinearWrapWrap_s, address, cb_fMipBias).xy;
+    return taNor.SampleBias(LinearWrapWrap, address, cb_fMipBias).xy;
 #elif SM_FLOW && !PS_NOR_UV1
     FlowCoordinates flow = FlowUv(uv);
-    float2 a = tNor.SampleBias(LinearWrapWrap_s, flow.first, cb_fMipBias).xy;
-    float2 b = tNor.SampleBias(LinearWrapWrap_s, flow.second, cb_fMipBias).xy;
+    float2 a = tNor.SampleBias(LinearWrapWrap, flow.first, cb_fMipBias).xy;
+    float2 b = tNor.SampleBias(LinearWrapWrap, flow.second, cb_fMipBias).xy;
     return lerp(a, b, flow.blend);
 #else
-    return tNor.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias).xy;
+    return tNor.SampleBias(LinearWrapWrap, uv, cb_fMipBias).xy;
 #endif
 }
 
@@ -74,7 +74,7 @@ float3 TangentNormal(MaterialVaryings input)
 #if PS_CUSTOM_TILING
     detailUv *= vTextureTiling.w;
 #endif
-    float2 detail = tNorD.SampleBias(LinearWrapWrap_s, detailUv, cb_fMipBias).xy;
+    float2 detail = tNorD.SampleBias(LinearWrapWrap, detailUv, cb_fMipBias).xy;
 #if PS_NOR_D_UV1
     xy += OrientDetailNormal(input, detail * (508.0 / 255.0) - 1.0);
 #else
@@ -89,7 +89,7 @@ float3 MaterialNormal(MaterialVaryings input)
 {
 #if PS_BEND_GBUFFER_NORMAL && !PS_PERM_CHARACTER_ICON
     // Rebuild the decal basis from the normal already in the G-buffer.
-    float2 xy = tGbufferNormal.Sample(PointClampClamp_s, input.screen.xy).xy * 2.0 - 1.0;
+    float2 xy = tGbufferNormal.Sample(PointClampClamp, input.screen.xy).xy * 2.0 - 1.0;
     float z = 1.0 - abs(xy.x) - abs(xy.y);
     float fold = saturate(-z);
     xy += xy >= 0.0 ? -fold : fold;

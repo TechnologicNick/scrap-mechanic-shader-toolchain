@@ -26,9 +26,9 @@ float WaterCausticPattern(float3 worldPosition, float lightTravelDistance,
     distanceBands.x += distanceBands.x;
 
     float2 firstNormal = tWaterNormal.SampleLevel(
-        LinearWrapWrap_s, waterUv * firstScale, distanceBands.x);
+        LinearWrapWrap, waterUv * firstScale, distanceBands.x);
     float2 secondNormal = tWaterNormal.SampleLevel(
-        LinearWrapWrap_s, waterUv * secondScale, distanceBands.x);
+        LinearWrapWrap, waterUv * secondScale, distanceBands.x);
     float bandBlend = (lightTravelDistance - wholeBand * 4.0) * 0.25;
     float2 blendedNormal = lerp(firstNormal, secondNormal, bandBlend);
     blendedNormal = blendedNormal * 2.0 - 1.0;

@@ -6,9 +6,9 @@ float4 SampleAsg(MaterialVaryings input, float2 uv)
     uv *= vTextureTiling.y;
 #endif
 #if PS_TEXTURE_ARRAYS
-    return taAsg.SampleBias(LinearWrapWrap_s, float3(uv, MaterialLayers(input).y), cb_fMipBias);
+    return taAsg.SampleBias(LinearWrapWrap, float3(uv, MaterialLayers(input).y), cb_fMipBias);
 #else
-    return tAsg.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias);
+    return tAsg.SampleBias(LinearWrapWrap, uv, cb_fMipBias);
 #endif
 }
 
@@ -38,7 +38,7 @@ float2 TranslucentUv(MaterialVaryings input, float3 normal, float3 view)
     float2 offset = ray.xy * translucent.fRefraction * input.screen.z;
     float perspective = 1.0 - cb_xViewToProjection._m33;
     float2 uv = offset * perspective + input.screen.xy;
-    float depth = tDepth.Sample(LinearClampClamp_s, uv).r;
+    float depth = tDepth.Sample(LinearClampClamp, uv).r;
     float2 viewDepth = cb_xViewToProjection._m23 / (float2(depth, input.screen.z) + cb_xViewToProjection._m22);
     float separation = perspective != 0.0 ? viewDepth.x - viewDepth.y
         : (input.screen.z - depth) * cb_vInverseCameraRange.y;
@@ -60,7 +60,7 @@ float3 ParallaxLayer(MaterialVaryings input, float3 normal, float3 view, float t
     float3 hit = view * distance - center;
     float2 uv = float2(dot(hit.xz, axis), hit.y) * parallaxPlane.fSizeFactor;
     uv += float2(input.planeOrigin.w, frac(cb_fTime * parallaxPlane.fScrollSpeed));
-    float3 layer = tParallaxPlane.Sample(LinearWrapWrap_s, uv).rgb * (facing * facing);
+    float3 layer = tParallaxPlane.Sample(LinearWrapWrap, uv).rgb * (facing * facing);
 #if SM_THICKNESS
     float surfaceFacing = dot(view.zxy, normal.zxy);
 #else
@@ -77,9 +77,9 @@ float4 SampleDiffuse(MaterialVaryings input, float2 uv)
     uv *= vTextureTiling.x;
 #endif
 #if PS_TEXTURE_ARRAYS
-    return taDif.SampleBias(LinearWrapWrap_s, float3(uv, MaterialLayers(input).x), cb_fMipBias);
+    return taDif.SampleBias(LinearWrapWrap, float3(uv, MaterialLayers(input).x), cb_fMipBias);
 #else
-    return tDif.SampleBias(LinearWrapWrap_s, uv, cb_fMipBias);
+    return tDif.SampleBias(LinearWrapWrap, uv, cb_fMipBias);
 #endif
 }
 
@@ -142,7 +142,7 @@ struct MaterialSurface
 #if PS_LIGHT_CAP || PS_LIGHT_CAP_MASKED
 float4 ApplyLightCap(MaterialVaryings input, float3 normal, float3 view, float4 color)
 {
-    float4 cap = tLightCap.Sample(LinearClampClamp_s, MaterialCapUv(normal, view));
+    float4 cap = tLightCap.Sample(LinearClampClamp, MaterialCapUv(normal, view));
 #if PS_LIGHT_CAP_MASKED && !PS_GLOW_NEAR_FADE
     return lerp(float4(color.rgb, 0), cap, cap.a * color.a);
 #elif PS_GLOW_NEAR_FADE
@@ -179,7 +179,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
         discard;
 #endif
 #elif PS_AGS_TEX
-    float4 ags = tAgs.SampleBias(LinearWrapWrap_s, input.uv.xy, cb_fMipBias);
+    float4 ags = tAgs.SampleBias(LinearWrapWrap, input.uv.xy, cb_fMipBias);
     surface.specular = ags.b;
     surface.gloss = ags.g;
     surface.glow = ags.a * MaterialTint(input).a;
@@ -202,7 +202,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #if PS_NO_DIF_TEX
     float4 diffuse = 0.0;
 #elif PS_TRANSLUCENT_MAP_DIF && !PS_FBDRF_DIF
-    float4 diffuse = tDif.Sample(LinearClampClamp_s, transmission);
+    float4 diffuse = tDif.Sample(LinearClampClamp, transmission);
 #else
     float4 diffuse = ReadDiffuse(input, surface.normal, view);
 #endif
@@ -214,14 +214,14 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #endif
 #endif
 #if PS_TRANSLUCENT_MAP_ADD
-    diffuse += tTranslucentMap.Sample(LinearClampClamp_s, transmission);
+    diffuse += tTranslucentMap.Sample(LinearClampClamp, transmission);
 #endif
 #if PS_PAINT_GRADIENT_MAP
     diffuse.rgb = UnpackPaint(input.accentColor).rgb;
 #endif
 #if PS_MAT_CAP_MASKED || PS_MAT_CAP_MASKED_GLOW
     float2 capUv = MaterialCapUv(surface.normal, view);
-    float3 cap = tMatCap.Sample(LinearClampClamp_s, capUv).rgb;
+    float3 cap = tMatCap.Sample(LinearClampClamp, capUv).rgb;
     diffuse.rgb = lerp(diffuse.rgb, cap, asg.b);
 #if PS_MAT_CAP_MASKED
     surface.glow = 0.0;
@@ -237,7 +237,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #if PS_MATERIAL_SKIN
     surface.albedo *= cb_profiles.arrSkin[vPaletteIndices.x].vSkinColor.rgb;
 #if PS_SHADER_QUALITY_LOW && PS_PERM_GBUFFER
-    float thickness = tThickness.Sample(LinearWrapWrap_s, input.uv.xy).r;
+    float thickness = tThickness.Sample(LinearWrapWrap, input.uv.xy).r;
     surface.albedo += (cb_profiles.arrSkin[vPaletteIndices.x].vSubdermalColor.rgb * thickness) * 1.2;
 #endif
 #endif
@@ -245,7 +245,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     surface.albedo *= 1.0 + ags.r;
 #endif
 #if PS_AO_TEX && !(PS_NO_COLOR_BLEND && PS_NO_DIF_TEX)
-    surface.albedo *= tAo.SampleBias(LinearWrapWrap_s, input.detailUv, cb_fMipBias).r;
+    surface.albedo *= tAo.SampleBias(LinearWrapWrap, input.detailUv, cb_fMipBias).r;
 #endif
 #if SM_GRUNGE
     float mask = GrungeMask(input.worldPosition);

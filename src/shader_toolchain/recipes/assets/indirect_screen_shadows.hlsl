@@ -70,7 +70,7 @@ float TraceScreenShadow(IndirectSurface surface, float3 origin, float3 lightDire
 
 ScreenShadows ScreenShadowVisibility(IndirectSurface surface)
 {
-    uint4 tags = uint4(tMaterial.GatherAlpha(PointClampClamp_s, surface.uv) * 255.0 + 0.5);
+    uint4 tags = uint4(tMaterial.GatherAlpha(PointClampClamp, surface.uv) * 255.0 + 0.5);
     bool reduced = any((tags & 7u) == 2u);
     float depth = ReadAoDepth(surface.uv, surface.mip);
     float3 origin = float3(ViewPlane(surface.screenUv) * depth, -depth);

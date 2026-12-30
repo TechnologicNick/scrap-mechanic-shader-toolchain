@@ -68,7 +68,7 @@ ParticleOutput mainPS(ParticleVaryings input)
     float glow = float(packed & 255) / 255.0;
     float fade = 1.0;
 #if PS_DEPTH_SOFTING
-    float deviceDepth = tDepth.Sample(PointClampClamp_s, input.screen.xy);
+    float deviceDepth = tDepth.Sample(PointClampClamp, input.screen.xy);
     float sceneDepth = cb_xViewToProjection._m23 / (cb_xViewToProjection._m22 + deviceDepth);
     float separation = sceneDepth - input.depth;
     if (separation < 0.0) discard;
@@ -77,7 +77,7 @@ ParticleOutput mainPS(ParticleVaryings input)
 #endif
 
     float3 uv = float3(input.uv, flags & 65535u);
-    float4 texel = taDif.SampleLevel(LinearClampClamp_s, uv, 0);
+    float4 texel = taDif.SampleLevel(LinearClampClamp, uv, 0);
     float4 color = texel * input.tint;
 #if CUTOFF
     fade *= CutoffFade(texel.a, input.cutoff, packed);

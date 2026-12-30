@@ -86,9 +86,9 @@ cbuffer CB_PERFRAME : register(b12)
         struct { float4 vSpecularColor; float fDiffuseCompensation; } arrMetal[32];
     } cb_profiles;
 }
-SamplerState PointClampClamp_s : register(s1);
-SamplerState LinearClampClamp_s : register(s6);
-SamplerState LinearMirrorMirror_s : register(s11);
+SamplerState PointClampClamp : register(s1);
+SamplerState LinearClampClamp : register(s6);
+SamplerState LinearMirrorMirror : register(s11);
 Texture2D<float2> tNormal : register(t0);
 Texture2D<float> tAoDepth : register(t1);
 Texture2D<float> tHzb : register(t2);

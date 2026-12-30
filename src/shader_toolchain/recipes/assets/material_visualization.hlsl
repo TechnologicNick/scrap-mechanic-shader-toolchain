@@ -54,7 +54,7 @@ float4 VisibleHighlight(MaterialVaryings input)
 float4 VisualizeMaterial(MaterialVaryings input)
 {
     TestCoverage(input);
-    float depth = tDepth.Sample(PointClampClamp_s, input.screen.xy).r;
+    float depth = tDepth.Sample(PointClampClamp, input.screen.xy).r;
     float4 highlight;
     if (input.screen.z + 0.00005 < depth)
         highlight = HiddenHighlight(input, depth);

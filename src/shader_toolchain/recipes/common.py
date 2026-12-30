@@ -11,6 +11,7 @@ from typing import Any
 from ..hlsl import load_semantic_records, render_shared_module
 from ..material_fixture import material_execution, pixel_output_layout
 from ..reflect import ShaderReflector
+from .abi_names import ReflectedNames
 from .validation import validate_variants
 
 
@@ -77,13 +78,15 @@ def ensure_recovered_cbuffer_include(
     source_name: str,
     cbuffer_name: str,
     filename: str,
+    names: ReflectedNames | None = None,
 ) -> None:
     """Reuse an exact reflected cbuffer declaration from the mechanical lift."""
     module = (staging / "hlsl" / f"{source_name}.hlsl").read_text(
         encoding="utf-8"
     )
     start, end = _cbuffer_span(module, cbuffer_name)
-    write_recovered_cbuffer(staging, filename, module[start:end])
+    declaration = module[start:end]
+    write_recovered_cbuffer(staging, filename, names.buffer(declaration) if names else declaration)
 
 
 def replace_cbuffer_with_include(

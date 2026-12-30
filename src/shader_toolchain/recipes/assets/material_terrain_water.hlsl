@@ -56,14 +56,14 @@ WaterLighting LightWater(MaterialVaryings input, float3 view, float3 normal, flo
 #endif
     float lod = 5.0 * pow(1.0 - gloss, 0.75);
     float3 address = float3(ProbeUv(normalize(direction)), 0);
-    light.reflection = taReflection.SampleLevel(LinearMirrorMirror_s, address, lod).rgb;
+    light.reflection = taReflection.SampleLevel(LinearMirrorMirror, address, lod).rgb;
 #if PS_PERM_TRANSPARANT_BEHIND
     float3 ambient = 0.0;
     if (cb_fDirectionalLightIntensity == 0.0)
     {
         float3 worldNormal = mul((float3x3)viewToWorld, normal);
         float3 sky = float3(ProbeUv(worldNormal), 0);
-        ambient = taReflection.SampleLevel(LinearMirrorMirror_s, sky, 5).rgb + 0.125;
+        ambient = taReflection.SampleLevel(LinearMirrorMirror, sky, 5).rgb + 0.125;
     }
     light.irradiance += ambient;
 #endif
@@ -145,7 +145,7 @@ ForwardOutput ShadeWater(MaterialVaryings input)
     float3 screen = ProjectScreenUv(clip);
     float depth = WaterDepth(screen.z);
 #if PS_PERM_TRANSPARANT_BEHIND || !TERRAIN_WATER_UNDER_SURFACE
-    float sceneZ = tDepth.SampleLevel(PointClampClamp_s, screen.xy, 0).r;
+    float sceneZ = tDepth.SampleLevel(PointClampClamp, screen.xy, 0).r;
 #if PS_PERM_TRANSPARANT_BEHIND
     if (screen.z < sceneZ)
         discard;
@@ -168,7 +168,7 @@ ForwardOutput ShadeWater(MaterialVaryings input)
     float shoreHeight = input.worldPosition.z - mul(viewToWorld, float4(shore, 1)).z;
 #if SM_DETAILED_LIGHTING && SM_CLUSTERED
     float2 refracted = RefractWater(screen.xy, depth, waves, view, fade.x);
-    float refractedZ = tDepth.SampleLevel(PointClampClamp_s, refracted, 0).r;
+    float refractedZ = tDepth.SampleLevel(PointClampClamp, refracted, 0).r;
     // If the displaced lookup hits geometry in front of the water, fall
     // back to the original sample with three extra levels of blur.
     float4 samplePoint = screen.z < refractedZ
@@ -190,18 +190,18 @@ ForwardOutput ShadeWater(MaterialVaryings input)
     float tilt = dot(waves.broad.xy, 1.0) * fade.x;
     float lookup = (1.0 - (0.02 + attenuation)) - tilt * 0.1;
 #endif
-    float4 tint = tDif.SampleLevel(LinearWrapClamp_s, float2(cb_fTimeOfDay, lookup), 0);
+    float4 tint = tDif.SampleLevel(LinearWrapClamp, float2(cb_fTimeOfDay, lookup), 0);
     float3 color = tint.rgb * light.irradiance;
 #if PS_PERM_TRANSPARANT_SURFACE
     if (tint.a > 0.001)
     {
 #if SM_DETAILED_LIGHTING && TERRAIN_WATER_UNDER_SURFACE
         float2 refracted = RefractWater(screen.xy, depth, waves, view, fade.x);
-        float refractedZ = tDepth.SampleLevel(PointClampClamp_s, refracted, 0).r;
+        float refractedZ = tDepth.SampleLevel(PointClampClamp, refracted, 0).r;
         frameUv = screen.z < refractedZ ? screen.xy : refracted;
         lod = 5.0 * (cb_vRenderScale.x * fade.x);
 #endif
-        float3 frame = tFrame.SampleLevel(LinearClampClamp_s, frameUv, lod).rgb;
+        float3 frame = tFrame.SampleLevel(LinearClampClamp, frameUv, lod).rgb;
 #if SM_DETAILED_LIGHTING && !TERRAIN_WATER_UNDER_SURFACE
         frame += WaterCaustics(worldBed.xy, height) * frame;
 #endif

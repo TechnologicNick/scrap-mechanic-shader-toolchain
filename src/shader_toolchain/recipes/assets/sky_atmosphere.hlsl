@@ -33,7 +33,7 @@ float3 SkyColor(float3 viewRay, float3 worldRay, float dither)
     float zenith = min(1.0, acos(worldRay.z) * (2.0 / 3.14159265));
     float horizon = 1.0 - zenith;
     float3 sky = tColorMap.SampleLevel(
-        LinearWrapClamp_s, float2(cb_fTimeOfDay, horizon + dither), 0.0);
+        LinearWrapClamp, float2(cb_fTimeOfDay, horizon + dither), 0.0);
     sky *= cb_fDirectionalLightMapMul;
 
     float fog = 1.0 - horizon;

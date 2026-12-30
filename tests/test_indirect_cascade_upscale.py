@@ -40,8 +40,8 @@ cbuffer CB_PERFRAME : register(b12)
     float4x4 cb_arrCascades[4] : packoffset(c15);
     float4 cb_vCascadeSplits : packoffset(c43);
 }
-SamplerState LinearClampClamp_s : register(s6);
-SamplerComparisonState sShadowSamplerLinear_s : register(s12);
+SamplerState LinearClampClamp : register(s6);
+SamplerComparisonState sShadowSamplerLinear : register(s12);
 Texture2D<float4> tIndirect_Ao : register(t0);
 Texture2D<float2> tTemporalAo : register(t1);
 Texture2D<float> tHzb : register(t2);

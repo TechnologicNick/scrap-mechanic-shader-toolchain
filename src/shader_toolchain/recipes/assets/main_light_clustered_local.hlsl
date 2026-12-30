@@ -97,17 +97,17 @@ float SpotCookie(uint layer, float2 uv, float2 gradient, float cone)
     float phaseB = cb_cookies[layer].fFlowB;
     if (phaseB != phaseA)
     {
-        float2 flow = taCookiesFlow.SampleGrad(LinearWrapWrap_s, coordinate, gradient.x, gradient.y);
+        float2 flow = taCookiesFlow.SampleGrad(LinearWrapWrap, coordinate, gradient.x, gradient.y);
         flow = flow * 2.0 - 1.0;
         float3 a = float3(coordinate.xy - flow * phaseA, layer);
         float3 b = float3(coordinate.xy - flow * phaseB, layer);
-        float first = taCookies.SampleGrad(LinearWrapWrap_s, a, gradient.x, gradient.y);
-        float second = taCookies.SampleGrad(LinearWrapWrap_s, b, gradient.x, gradient.y);
+        float first = taCookies.SampleGrad(LinearWrapWrap, a, gradient.x, gradient.y);
+        float second = taCookies.SampleGrad(LinearWrapWrap, b, gradient.x, gradient.y);
         cone *= lerp(first, second, cb_cookies[layer].fFlowBlend);
     }
     else
 #endif
-        cone *= taCookies.SampleGrad(LinearWrapWrap_s, coordinate, gradient.x, gradient.y);
+        cone *= taCookies.SampleGrad(LinearWrapWrap, coordinate, gradient.x, gradient.y);
     return cone;
 }
 
@@ -121,7 +121,7 @@ float SpotShadow(uint id, float2 uv, float4 projected, float facing,
     float bias = sqrt(1.0 - facing * facing) * 0.0005 + 0.0008;
     float reference = projected.z + bias / projected.w;
 #if PS_SHADER_QUALITY_LOW
-    float visibility = tShadowAtlas.SampleCmpLevelZero(sShadowSamplerLinear_s, atlasUv, reference);
+    float visibility = tShadowAtlas.SampleCmpLevelZero(sShadowSamplerLinear, atlasUv, reference);
 #else
     float visibility = FilterSpot(atlasUv, reference, depth);
 #endif

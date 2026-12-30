@@ -15,7 +15,7 @@ float LaserFog(float3 worldPosition)
 {
     float3 scroll = worldPosition + cb_fTime * cb_laser.fFogScrollSpeed;
     float3 uv = scroll * cb_laser.fFogScaleRCP;
-    float fog = tLaserFog.SampleLevel(LinearWrapWrap_s, uv, 0).r;
+    float fog = tLaserFog.SampleLevel(LinearWrapWrap, uv, 0).r;
     float phase = frac(fog + cb_fTime * cb_laser.fFogLoopSpeed) - 0.5;
     float baseline = 1.0 - cb_laser.fFogMin;
     float wave = dot(abs(phase.xx), cb_laser.fFogMin.xx);
@@ -39,7 +39,7 @@ float2 LaserRefraction(MaterialVaryings input, float3 view, float2 depths,
 {
     float ripple = lines;
 #if PS_LASER_REFRACTION_TEXTURE
-    ripple += tLaserRefraction.Sample(PointWrapWrap_s, input.uv.xy).r;
+    ripple += tLaserRefraction.Sample(PointWrapWrap, input.uv.xy).r;
 #endif
     float distortion = edge * ripple;
 #if PS_LASER_REFRACTION_DISPLACEMENT
@@ -58,7 +58,7 @@ ForwardOutput ShadeLaser(MaterialVaryings input)
     TestSceneDepth(input.screen);
 #endif
 #if PS_LASER_MASK
-    float mask = tLaserMask.Sample(LinearWrapWrap_s, input.uv.xy).r;
+    float mask = tLaserMask.Sample(LinearWrapWrap, input.uv.xy).r;
 #if PS_ALPHA_CUTOFF
     if (mask < 0.1)
         discard;
@@ -69,14 +69,14 @@ ForwardOutput ShadeLaser(MaterialVaryings input)
     float mask = 1.0;
 #endif
 
-    float intensity = tLaser.Sample(LinearWrapWrap_s, input.uv.xy).r;
+    float intensity = tLaser.Sample(LinearWrapWrap, input.uv.xy).r;
 #if PS_LASER_FRESNEL
     float3 view = normalize(-input.viewPosition);
     float edge = max(0.0, 1.0 - abs(dot(MaterialNormal(input), view)));
     intensity += pow(abs(edge * cb_laser.fFresnelIntensity), cb_laser.fFresnelExponent);
 #endif
 #if PS_LASER_INTERSECT
-    float depth = tDepth.Sample(LinearWrapWrap_s, input.screen.xy).r;
+    float depth = tDepth.Sample(LinearWrapWrap, input.screen.xy).r;
     float2 depths = cb_xViewToProjection._m23 / (float2(depth, input.screen.z) + cb_xViewToProjection._m22);
     float separation = (depths.x - depths.y) / cb_laser.fIntersectHeight;
     intensity += max(0.0, 1.0 - abs(separation)) * cb_laser.fIntersectIntensity;
@@ -113,7 +113,7 @@ ForwardOutput ShadeLaser(MaterialVaryings input)
 #if PS_LASER_REFRACTION_SCAN_LINES
     uv += LaserRefraction(input, view, depths, edge, lines, fade, mask);
 #endif
-    float4 frame = tFrame.Sample(LinearMirrorMirror_s, FrameUv(uv));
+    float4 frame = tFrame.Sample(LinearMirrorMirror, FrameUv(uv));
     return WriteForward(alpha * color + frame.rgb, glow * alpha, max(frame.a, alpha));
 #else
     return WriteForward(color, glow, alpha);

@@ -27,11 +27,11 @@ float3 SampleSceneColor(float2 uv)
 #endif
 #if PS_CHROMATIC
     return float3(
-        tColor.SampleLevel(LinearClampClamp_s, uv + redOffset, 0.0).r,
-        tColor.SampleLevel(LinearClampClamp_s, uv, 0.0).g,
-        tColor.SampleLevel(LinearClampClamp_s, uv + blueOffset, 0.0).b);
+        tColor.SampleLevel(LinearClampClamp, uv + redOffset, 0.0).r,
+        tColor.SampleLevel(LinearClampClamp, uv, 0.0).g,
+        tColor.SampleLevel(LinearClampClamp, uv + blueOffset, 0.0).b);
 #else
-    return tColor.SampleLevel(LinearClampClamp_s, uv, 0.0);
+    return tColor.SampleLevel(LinearClampClamp, uv, 0.0);
 #endif
 }
 
@@ -68,9 +68,9 @@ float3 mainPS(
 
     float3 color = SampleSceneColor(uv);
 #if PS_LUT_A
-    float3 graded = tLutA.SampleLevel(LinearClampClamp_s, color, 0.0);
+    float3 graded = tLutA.SampleLevel(LinearClampClamp, color, 0.0);
     #if PS_LUT_B
-        float3 secondGrade = tLutB.SampleLevel(LinearClampClamp_s, color, 0.0);
+        float3 secondGrade = tLutB.SampleLevel(LinearClampClamp, color, 0.0);
         graded = lerp(graded, secondGrade, cb_fLutBlend);
     #endif
     color = graded;

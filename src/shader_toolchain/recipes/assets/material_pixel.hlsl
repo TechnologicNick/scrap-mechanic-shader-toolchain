@@ -27,13 +27,13 @@ float4 commonPS(MaterialVaryings input) : SV_Target0
 #endif
 #if PS_CONNECT_OVERLAY
     float2 screen = input.position.xy / float2(cb_vuViewportSize);
-    float depth = tDepth.SampleLevel(LinearClampClamp_s, screen * cb_vPrevRenderScale, 0).r;
+    float depth = tDepth.SampleLevel(LinearClampClamp, screen * cb_vPrevRenderScale, 0).r;
     if (input.position.z < depth)
         discard;
-    float4 icon = taDif.SampleBias(LinearWrapWrap_s, input.uv, cb_fMipBias);
+    float4 icon = taDif.SampleBias(LinearWrapWrap, input.uv, cb_fMipBias);
     return float4(lerp(input.color.rgb, icon.rgb, icon.a), 1.0);
 #else
-    float3 tool = tDif.SampleBias(LinearWrapWrap_s, input.uv, cb_fMipBias).rgb;
+    float3 tool = tDif.SampleBias(LinearWrapWrap, input.uv, cb_fMipBias).rgb;
     return float4(tool, 1.0);
 #endif
 }

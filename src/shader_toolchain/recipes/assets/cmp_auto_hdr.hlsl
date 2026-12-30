@@ -1,36 +1,6 @@
 // SM_BINDINGS_BEGIN
 #include "include/auto_hdr_abi.hlsl"
 
-struct HDRSetting
-{
-    float fAvg;
-    float fMin;
-    float fMax;
-    float fHDRSignal;
-    float fAvgTarget;
-    float fMinTarget;
-    float fMaxTarget;
-    float fHDRSignalTarget;
-    float fLow;
-    float fHigh;
-    float fLowTarget;
-    float fHighTarget;
-    float3 vAvgColor;
-    float fPow;
-    float fGlowy;
-    float fGlowyTarget;
-    float fBase;
-    float fRangeRcp;
-    float fMaxDepth;
-    float fPrevMaxDepth;
-    float fMaxDepthTarget;
-    float fPrevPrevMaxDepth;
-    float fMaxDepthTarget2;
-    float fMaxDepthTarget3;
-    float fMaxDepthTarget4;
-    float fMaxDepthTarget5;
-};
-
 #include "include/compute_feedback_abi.hlsl"
 
 RWStructuredBuffer<uint> sbHDRFeedback : register(u0);

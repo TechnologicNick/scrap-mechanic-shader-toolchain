@@ -34,7 +34,7 @@ float3 DecodeVolumetricLightColor(uint packed)
 float SampleVolumetricDensity(float3 worldPosition)
 {
     float3 uv = cb_vVolFogScale * (cb_vVolFogScroll + worldPosition);
-    float noise = tNoise.SampleLevel(LinearWrapWrap_s, uv, 0).x;
+    float noise = tNoise.SampleLevel(LinearWrapWrap, uv, 0).x;
     float density = frac(cb_fVolFogLoop + noise) - 0.5;
     return cb_fVolFogMaxMul + dot(abs(density.xx), cb_fVolFogMin);
 }
@@ -55,7 +55,7 @@ TemporalHistory ReprojectTemporalHistory(float2 uv, float2 ndc, float depth)
     {
         float2 previousNdc = clip.xy / clip.w;
         float2 previousUv = cb_vPrevRenderScale * (previousNdc * float2(0.5, -0.5) + 0.5);
-        float previousDepth = tTemporalHzb.SampleLevel(LinearClampClamp_s, previousUv, 2).x;
+        float previousDepth = tTemporalHzb.SampleLevel(LinearClampClamp, previousUv, 2).x;
         float2 previousView = cb_vPrevViewCorner * previousNdc * previousDepth;
         float3 previousWorld = mul(cb_xPrevViewToWorld, float4(previousView, -previousDepth, 1.0)).xyz;
 
@@ -64,10 +64,10 @@ TemporalHistory ReprojectTemporalHistory(float2 uv, float2 ndc, float depth)
         float depthWeight = saturate((depth - 1.0) * 0.2);
         float tolerance = clamp(depth * depth * 0.0025, 0.00001, 2.0);
         float error = min(1.0, length(previousWorld - world) / tolerance);
-        float volatility = abs(tVolatile.SampleLevel(LinearClampClamp_s, uv, 0).x);
+        float volatility = abs(tVolatile.SampleLevel(LinearClampClamp, uv, 0).x);
         history.weight = min(1.0, (cameraWeight * depthWeight - error) + 1.0) * (1.0 - volatility);
         if (history.weight != 0.0)
-            history.radiance = tTemporal.SampleLevel(LinearClampClamp_s, previousUv, 0).xyz;
+            history.radiance = tTemporal.SampleLevel(LinearClampClamp, previousUv, 0).xyz;
     }
     return history;
 }
@@ -214,7 +214,7 @@ float ProjectConeAttenuation(uint id, float3 lightOffset, float distance, float3
     {
         // SM_COVERAGE_CANARY: cone_cookie
         uint cookie = ((flags >> 4) & 15) - 1;
-        attenuation *= taCookies.SampleLevel(PointClampClamp_s, float3(uv, cookie), 5).x;
+        attenuation *= taCookies.SampleLevel(PointClampClamp, float3(uv, cookie), 5).x;
     }
     if (cb_arrCone[id].shadowProps.fScale != 0.0)
     {
@@ -222,7 +222,7 @@ float ProjectConeAttenuation(uint id, float3 lightOffset, float distance, float3
         float2 scale = cb_arrCone[id].shadowProps.fScale * float2(cb_cluster.fShadowAtlasAspect, 1.0);
         float2 atlasUv = uv * scale + cb_arrCone[id].shadowProps.vPosition;
         float visibility = tShadowAtlas.SampleCmpLevelZero(
-            sShadowSamplerPoint_s, float3(atlasUv, 0), projected.z);
+            sShadowSamplerPoint, float3(atlasUv, 0), projected.z);
         attenuation *= min(1.0, cb_arrCone[id].shadowProps.fFade + visibility);
     }
     return attenuation;

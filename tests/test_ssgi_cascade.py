@@ -54,8 +54,8 @@ Texture2D<float2> tSsgi : register(t0);
 Texture2D<float2> tNormal : register(t1);
 Texture2D<float> tHzb : register(t2);
 Texture2D<float2> tSsgiUp : register(t3);
-SamplerState PointClampClamp_s : register(s1);
-SamplerState LinearClampClamp_s : register(s6);
+SamplerState PointClampClamp : register(s1);
+SamplerState LinearClampClamp : register(s6);
 // SM_BINDINGS_END
 """
 

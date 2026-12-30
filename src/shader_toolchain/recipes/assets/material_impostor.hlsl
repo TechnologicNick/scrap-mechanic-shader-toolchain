@@ -15,7 +15,7 @@ Impostor BakeImpostor(MaterialVaryings input)
         discard;
 #endif
 #elif PS_AGS_TEX && !PS_GBUFFER_BLEND
-    float2 response = tAgs.SampleBias(LinearWrapWrap_s, input.uv.xy, cb_fMipBias).bg;
+    float2 response = tAgs.SampleBias(LinearWrapWrap, input.uv.xy, cb_fMipBias).bg;
 #else
     float2 response = 0.0;
 #endif
@@ -35,7 +35,7 @@ Impostor BakeImpostor(MaterialVaryings input)
 #endif
 #if PS_MAT_CAP_MASKED_GLOW
     float2 capUv = MaterialCapUv(normal, view);
-    float3 cap = tMatCap.Sample(LinearClampClamp_s, capUv).rgb;
+    float3 cap = tMatCap.Sample(LinearClampClamp, capUv).rgb;
     diffuse.rgb = lerp(diffuse.rgb, cap, asg.b);
 #endif
 #if SM_GRUNGE

@@ -91,7 +91,7 @@ void SpotLights(MaterialCluster cluster, MaterialSurface surface,
                         float2 uv = CookieUv(id, world);
                         float2 gradient = uv - CookieUv(id, neighbor);
                         uint layer = ((packed >> 4) & 15u) - 1;
-                        cone *= taCookies.SampleGrad(LinearClampClamp_s, float3(uv, layer), gradient.x, gradient.y);
+                        cone *= taCookies.SampleGrad(LinearClampClamp, float3(uv, layer), gradient.x, gradient.y);
                     }
                     if (cone > 0.0)
                     {

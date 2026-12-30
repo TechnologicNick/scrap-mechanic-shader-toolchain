@@ -3,7 +3,7 @@
 #include "include/perframe_abi.hlsl"
 #include "include/hdr_abi.hlsl"
 
-SamplerState PointClampClamp_s : register(s1);
+SamplerState PointClampClamp : register(s1);
 Texture2D<float3> tColor : register(t0);
 Texture2D<float> tGlow : register(t1);
 Texture2D<float> tHzb : register(t2);
@@ -21,9 +21,9 @@ struct IndirectWeights
 
 float3 WeightedColor(float2 uv, IndirectWeights weights)
 {
-    float glow = tGlow.SampleLevel(PointClampClamp_s, uv, 0.0);
+    float glow = tGlow.SampleLevel(PointClampClamp, uv, 0.0);
     glow = min(1.0, 2.00803 * glow) * weights.glowScale;
-    float3 color = tColor.SampleLevel(PointClampClamp_s, uv, 0.0);
+    float3 color = tColor.SampleLevel(PointClampClamp, uv, 0.0);
     float chroma = dot(abs(color - color.yzx), 1.0 / 3.0);
     float amount = saturate(chroma / weights.chromaRange);
     float chromaWeight = lerp(weights.minimum, weights.maximum, amount);
@@ -37,7 +37,7 @@ float2 mainPS(
     float2 unscaledUv : UNSCALED_UV0
 ) : SV_Target0
 {
-    float depth = tHzb.SampleLevel(PointClampClamp_s, uv, 0.0).r;
+    float depth = tHzb.SampleLevel(PointClampClamp, uv, 0.0).r;
     if (depth > hdr.maximumDepth)
     {
         // Beyond the depth range, pack zero luminance with neutral chroma.

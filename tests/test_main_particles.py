@@ -66,8 +66,8 @@ cbuffer CB_PROJECTION : register(b5) {
 }
 Texture2DArray<float4> taDif : register(t0);
 Texture2D<float> tDepth : register(t2);
-SamplerState PointClampClamp_s : register(s1);
-SamplerState LinearClampClamp_s : register(s6);
+SamplerState PointClampClamp : register(s1);
+SamplerState LinearClampClamp : register(s6);
 """
     flags = [
         "PIXEL_SHADER", "FORWARD", "UNLIT", "CUTOFF", "NORMALS", "PS_BLEND_ADD",

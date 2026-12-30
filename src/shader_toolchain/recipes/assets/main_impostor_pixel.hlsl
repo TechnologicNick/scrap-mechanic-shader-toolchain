@@ -2,7 +2,7 @@
 void mainPS(ImpostorVaryings input)
 {
     float3 coord = float3(input.uv, input.layer);
-    float2 coverage = taNormalMaterial.SampleLevel(PointClampClamp_s, coord, 0).xy;
+    float2 coverage = taNormalMaterial.SampleLevel(PointClampClamp, coord, 0).xy;
     if (coverage.x + coverage.y < 0.5)
         discard;
 }
@@ -21,14 +21,14 @@ float ChooseTile(ImpostorVaryings input, float noise)
 
 GBuffer mainPS(ImpostorVaryings input)
 {
-    float noise = tDitherNoise.SampleLevel(PointWrapWrap_s, input.ditherUv, 0).r;
+    float noise = tDitherNoise.SampleLevel(PointWrapWrap, input.ditherUv, 0).r;
     float4 paint = UnpackPaint(input.paint);
     if (paint.a < noise)
         discard;
 
     float tile = ChooseTile(input, noise);
     float3 coord = float3(ImpostorAtlasUv(input.uv, tile), input.layer);
-    float4 surface = taNormalMaterial.SampleLevel(LinearClampClamp_s, coord, 0);
+    float4 surface = taNormalMaterial.SampleLevel(LinearClampClamp, coord, 0);
     if (surface.x + surface.y < 0.5)
         discard;
 
@@ -36,7 +36,7 @@ GBuffer mainPS(ImpostorVaryings input)
     sincos(input.rotation, s, c);
     float3 normal = DecodeOctNormal(surface.xy);
     normal.xy = mul(float2x2(c, -s, s, c), normal.xy);
-    float4 diffuse = taDif.SampleLevel(LinearClampClamp_s, coord, 0);
+    float4 diffuse = taDif.SampleLevel(LinearClampClamp, coord, 0);
 
     GBuffer output;
     output.albedoGlow = float4(lerp(paint.rgb, diffuse.rgb, diffuse.a), 0);

@@ -61,14 +61,14 @@ float LocalProbeScore(uint id, float3 world, float3 ray, float3 direction,
 float4 ProbeIrradiance(uint id, float3 world, float3 normal, float slot)
 {
     float3 uv = float3(ProbeUv(normal), slot);
-    float4 gi = taGi.SampleLevel(LinearMirrorMirror_s, uv, 0.0);
+    float4 gi = taGi.SampleLevel(LinearMirrorMirror, uv, 0.0);
     float depth = DecodeProbeDepth(gi.w);
     float3 hit = cb_reflections.vecProbes[id].vPosition + normal * depth;
     float3 offset = world - hit;
     float rangeSquared = cb_reflections.vecProbes[id].fGiInfinit != 0.0 ? 16384.0 : 9216.0;
     float fade = 1.0 - min(1.0, dot(offset, offset) / rangeSquared);
 #if SM_INDIRECT_AO
-    float ao = taAo.SampleLevel(LinearMirrorMirror_s, uv, 0.0);
+    float ao = taAo.SampleLevel(LinearMirrorMirror, uv, 0.0);
 #else
     float ao = 0.0;
 #endif
@@ -114,7 +114,7 @@ ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 
                     float3 exit = ProbeExitRay(id, world, ray, inverseRay);
                     float3 direction = parallax == 1.0 ? exit : ray;
                     float3 uv = float3(ProbeUv(direction), slot);
-                    float3 color = taReflection.SampleLevel(LinearMirrorMirror_s, uv, lod).rgb;
+                    float3 color = taReflection.SampleLevel(LinearMirrorMirror, uv, lod).rgb;
                     blend.fallbackWeight += weight;
                     blend.fallback += color * weight;
                 }
@@ -123,7 +123,7 @@ ProbeLighting GatherClusterProbes(MaterialCluster cluster, float3 world, float3 
                     float3 exit = ProbeExitRay(id, world, ray, inverseRay);
                     float3 direction = normalize(lerp(ray, normalize(exit), parallaxFade * parallax));
                     float3 uv = float3(ProbeUv(direction), slot);
-                    float4 probe = taReflection.SampleLevel(LinearMirrorMirror_s, uv, lod);
+                    float4 probe = taReflection.SampleLevel(LinearMirrorMirror, uv, lod);
                     float score = LocalProbeScore(id, world, ray, direction, probe.a, fade, visibilityFloor);
                     float valid = float(score > 0.0);
                     blend.localWeight += score * weight;
@@ -175,7 +175,7 @@ ForwardOutput ShowReflection(MaterialVaryings input)
     }
     else
     {
-        float4 diffuse = tDif.SampleBias(LinearWrapWrap_s, input.uv.xy, cb_fMipBias);
+        float4 diffuse = tDif.SampleBias(LinearWrapWrap, input.uv.xy, cb_fMipBias);
         color = lerp(input.color.rgb, diffuse.rgb, diffuse.a);
     }
     return WriteForward(color, 0.0, 1.0);

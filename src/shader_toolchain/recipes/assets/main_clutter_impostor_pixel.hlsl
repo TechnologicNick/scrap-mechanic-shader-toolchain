@@ -1,7 +1,7 @@
 GBuffer mainPS(ClutterBillboard input)
 {
     float3 uv = float3(input.uv, input.layer);
-    float4 diffuse = taDiffuse.Sample(LinearClampClamp_s, uv);
+    float4 diffuse = taDiffuse.Sample(LinearClampClamp, uv);
     if (diffuse.a < 0.2)
         discard;
 

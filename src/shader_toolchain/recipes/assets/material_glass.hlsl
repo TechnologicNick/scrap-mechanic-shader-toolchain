@@ -5,7 +5,7 @@ float3 GlassReflection(MaterialSurface surface, float3 view)
 #if PS_REFLECTION_SINGLE || SM_SIMPLE_OPAQUE_GLASS
     float3 ray = mul((float3x3)viewToWorld, reflect(-view, surface.normal));
     float3 address = float3(ProbeUv(ray), 0);
-    float3 probe = taReflection.SampleLevel(LinearMirrorMirror_s, address, ProbeLod(surface.gloss)).rgb;
+    float3 probe = taReflection.SampleLevel(LinearMirrorMirror, address, ProbeLod(surface.gloss)).rgb;
     return probe * surface.specular;
 #else
     return 0.12;
@@ -18,7 +18,7 @@ float3 GlassReflection(MaterialSurface surface, float3 view)
 #if PS_REFRACTION
 float GlassSceneDepth(float2 uv)
 {
-    float depth = tDepth.SampleLevel(PointClampClamp_s, uv, 0).r;
+    float depth = tDepth.SampleLevel(PointClampClamp, uv, 0).r;
     float perspective = cb_xViewToProjection._m23 / (depth + cb_xViewToProjection._m22);
     float orthographic = (1.0 - depth) * cb_vInverseCameraRange.y + cb_vNearFarViewCorner.x;
     return 1.0 - cb_xViewToProjection._m33 != 0.0 ? perspective : orthographic;
@@ -58,7 +58,7 @@ float4 GlassFrame(MaterialVaryings input, MaterialSurface surface, float3 view)
     lod += 5.0 * saturate(5.0 * (max(edge.x, edge.y) - 0.8));
     float2 limit = cb_vRenderScale - cb_vContainerPixelSize * exp2(lod);
     uv = min(cb_vRenderScale, uv) - max(0.0, uv - limit);
-    return tFrame.SampleLevel(LinearMirrorMirror_s, uv, lod);
+    return tFrame.SampleLevel(LinearMirrorMirror, uv, lod);
 }
 #endif
 
@@ -83,7 +83,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     if (cb_fDirectionalLightIntensity == 0.0)
     {
         float3 normal = mul((float3x3)viewToWorld, surface.normal);
-        ambient = taReflection.SampleLevel(LinearMirrorMirror_s, float3(ProbeUv(normal), 0), 5).rgb;
+        ambient = taReflection.SampleLevel(LinearMirrorMirror, float3(ProbeUv(normal), 0), 5).rgb;
     }
 #endif
     float3 reflection = GlassReflection(surface, view);
@@ -107,7 +107,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     float occlusion = 1.0;
     float visibility = 1.0;
 #if PS_GLASS_OPAQUE && SM_DETAILED_LIGHTING
-    float2 temporal = tAo.Sample(PointClampClamp_s, input.screen.xy).rg * cb_glass.fAoMultiplier;
+    float2 temporal = tAo.Sample(PointClampClamp, input.screen.xy).rg * cb_glass.fAoMultiplier;
     occlusion = temporal.x;
 #if PS_SHADER_QUALITY_HIGH
     visibility = temporal.y;
@@ -162,7 +162,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
 #if PS_SHADER_QUALITY_HIGH
     float4 frame = GlassFrame(input, surface, view);
 #else
-    float4 frame = tFrame.SampleLevel(LinearMirrorMirror_s, FrameUv(input.screen.xy), 0);
+    float4 frame = tFrame.SampleLevel(LinearMirrorMirror, FrameUv(input.screen.xy), 0);
 #endif
 #if PS_TRANSPARENT_TINTED
     float3 tinted = lerp(frame.rgb, surface.albedo * frame.rgb, alpha);

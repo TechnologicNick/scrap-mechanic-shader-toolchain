@@ -10,7 +10,7 @@ float AnisotropyAngle(MaterialVaryings input, float3 normal, float2 direction)
     float3 bitangent = normalize(input.bitangent);
 #endif
 #if PS_DIRECTIONAL_MAP
-    float2 grain = normalize(tDir.Sample(LinearWrapWrap_s, input.uv.xy).xy * 2.0 - 1.0);
+    float2 grain = normalize(tDir.Sample(LinearWrapWrap, input.uv.xy).xy * 2.0 - 1.0);
     direction = float2(dot(float2(direction.y, -direction.x), grain), dot(direction, grain));
 #endif
     float3 anisotropy = normalize(tangent * direction.x + bitangent * direction.y);
@@ -34,7 +34,7 @@ float4 PackMaterial(MaterialVaryings input, MaterialSurface surface)
     float orientation = AnisotropyAngle(input, surface.normal, direction);
     return float4(response, orientation, float(((profile & 31u) << 3) | 4u) / 255.0);
 #elif PS_MATERIAL_SKIN
-    float thickness = tThickness.Sample(LinearWrapWrap_s, input.uv.xy).r;
+    float thickness = tThickness.Sample(LinearWrapWrap, input.uv.xy).r;
     uint profile = vPaletteIndices.x;
     return float4(response, thickness, float(((profile & 31u) << 3) | 3u) / 255.0);
 #elif PS_MATERIAL_FOILAGED
@@ -53,7 +53,7 @@ GBuffer WriteGBuffer(MaterialVaryings input)
 #if TRANSFER_DITHER
     if (input.dither > 0.0)
     {
-        float noise = tDitherNoise.Sample(PointWrapWrap_s, input.noiseUv).r;
+        float noise = tDitherNoise.Sample(PointWrapWrap, input.noiseUv).r;
         if (noise < input.dither)
             discard;
     }

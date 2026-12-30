@@ -3,8 +3,8 @@
 // the result at full quality. Only the first layer supplies the visible mask.
 float GrungeMask(float3 world)
 {
-    float first = tGrunge1.Sample(LinearWrapWrap_s, world * cb_grunge.fSizeLayer1Rcp).r;
-    float second = tGrunge2.Sample(LinearWrapWrap_s, world * cb_grunge.fSizeLayer2Rcp).r;
+    float first = tGrunge1.Sample(LinearWrapWrap, world * cb_grunge.fSizeLayer1Rcp).r;
+    float second = tGrunge2.Sample(LinearWrapWrap, world * cb_grunge.fSizeLayer2Rcp).r;
     float height1 = first * cb_grunge.fOpacityLayer1;
     float height2 = second * cb_grunge.fOpacityLayer2;
     float threshold = max(height1, height2) - cb_grunge.fHeightFactor;
@@ -12,7 +12,7 @@ float GrungeMask(float3 world)
     float weight2 = max(0.0, height2 - threshold);
     float mask = (first * weight1) / max(0.0001, weight1 + weight2);
 #if !PS_SHADER_QUALITY_MEDIUM
-    float holes = tGrunge3.Sample(LinearWrapWrap_s, world * cb_grunge.fSizeLayer3Rcp).r;
+    float holes = tGrunge3.Sample(LinearWrapWrap, world * cb_grunge.fSizeLayer3Rcp).r;
     mask -= holes * cb_grunge.fOpacityLayer3;
 #endif
     return saturate(mask);

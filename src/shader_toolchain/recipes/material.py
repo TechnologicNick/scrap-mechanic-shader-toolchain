@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..material_fixture import material_execution
+from .abi_names import ReflectedNames
 from .common import asset, emit_validated_module, ensure_asset_include
 from .material_bindings import feature_header
 
@@ -77,6 +78,7 @@ def material_source(
     source_name: str,
     definitions: dict[str, list[str]],
     pipeline: MeshPipeline | None = None,
+    names: ReflectedNames | None = None,
 ) -> str:
     """Keep both entry points in the module, with reusable helpers in include/."""
     def include(name: str) -> str:
@@ -88,7 +90,8 @@ def material_source(
         features = {name for flags in definitions.values() for name in flags}
         pipeline = _material_pipeline(source_name, features)
     lines = feature_header(
-        staging, source_name, definitions, flag=flag, entries=("mainVS", pipeline.pixel_entry)
+        staging, source_name, definitions, flag=flag, entries=("mainVS", pipeline.pixel_entry),
+        names=names,
     )
     lines.append(include(pipeline.varyings))
     for condition, passes in (
@@ -124,7 +127,9 @@ def apply_material_recipe(
         f'{s["stage"].upper()}_SHADER' not in s["defines"] for s in shaders
     ):
         return None
-    source = material_source(staging, source_name, definitions, pipeline)
+    source = material_source(
+        staging, source_name, definitions, pipeline, ReflectedNames.read(shaders, blobs, compiler)
+    )
     executions = {
         s["selector"]: material_execution(s, blobs[s["bundle_index"]]) for s in shaders
     }

@@ -19,12 +19,12 @@ void OrderByLayer(inout PaintedLayer a, inout PaintedLayer b)
 void SelectPaintedLayers(TerrainSurface input, out PaintedLayer layers[3])
 {
 #if SM_EDITOR_TERRAIN_SURFACE
-    float4 a = tMatA.Sample(LinearClampClamp_s, input.weightUv);
-    float4 b = tMatB.Sample(LinearClampClamp_s, input.weightUv);
+    float4 a = tMatA.Sample(LinearClampClamp, input.weightUv);
+    float4 b = tMatB.Sample(LinearClampClamp, input.weightUv);
 #else
     float3 uv = float3(input.weightUv, input.tile);
-    float4 a = taMatA.Sample(LinearClampClamp_s, uv);
-    float4 b = taMatB.Sample(LinearClampClamp_s, uv);
+    float4 a = taMatA.Sample(LinearClampClamp, uv);
+    float4 b = taMatB.Sample(LinearClampClamp, uv);
 #endif
     float weights[8] = {a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w};
     uint selected = 0;

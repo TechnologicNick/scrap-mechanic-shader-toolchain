@@ -15,15 +15,15 @@ cbuffer CB_PARAMS : register(b0)
     } cb_params : packoffset(c0);
 }
 
-SamplerState PointClampClamp_s : register(s1);
-SamplerState LinearClampClamp_s : register(s6);
+SamplerState PointClampClamp : register(s1);
+SamplerState LinearClampClamp : register(s6);
 Texture2D<float> tDepth : register(t0);
 Texture2D<float3> tPrevPushMap : register(t1);
 // SM_BINDINGS_END
 
 float MaximumGatheredDepth(float2 uv)
 {
-    float4 gathered = tDepth.Gather(LinearClampClamp_s, uv);
+    float4 gathered = tDepth.Gather(LinearClampClamp, uv);
     return max(max(gathered.x, gathered.y), max(gathered.z, gathered.w));
 }
 
@@ -57,7 +57,7 @@ float3 mainPS(
     float2 unscaledUv : UNSCALED_UV0
 ) : SV_Target0
 {
-    float centerDepth = tDepth.SampleLevel(PointClampClamp_s, uv, 0.0).r;
+    float centerDepth = tDepth.SampleLevel(PointClampClamp, uv, 0.0).r;
     float2 gradient = DepthGradient(uv, centerDepth);
     float outputDepth = centerDepth;
     float2 previousUv = uv + cb_params.vPrevUvOffset;
@@ -65,7 +65,7 @@ float3 mainPS(
     if (previousUvValid)
     {
         float3 previous = tPrevPushMap.SampleLevel(
-            PointClampClamp_s, previousUv, 0.0
+            PointClampClamp, previousUv, 0.0
         );
         float2 previousDirection = previous.xy * 2.0 - 1.0;
         bool missingCurrentDepth = centerDepth == 0.0;

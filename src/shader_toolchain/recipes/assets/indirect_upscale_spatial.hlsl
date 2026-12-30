@@ -35,16 +35,16 @@ void AccumulateTap(int2 pixel, float bias, Footprint filter,
     {
         float2 halfPixel = (cb_vContainerPixelSize * cb_vRenderScale) * 0.5;
         float2 uv = (float2(pixel) / cb_vTargetSize) * cb_vRenderScale + halfPixel;
-        float4 encoded = tAoDepth.Gather(LinearClampClamp_s, uv);
+        float4 encoded = tAoDepth.Gather(LinearClampClamp, uv);
         float4 delta = DecodeAoDepthQuad(encoded) - filter.depth;
         float4 error = delta * delta;
         float count = dot(float4(error < filter.variance), 1.0);
         float2 sourceUv = min(uv * cb_settings.vInvScale, cb_settings.vUvLimit);
 #if PS_INDIRECT || PS_AO
-        float4 indirectAo = tIndirect_Ao.SampleLevel(LinearClampClamp_s, sourceUv, 0);
+        float4 indirectAo = tIndirect_Ao.SampleLevel(LinearClampClamp, sourceUv, 0);
 #endif
 #if PS_SSS
-        float4 shadows = tSSS.SampleLevel(LinearClampClamp_s, sourceUv, 0);
+        float4 shadows = tSSS.SampleLevel(LinearClampClamp, sourceUv, 0);
 #endif
         if (count <= 3.0)
         {

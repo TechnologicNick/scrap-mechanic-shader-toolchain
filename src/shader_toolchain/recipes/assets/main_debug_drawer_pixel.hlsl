@@ -13,7 +13,7 @@ float4 mainPS(DebugVaryings input) : SV_Target0
     return input.color;
 #else
     float viewDepth = cb_xViewToProjection._m23 / (cb_xViewToProjection._m22 + input.screen.z);
-    float sceneDepth = tHzb.Sample(PointClampClamp_s, input.screen.xy);
+    float sceneDepth = tHzb.Sample(PointClampClamp, input.screen.xy);
 #if PS_VISUALIZATION
     // Draw distant and occluded helpers as increasingly transparent stripes.
     float distancePastStart = abs(input.viewPosition.z) - (cb_vNearFarViewCorner.x + 6.0);

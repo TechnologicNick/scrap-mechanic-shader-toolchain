@@ -61,11 +61,11 @@ void AccumulateLight(float3 world, float3 volume, float shellBaseZ,
                      float distance, inout float density)
 {
     float3 lightWorld = mad(-cb_vDirectionalLightDirectionWorld, distance, world);
-    float weather = tCloudMap.SampleLevel(LinearWrapWrap_s, lightWorld.xy * WEATHER_SCALE, 0);
+    float weather = tCloudMap.SampleLevel(LinearWrapWrap, lightWorld.xy * WEATHER_SCALE, 0);
     if (weather >= cb_clouds.fCloudCoveragesInv)
     {
         float3 lightVolume = volume + cb_clouds.vInvLightDir * distance;
-        float noise = tCloudVol.SampleLevel(LinearWrapWrap_s, lightVolume * VOLUME_SCALE, 0);
+        float noise = tCloudVol.SampleLevel(LinearWrapWrap, lightVolume * VOLUME_SCALE, 0);
 #if PS_HIGH_SAMPLE
         noise -= 0.025;
 #endif
@@ -105,16 +105,16 @@ CloudHit MarchClouds(float3 worldRay, float noise)
     [loop] for (hit.distance = start; hit.distance < end; hit.distance += cb_clouds.fStep)
     {
         float3 world = worldRay * hit.distance + cb_clouds.vScroll;
-        float weather = tCloudMap.SampleLevel(LinearWrapWrap_s, world.xy * WEATHER_SCALE, 0);
+        float weather = tCloudMap.SampleLevel(LinearWrapWrap, world.xy * WEATHER_SCALE, 0);
         if (weather < cb_clouds.fCloudCoveragesInv)
             continue;
 
         float3 volume = rotatedRay * hit.distance + origin;
-        float cloud = tCloudVol.SampleLevel(LinearWrapWrap_s, volume * VOLUME_SCALE, 0);
+        float cloud = tCloudVol.SampleLevel(LinearWrapWrap, volume * VOLUME_SCALE, 0);
         float boundary = CloudBoundary(weather, world.z - shellBaseZ);
 #if PS_HIGH_SAMPLE
         float3 detailUv = (volume + cb_clouds.vScroll * 0.45) * 0.00648;
-        float detail = tCloudVol.SampleLevel(LinearWrapWrap_s, detailUv, 0);
+        float detail = tCloudVol.SampleLevel(LinearWrapWrap, detailUv, 0);
         cloud -= weather * weather * detail * 0.1;
 #endif
         if (cloud < boundary)
@@ -157,9 +157,9 @@ float2 CloudResponse(CloudHit hit, float lightFacing)
     {
         float2 uv = (clip.xy / clip.z) * float2(0.5, -0.5) + 0.5;
         uv = min(cb_vPrevUvLimit, cb_vPrevRenderScale * uv);
-        if (all(tCache.GatherGreen(LinearClampClamp_s, uv) != 0.0))
+        if (all(tCache.GatherGreen(LinearClampClamp, uv) != 0.0))
         {
-            float2 previous = tCache.SampleLevel(LinearClampClamp_s, uv, 0);
+            float2 previous = tCache.SampleLevel(LinearClampClamp, uv, 0);
             response = lerp(response, previous.x, hit.occupied ? 0.94 : 1.0);
             float rate = max(MIN_CONFIDENCE, 4.0 * cb_fAvgDeltaTime);
             confidence = previous.y + (hit.occupied ? rate : -rate);
@@ -174,7 +174,7 @@ float3 ShadeCloud(float3 sky, float lightFacing, float distance, float response,
     float paletteY = max(0.276, cb_clouds.fCloudCoveragesInv);
     paletteY = paletteY * 0.5 + 0.5 - response * 0.5;
     float paletteX = cb_fTimeOfDay + noise * 0.025 - 0.0125;
-    float3 palette = tLightColorMap.SampleLevel(LinearWrapClamp_s, float2(paletteX, paletteY), 0);
+    float3 palette = tLightColorMap.SampleLevel(LinearWrapClamp, float2(paletteX, paletteY), 0);
     float fade = exp(-saturate(distance * (1.0 / 18000.0)));
     palette = lerp(sky, palette, fade);
 

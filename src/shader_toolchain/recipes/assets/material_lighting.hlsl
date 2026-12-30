@@ -3,7 +3,7 @@ float3 DirectionalColor(float nDotL, float distance, float occlusion, float visi
 {
     float angle = nDotL * 0.5 + 0.5;
     float2 uv = float2(cb_fTimeOfDay, saturate(angle));
-    float3 sunlight = tLightColorMap.SampleLevel(LinearWrapClamp_s, uv, 0).rgb;
+    float3 sunlight = tLightColorMap.SampleLevel(LinearWrapClamp, uv, 0).rgb;
     float3 gradient = lerp(cb_vDirectionalShadowColor.rgb, sunlight, angle * visibility);
 
     float far = min(1.0, distance * 0.004);

@@ -29,7 +29,7 @@ GiHistory ReprojectGi(IndirectSurface surface, float shiny)
     float2 sampleUv = min(uv * cb_settings.vRenderScale, cb_settings.vRenderScale);
 
     GiHistory history;
-    history.volatility = tVolatile.SampleLevel(PointClampClamp_s, sampleUv, 0.0);
+    history.volatility = tVolatile.SampleLevel(PointClampClamp, sampleUv, 0.0);
     history.nearFade = NearHistoryWeight(surface.depth);
     float stability = 1.0 - FourthPower(abs(history.volatility));
     if (history.volatility < 0.0)
@@ -39,7 +39,7 @@ GiHistory ReprojectGi(IndirectSurface surface, float shiny)
     }
     history.stability = stability * cb_fRenderScaleStability;
     float2 cacheUv = min(uv * cb_vPrevRenderScale, cb_vPrevRenderScale);
-    history.hitCache = tHitCache.SampleLevel(PointClampClamp_s, cacheUv, 0.0);
+    history.hitCache = tHitCache.SampleLevel(PointClampClamp, cacheUv, 0.0);
     float missing = (1.0 - shiny) * (1.0 - history.hitCache);
 #if PS_CASCADE
     float spread = missing * 3.5 + 0.5;
@@ -72,8 +72,8 @@ GiSample GiCenter(float2 uv)
     float2 size = GiGridSize(0);
     float scale = cb_hdr.fMaxDepth - 0.1;
 #if PS_ULTRA
-    center.color = GatherCascadeCenterIndirect(tSSGITemporal, PointClampClamp_s, uv);
-    float depth = dot(GatherCascadeDepth(tSSGITemporal, PointClampClamp_s, uv, scale), 0.25);
+    center.color = GatherCascadeCenterIndirect(tSSGITemporal, PointClampClamp, uv);
+    float depth = dot(GatherCascadeDepth(tSSGITemporal, PointClampClamp, uv, scale), 0.25);
 #else
     float2 encoded = tSSGITemporal.Load(int3(uint2(uv * size), 0));
     center.color = DecodeCascadeIndirect(uint(encoded.x * CASCADE_PACK_SCALE + 0.5));
@@ -94,7 +94,7 @@ GiSample SampleGi(float2 uv, uint mip, float2 size, float3 origin)
         float scale = cb_hdr.fMaxDepth - 0.1;
 #if PS_ULTRA
         // The mip is also a diagonal texel offset for the depth gather.
-        float4 depths = tSSGITemporal.GatherGreen(PointClampClamp_s, uv, int2(mip, mip));
+        float4 depths = tSSGITemporal.GatherGreen(PointClampClamp, uv, int2(mip, mip));
         float depth = dot(depths * depths * scale + 0.1, 0.25);
 #else
         float depth = encoded.y * encoded.y * scale + 0.1;

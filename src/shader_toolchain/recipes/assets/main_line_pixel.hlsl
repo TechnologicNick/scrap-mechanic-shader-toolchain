@@ -11,7 +11,7 @@ float4 LineDiffuse(LineVaryings input)
 {
     float2 uv = input.uv;
     uv.x += cb_fTime * fScroll;
-    return tDif.Sample(LinearWrapWrap_s, uv);
+    return tDif.Sample(LinearWrapWrap, uv);
 }
 #endif
 
@@ -27,7 +27,7 @@ struct ForwardLine
 ForwardLine commonPS(LineVaryings input)
 {
 #if PS_PERM_FORWARD_BEHIND
-    if (input.screen.z < tDepth.SampleLevel(PointClampClamp_s, input.screen.xy, 0).r)
+    if (input.screen.z < tDepth.SampleLevel(PointClampClamp, input.screen.xy, 0).r)
         discard;
 #endif
     ForwardLine output;
@@ -39,16 +39,16 @@ ForwardLine commonPS(LineVaryings input)
 float4 commonPS(LineVaryings input) : SV_Target0
 {
 #if PS_FADE_BEHIND
-    float sceneZ = tDepth.Sample(PointClampClamp_s, input.screen.xy).r;
+    float sceneZ = tDepth.Sample(PointClampClamp, input.screen.xy).r;
     float2 depth = cb_xViewToProjection._m23 / (float2(sceneZ, input.screen.z) + cb_xViewToProjection._m22);
     float separation = depth.y - depth.x;
     float behind = separation < 0.0 ? 0.75 : 0.0;
     float fade = saturate(1.0 - separation * 0.04) * 0.25 + behind;
-    float4 diffuse = tDif.Sample(LinearWrapWrap_s, input.uv);
+    float4 diffuse = tDif.Sample(LinearWrapWrap, input.uv);
     return float4(input.color * diffuse.rgb, (diffuse.a * EndMask(input)) * fade);
 #elif PS_PERM_OVERLAY
     float2 uv = input.position.xy / float2(cb_vuViewportSize);
-    float sceneZ = tDepth.SampleLevel(LinearClampClamp_s, uv * cb_vPrevRenderScale, 0).r;
+    float sceneZ = tDepth.SampleLevel(LinearClampClamp, uv * cb_vPrevRenderScale, 0).r;
     if (input.position.z < sceneZ)
         discard;
     return float4(input.color * LineDiffuse(input).rgb, 1.0);

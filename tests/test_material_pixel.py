@@ -17,8 +17,8 @@ def material_pixel(*flags: str) -> bytes:
 cbuffer Frame : register(b12) { float cb_fMipBias; }
 Texture2D<float4> tDif : register(t0);
 Texture2D<float4> tAsg : register(t1);
-SamplerState PointWrapWrap_s : register(s1);
-SamplerState LinearWrapWrap_s : register(s2);
+SamplerState PointWrapWrap : register(s1);
+SamplerState LinearWrapWrap : register(s2);
 """
     for name in ("material_varyings", *PIXEL_PASSES):
         source += asset(name + ".hlsl") + "\n"
@@ -58,7 +58,7 @@ def test_clutter_depth_samples_diffuse_alpha_even_with_asg_enabled() -> None:
     source = """
 cbuffer Projection : register(b5) { float cb_fMipBias; }
 Texture2D<float4> tDiffuse : register(t0);
-SamplerState LinearClampClamp_s : register(s6);
+SamplerState LinearClampClamp : register(s6);
 """
     for name in ("material_varyings", *CLUTTER_PASSES):
         source += asset(name + ".hlsl") + "\n"
@@ -94,7 +94,7 @@ def test_impostor_bakes_rounded_paint_and_preserves_decal_alpha() -> None:
 cbuffer CB_IMPOSTORS_INFO : register(b6) { uint uBakeColor, uColor; }
 cbuffer Frame : register(b5) { float cb_fMipBias; }
 Texture2D<float4> tDif : register(t0);
-SamplerState LinearWrapWrap_s : register(s3);
+SamplerState LinearWrapWrap : register(s3);
 """
     source = declarations + "\n".join(
         asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
@@ -135,10 +135,10 @@ def test_fixture_preserves_volume_textures_and_exercises_clustered_lights() -> N
     code = D3DCompiler().compile("""
         Texture3D<float> tLaserFog : register(t4);
         StructuredBuffer<uint> sbVoxelLightIds : register(t11);
-        SamplerState PointWrapWrap_s : register(s0);
+        SamplerState PointWrapWrap : register(s0);
         cbuffer LightProps : register(b8) { float4 color; }
         float4 main(float3 uv : UV0) : SV_Target {
-            return color * sbVoxelLightIds[0] * tLaserFog.Sample(PointWrapWrap_s, uv);
+            return color * sbVoxelLightIds[0] * tLaserFog.Sample(PointWrapWrap, uv);
         }
     """, "main", "ps_5_0")
     fixture = material_execution({"stage": "pixel", "defines": []}, code)
@@ -157,7 +157,7 @@ def test_fixture_preserves_volume_textures_and_exercises_clustered_lights() -> N
 def test_character_icon_keeps_all_three_passes_and_its_own_constant_slot() -> None:
     declarations = """
 Texture2D<float4> tDif : register(t0);
-SamplerState LinearWrapWrap_s : register(s3);
+SamplerState LinearWrapWrap : register(s3);
 cbuffer CB_COLOR : register(b0) { float4 cb_vObjectColor; }
 cbuffer CB_PERFRAME : register(b12) { float cb_fMipBias; }
 cbuffer CB_PASS : register(b13) { uint4 vPass; float3 vLight0Color, vLight1Color; }
@@ -212,8 +212,8 @@ def test_behind_pass_uses_two_independent_weighted_targets() -> None:
 Texture2D<float4> tDepth : register(t7);
 Texture2D<float4> tDif : register(t0);
 Texture2D<float4> tAsg : register(t1);
-SamplerState PointClampClamp_s : register(s1);
-SamplerState LinearWrapWrap_s : register(s3);
+SamplerState PointClampClamp : register(s1);
+SamplerState LinearWrapWrap : register(s3);
 float cb_fMipBias, cb_fDirectionalLightIntensity;
 float3 cb_vDirectionalLightDirectionView, cb_vDirectionalLightColor;
 """
@@ -239,7 +239,7 @@ def test_terrain_reflection_pass_uses_scrolling_world_coordinates() -> None:
 cbuffer CB_PERFRAME : register(b12) { float2 cb_vWaterScroll; float cb_fWaterMapPatchSize; }
 cbuffer CB_PROJECTION : register(b5) { float cb_fMipBias; }
 Texture2D<float2> tWaterNormal : register(t20);
-SamplerState LinearWrapWrap_s : register(s3);
+SamplerState LinearWrapWrap : register(s3);
 """
     source = declarations + "\n".join(
         asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
@@ -278,9 +278,9 @@ struct Clouds {
 };
 Clouds cb_clouds;
 Texture2DArray<float4> taCascades : register(t12);
-SamplerComparisonState sShadowSamplerLinear_s : register(s12);
+SamplerComparisonState sShadowSamplerLinear : register(s12);
 Texture2D<float> tCloudMap;
-SamplerState LinearWrapWrap_s;
+SamplerState LinearWrapWrap;
 """
     entry = """
 float main(float3 uv : UV0, uint layer : SV_PrimitiveID) : SV_Target {

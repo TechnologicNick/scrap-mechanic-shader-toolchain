@@ -65,7 +65,7 @@ IndirectLight mainPS(float4 position : SV_Position0, float2 uv : UV0, float2 scr
 
 #if PS_REFLECTION
     float4 diffuse = tDiffuse.Load(int3(pixel, 0));
-    uint tag = uint(tMaterial.GatherAlpha(PointClampClamp_s, scaledUv).x * 255.0 + 0.5);
+    uint tag = uint(tMaterial.GatherAlpha(PointClampClamp, scaledUv).x * 255.0 + 0.5);
     float4 environment = EvaluateEnvironment(surface, material, diffuse.rgb, tag,
 #if SM_SCREEN_GI
                                              history, deferred,

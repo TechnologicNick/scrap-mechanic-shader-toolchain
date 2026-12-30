@@ -8,7 +8,7 @@ cbuffer CB_PARAMS : register(b0)
     } cb_param : packoffset(c0);
 }
 
-SamplerState PointWrapWrap_s : register(s0);
+SamplerState PointWrapWrap : register(s0);
 TextureCubeArray<float3> tA : register(t0);
 TextureCubeArray<float3> tB : register(t1);
 // SM_BINDINGS_END
@@ -26,8 +26,8 @@ struct CubeFaces
 float3 BlendDirection(float3 direction)
 {
     float4 location = float4(direction, 0.0);
-    float3 previous = tA.SampleLevel(PointWrapWrap_s, location, 0.0);
-    float3 current = tB.SampleLevel(PointWrapWrap_s, location, 0.0);
+    float3 previous = tA.SampleLevel(PointWrapWrap, location, 0.0);
+    float3 current = tB.SampleLevel(PointWrapWrap, location, 0.0);
     return lerp(previous, current, cb_param.fBlend);
 }
 

@@ -13,11 +13,14 @@ from typing import Any
 
 from ..hlsl import FEATURE_MARKER, LOCAL_INCLUDE
 from ..slice_hlsl import ENTRY_MARKER
+from .abi_names import ReflectedNames
 from .common import asset, emit_validated_module, ensure_asset_include, ensure_recovered_cbuffer_include
 from .fullscreen import FullscreenPass
 
 
-def _stage_includes(staging: Path, name: str, source: str) -> None:
+def _stage_includes(
+    staging: Path, name: str, source: str, names: ReflectedNames | None = None,
+) -> None:
     """Follow the includes used by the assets, including nested filter helpers."""
     pending = [source]
     copied = set()
@@ -28,7 +31,7 @@ def _stage_includes(staging: Path, name: str, source: str) -> None:
                 continue
             copied.add(filename)
             if filename == "perframe_abi.hlsl":
-                ensure_recovered_cbuffer_include(staging, name, "CB_PERFRAME", filename)
+                ensure_recovered_cbuffer_include(staging, name, "CB_PERFRAME", filename, names)
             else:
                 ensure_asset_include(staging, filename)
                 pending.append(asset(filename))
@@ -75,7 +78,7 @@ class FixedPass:
             source = f"#if VERTEX_SHADER\n{vertex}#elif PIXEL_SHADER\n{source}#endif\n"
             entries = (*entries, self.vertex_entry)
         header = f"{FEATURE_MARKER}\n{ENTRY_MARKER}{' '.join(entries)}\n\n"
-        _stage_includes(staging, self.name, source)
+        _stage_includes(staging, self.name, source, ReflectedNames.read(shaders, blobs, compiler))
 
         vertex_blob = blobs[vertices[0]["bundle_index"]] if self.paired else None
         executions = {

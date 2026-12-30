@@ -48,7 +48,7 @@ float3 DirectionalLight(DeferredSurface surface)
     float diffuse = (facing * shadow) * 0.5 + 0.5;
     float response = SunResponse(lightMapNormal, surface.materialVisibility, length(surface.viewPosition));
     float2 uv = float2(cb_fTimeOfDay, saturate(lightMapNormal));
-    float3 daylight = tLightColorMap.SampleLevel(LinearWrapClamp_s, uv, 0).rgb;
+    float3 daylight = tLightColorMap.SampleLevel(LinearWrapClamp, uv, 0).rgb;
     float3 color = lerp(cb_vDirectionalShadowColor, daylight, lightMapNormal * shadow);
     color *= cb_fDirectionalLightMapMul * response;
 #if PS_SHADER_QUALITY_HIGH

@@ -10,8 +10,8 @@ cbuffer cb : register(b0)
 #elif PIXEL_SHADER
 // SMAA's inline functions require both declarations, even when FXC
 // removes the point sampler after selecting the pixel entry point.
-SamplerState PointClampClamp_s : register(s1);
-SamplerState LinearClampClamp_s : register(s6);
+SamplerState PointClampClamp : register(s1);
+SamplerState LinearClampClamp : register(s6);
 #if EDGE_DETECTION
 Texture2D<float4> tColor : register(t0);
 Texture2D<float4> tHzb : register(t1);
