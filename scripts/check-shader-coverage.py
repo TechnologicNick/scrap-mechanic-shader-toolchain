@@ -164,10 +164,10 @@ LIGHT_PROBES = [
      "AnisotropicLobe(surface, halfVector, axes, specular) *", "4.0 *"),
     ("low cascade filter", "SM_SHADER_F6D3B2B31DD0506D", " * (1.0 / 7.0)", " * 0.0"),
     ("spot near filter", FILTERED_LIGHT,
-     "float2 texel = atlasUv * cb_cluster.vShadowAtlasDims", "return 0.0; float2 texel = atlasUv * cb_cluster.vShadowAtlasDims"),
+     "visibility = FilterShadowQuads(texel - base", "visibility = 0.0 * FilterShadowQuads(texel - base"),
     ("spot far filter", FILTERED_LIGHT,
-     "return tShadowAtlas.SampleCmpLevelZero(sShadowSamplerLinear_s, atlasUv, reference);",
-     "return 0.0;"),
+     "visibility = tShadowAtlas.SampleCmpLevelZero(sShadowSamplerLinear, atlasUv, reference);",
+     "visibility = 0.0;"),
     ("cookie animation", FILTERED_LIGHT, "cone *= lerp(first, second,", "cone *= 0.0 * lerp(first, second,"),
     ("screen shadow mask", TEMPORAL_LIGHT, "screenShadows = tSSS.Load(surface.pixel);", "screenShadows = 0.0;"),
     ("temporal shadow", TEMPORAL_LIGHT,
@@ -502,7 +502,7 @@ INDIRECT_LIGHT_PROBES = [
     ("SSR load", "SM_SHADER_6499CBF6AC5FDE82",
      "tSSR.Load(int3(pixel, search.mip))", "tSSR.Load(int3(pixel, search.mip)).bgr"),
     ("SSR sample", "SM_SHADER_1CC9D0B2BA61EB69",
-     "tSSR.SampleLevel(LinearClampClamp_s, trace.lastUv, search.mip)", "tSSR.SampleLevel(LinearClampClamp_s, trace.lastUv, search.mip).bgr"),
+     "tSSR.SampleLevel(LinearClampClamp, trace.lastUv, search.mip)", "tSSR.SampleLevel(LinearClampClamp, trace.lastUv, search.mip).bgr"),
     ("ultra gather", "SM_SHADER_7A72885A7E847814", "int2(mip, mip)", "int2(mip, 0)"),
     ("AO spread", "SM_SHADER_4BBC2E1DE2D126E1",
      "HorizonVisibility(surface, history.spread)", "HorizonVisibility(surface, 1.0)"),
@@ -595,7 +595,7 @@ CMP_CLUSTER_CULLING_PROBES = [
      "if (ranges.y != 0)", "if (ranges.y != 0 && slice >= 2)"),
     ("second half", "SM_SHADER_FBCD0F204D841133", "slice & 1u ? pair.zw : pair.xy", "pair.xy"),
     ("ambient masks", "SM_SHADER_FCD0FF9C6A52CD98",
-     "AddMaskBit(header, 0, id);", "AddMaskBit(header, 0, id & 254);"),
+     "AddMaskBit(header, 0, ambientId);", "AddMaskBit(header, 0, ambientId & 254);"),
     ("point range", "SM_SHADER_FCD0FF9C6A52CD98",
      "cb_cluster.uAmbient + points.x", "cb_cluster.uAmbient"),
     ("per-family clear", "SM_SHADER_FBCD0F204D841133",
@@ -632,9 +632,9 @@ CMP_WATER_INIT_SPECTRUM_PROBES = [
 
 CMP_FSR_PROBES = [
     ("EASU channels", "SM_SHADER_B5AAB340D2283A68",
-     "outputTexture[pixel] = float4(color, 1.0);", "outputTexture[pixel] = float4(color.bgr, 1.0);"),
+     "tOut[pixel] = float4(color, 1.0);", "tOut[pixel] = float4(color.bgr, 1.0);"),
     ("RCAS half", "SM_SHADER_CCB50F1969826607",
-     "outputTexture[pixel] = float4(color, 1.0);", "outputTexture[pixel] = float4(color.bgr, 1.0);"),
+     "tOut[pixel] = float4(color, 1.0);", "tOut[pixel] = float4(color.bgr, 1.0);"),
 ]
 
 CMP_CLUSTER_TO_VOLUMETRICS_PROBES = [
@@ -981,10 +981,12 @@ def vertex_probes(module: str, records: list[dict]):
             yield label, match["selector"], original, edit
 
 
-def check(corpus: Path, manifest: dict, cases: int, warp: bool, module: str) -> list[dict]:
+def check(
+    corpus: Path, manifest: dict, cases: int, warp: bool, module: str, *, prove: bool = False,
+) -> list[dict]:
     records = [s for s in manifest["shaders"] if s["source_name"] == module]
     edits = [*PROBES[module], *vertex_probes(module, records)]
-    return check_probes(corpus, manifest, cases, warp, module, edits)
+    return check_probes(corpus, manifest, cases, warp, module, edits, prove=prove)
 
 
 def main() -> int:
@@ -993,13 +995,17 @@ def main() -> int:
     parser.add_argument("--cases", type=int, default=64)
     parser.add_argument("--module", choices=PROBES, action="append")
     parser.add_argument("--warp", action="store_true")
+    parser.add_argument(
+        "--prove", action="store_true",
+        help="prove each baseline and fail if the validator accepts a device-observable mutation",
+    )
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     verify_output(args.corpus, verify_hlsl_fingerprints=False)
     manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
     results = [
         row for module in (args.module or PROBES)
-        for row in check(args.corpus, manifest, args.cases, args.warp, module)
+        for row in check(args.corpus, manifest, args.cases, args.warp, module, prove=args.prove)
     ]
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)

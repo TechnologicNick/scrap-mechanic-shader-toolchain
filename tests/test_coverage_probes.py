@@ -61,3 +61,31 @@ def test_probe_requires_a_stable_difference_after_a_passing_baseline(monkeypatch
     baseline["passed"] = False
     with pytest.raises(ToolchainError, match="fails before"):
         coverage.check_probes(*args)
+
+
+def test_mutation_campaign_checks_the_proof_against_the_device(monkeypatch, tmp_path):
+    baseline = {"status": "proved"}
+    mutant = {"status": "inconclusive"}
+
+    def run(corpus, *, source_replacements=None, prove=False, **options):
+        assert prove
+        return {
+            "comparison": {
+                "passed": not source_replacements, "tested_cases": 3,
+                "max_absolute_error": 1 if source_replacements else 0,
+            },
+            "validation": mutant if source_replacements else baseline,
+        }
+
+    monkeypatch.setattr(coverage, "expand_semantic_records", lambda root, records: {})
+    monkeypatch.setattr(coverage, "fuzz_semantic_shader", run)
+    args = (tmp_path, {"shaders": []}, 3, True, "demo", [("position", "a", "x", "y")])
+    row, = coverage.check_probes(*args, prove=True)
+    assert row["baseline_validation"] == baseline
+    assert row["validation"] == mutant
+    mutant.update(status="conditional", assumptions=["symmetric-min"])
+    with pytest.raises(ToolchainError, match="accepted a device-observable edit"):
+        coverage.check_probes(*args, prove=True)
+    baseline.update(status="unsupported")
+    with pytest.raises(ToolchainError, match="lacks a proof"):
+        coverage.check_probes(*args, prove=True)

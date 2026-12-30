@@ -39,7 +39,7 @@ PASS_CANARIES = {
 VOLUMETRIC = {
     "cone_mask": "radiance = float3(16384.0, 8192.0, 4096.0);",
     "cone_intersection": "return float3(16384.0, 8192.0, 4096.0);",
-    "cone_march": "return float3(16384.0, 8192.0, 4096.0);",
+    "cone_march": "peak += 16384.0;",
     "cone_cookie": "attenuation += 16384.0;",
     "cone_shadow": "attenuation += 16384.0;",
 }
@@ -69,7 +69,7 @@ def marker_probes(module: str, records: list[dict]) -> Iterator[Probe]:
 
 def check_probes(
     corpus: Path, manifest: dict, cases: int, warp: bool, module: str,
-    edits: Iterable[Probe] = (),
+    edits: Iterable[Probe] = (), *, prove: bool = False,
 ) -> list[dict]:
     """Require a passing unmodified shader before accepting any detected edit."""
     records = [s for s in manifest["shaders"] if s["source_name"] == module]
@@ -77,19 +77,27 @@ def check_probes(
     if not probes:
         raise ToolchainError(f"missing probes for {module}")
     sources = expand_semantic_records(corpus, records)
-    checked = set()
+    checked = {}
+    if prove:
+        from .proof.solver import SUCCESS
     results = []
     for label, selector, original, edit in probes:
         options = dict(
             source_name=module, pixel_selector=selector, cases=cases, warp=warp,
-            verify_corpus=False, manifest=manifest, expanded_sources=sources,
+            verify_corpus=False, manifest=manifest, expanded_sources=sources, prove=prove,
         )
         if selector not in checked:
-            baseline = fuzz_semantic_shader(corpus, **options)["comparison"]
+            original_report = fuzz_semantic_shader(corpus, **options)
+            baseline = original_report["comparison"]
             if not baseline["passed"] or baseline["tested_cases"] != cases:
                 raise ToolchainError(f"{selector} fails before the {label} probe")
-            checked.add(selector)
-        report = fuzz_semantic_shader(corpus, source_replacements={original: edit}, **options)
+            if prove and original_report["validation"]["status"] not in SUCCESS:
+                raise ToolchainError(f"{selector} lacks a proof before the {label} probe")
+            checked[selector] = original_report.get("validation")
+        try:
+            report = fuzz_semantic_shader(corpus, source_replacements={original: edit}, **options)
+        except RuntimeError as error:
+            raise ToolchainError(f"{selector} {label} probe failed: {error}") from error
         comparison = report["comparison"]
         reached = not comparison["passed"]
         replay = comparison.get("replay")
@@ -98,12 +106,23 @@ def check_probes(
             or not replay["pair_differing_values"]
         ):
             raise ToolchainError(f"{selector} {label} probe is unstable on replay: {replay}")
-        results.append({
+        row = {
             "module": module, "selector": selector, "path": label, "reached": reached,
             "first_case": comparison.get("failed_case"),
             "max_absolute_error": comparison["max_absolute_error"],
             "differing_values": comparison.get("differing_values", 0),
-        })
+        }
+        if prove:
+            proof = report["validation"]
+            row.update({"baseline_validation": checked[selector], "validation": proof})
+            # Only the actual D3D11 run establishes that this edit changed
+            # a result. SAT, unsupported and timeouts are distinct outcomes.
+            if reached and proof["status"] in SUCCESS:
+                raise ToolchainError(
+                    f"{selector} {label}: validation accepted a device-observable edit "
+                    f"({proof['status']}, {proof['assumptions']})"
+                )
+        results.append(row)
         print(f"{'REACHED' if reached else 'MISSED '} {selector} {label}", flush=True)
     return results
 

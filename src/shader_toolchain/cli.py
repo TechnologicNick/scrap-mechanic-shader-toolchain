@@ -210,6 +210,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--failure-dir", type=Path, default=Path("gpu-fuzz-failure")
     )
     fuzz_parser.add_argument("--harness", type=Path)
+    fuzz_parser.add_argument(
+        "--prove", action="store_true", help="also require translation validation of the tested bytes",
+    )
     device = fuzz_parser.add_mutually_exclusive_group()
     device.add_argument("--warp", action="store_true")
     device.add_argument(
@@ -374,6 +377,7 @@ def main() -> int:
                 harness=args.harness,
                 warp=args.warp,
                 driver_defaults=args.driver_defaults,
+                prove=args.prove,
                 verify_corpus=not args.skip_corpus_verification,
                 manifest=manifest,
                 expanded_sources=sources,
@@ -385,6 +389,11 @@ def main() -> int:
                 args.report.parent.mkdir(parents=True, exist_ok=True)
                 args.report.write_text(rendered, encoding="utf-8", newline="\n")
             print(rendered, end="")
+            if args.prove:
+                from .proof.solver import SUCCESS
+
+                if report["validation"]["status"] not in SUCCESS:
+                    return 2
             return 0 if report["comparison"]["passed"] else 2
     except (OSError, FormatError, RuntimeError, ToolchainError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)

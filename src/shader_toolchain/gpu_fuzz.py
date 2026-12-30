@@ -1011,6 +1011,7 @@ def fuzz_semantic_shader(
     warp: bool = False,
     driver_defaults: bool = False,
     verify_corpus: bool = True,
+    prove: bool = False,
     source_replacements: dict[str, str] | None = None,
     manifest: dict[str, Any] | None = None,
     expanded_sources: dict[str, str] | None = None,
@@ -1340,6 +1341,15 @@ def fuzz_semantic_shader(
             "absolute_tolerance": absolute_tolerance,
             "relative_tolerance": relative_tolerance,
         }
+    if prove:
+        from .proof.solver import verify_bytecodes
+
+        # Use the very same compiled candidate that was given to D3D11,
+        # including any edits made in memory by the coverage probes.
+        proof = verify_bytecodes(baseline_path.read_bytes(), candidate).record
+        if proof["original_sha256"] != report["baseline_dxbc_sha256"]:
+            raise ToolchainError("the baseline changed during the comparison")
+        report["validation"] = proof
     if failure_dir is not None and not comparison["passed"]:
         failure_dir.mkdir(parents=True, exist_ok=True)
         (failure_dir / "candidate.hlsl").write_text(
