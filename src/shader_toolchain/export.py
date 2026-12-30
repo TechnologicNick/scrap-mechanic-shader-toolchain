@@ -133,8 +133,11 @@ def export_library(
     excluded_defines: list[str] | None = None,
     viewer: bool = False,
     jobs: int | None = None,
+    cross_check: bool = False,
 ) -> dict[str, Any]:
     """Publish a new, self-contained source library only after all checks pass."""
+    if cross_check and not viewer:
+        raise ToolchainError("--cvc5 requires --viewer when exporting")
     corpus = corpus.resolve()
     if output.exists() or output.is_symlink():
         raise ToolchainError(f"output path already exists: {output}")
@@ -172,7 +175,7 @@ def export_library(
         )
         if viewer:
             from .viewer import write_viewer
-            proofs = write_viewer(corpus, root, shaders, rows, jobs=jobs)
+            proofs = write_viewer(corpus, root, shaders, rows, jobs=jobs, cross_check=cross_check)
         if output.exists() or output.is_symlink():
             raise ToolchainError(f"output path already exists: {output}")
         root.rename(output)

@@ -124,6 +124,7 @@ def _shared_sources(module: _Module, source: SharedModule, variants: list[dict])
 
 def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
+    cross_check: bool = False,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
     assets = files("shader_toolchain").joinpath("reader")
@@ -143,7 +144,7 @@ def write_viewer(
     )
     if jobs is None:
         jobs = DEFAULT_WORKERS if len(rows) >= DEFAULT_WORKERS else 1
-    with closing(comparisons(sources, jobs=min(jobs, len(rows)))) as results:
+    with closing(comparisons(sources, jobs=min(jobs, len(rows)), cross_check=cross_check)) as results:
         return _publish(corpus, root, originals, groups, results)
 
 

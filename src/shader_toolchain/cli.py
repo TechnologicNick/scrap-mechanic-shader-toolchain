@@ -84,6 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export_parser.add_argument("-j", "--jobs", type=int, help="compiler and solver processes for --viewer")
     export_parser.add_argument(
+        "--cvc5", action="store_true", help="independently check the viewer's SMT proofs with cvc5",
+    )
+    export_parser.add_argument(
         "--define", action="append", help="require a recovered definition (repeatable)"
     )
     export_parser.add_argument(
@@ -150,6 +153,9 @@ def build_parser() -> argparse.ArgumentParser:
     prove.add_argument("-j", "--jobs", type=int, help="compiler and solver processes (default up to 8)")
     prove.add_argument("--timeout-ms", type=int, default=5000, help="per solver check (default 5000)")
     prove.add_argument(
+        "--cvc5", action="store_true", help="also require checked cvc5 proofs for every SMT result",
+    )
+    prove.add_argument(
         "--ordered-only", action="store_true",
         help="require ordered floating-point operands and memory events without extra assumptions",
     )
@@ -215,7 +221,7 @@ def main() -> int:
             result = export_library(
                 args.corpus, args.output, modules=args.module, stage=args.stage,
                 required_defines=args.define, excluded_defines=args.without, viewer=args.viewer,
-                jobs=args.jobs,
+                jobs=args.jobs, cross_check=args.cvc5,
             )
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0
@@ -290,7 +296,7 @@ def main() -> int:
                 required_defines=args.define, excluded_defines=args.without,
                 library=args.library, shared=args.shared, jobs=args.jobs, timeout_ms=args.timeout_ms,
                 ordered_only=args.ordered_only, keep_proof=args.proof_tree, report=args.report,
-                evidence=args.evidence, progress=progress,
+                evidence=args.evidence, progress=progress, cross_check=args.cvc5,
             )
             summary = result["summary"]
             if summary["variants"] == 1:

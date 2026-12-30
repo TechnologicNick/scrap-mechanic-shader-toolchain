@@ -21,6 +21,7 @@ from ..materialize import expand_semantic_records, filter_semantic_records
 from ..reconstruct import ToolchainError
 from ..reflect import ShaderReflector
 from ..sbc import PROFILES, D3DCompiler, variant_flags
+from .crosscheck import require_cvc5
 from .solver import SUCCESS, Evidence, verify_bytecodes
 
 DEFAULT_WORKERS = min(8, os.cpu_count() or 1)
@@ -103,12 +104,16 @@ def _check(source: Source, options: dict) -> tuple[bytes | None, Evidence]:
 
 def comparisons(
     sources: Iterable[Source], *, jobs: int = DEFAULT_WORKERS, timeout_ms: int = 5000,
-    ordered_only: bool = False, keep_proof: bool = False,
+    ordered_only: bool = False, keep_proof: bool = False, cross_check: bool = False,
 ) -> Iterator[Comparison]:
     """Bound memory even for thousands of large, independent SSA graphs."""
     if jobs < 1 or timeout_ms < 1:
         raise ToolchainError("jobs and timeout must be positive")
-    options = dict(ordered_only=ordered_only, keep_proof=keep_proof, timeout_ms=timeout_ms)
+    if cross_check:
+        require_cvc5()
+    options = dict(
+        ordered_only=ordered_only, keep_proof=keep_proof, timeout_ms=timeout_ms, cross_check=cross_check,
+    )
     if jobs == 1:
         for source in sources:
             yield Comparison(source, *_check(source, options))
@@ -139,6 +144,7 @@ def summarize(rows: list[dict]) -> dict:
         "assumptions": assumptions,
         "obligations": sum(r.get("obligations", 0) for r in rows),
         "loops": sum(r.get("loops", 0) for r in rows),
+        "cross_checked": sum(r.get("cross_check", {}).get("checked", False) for r in rows),
         "unresolved": sum(count for key, count in statuses.items() if key not in SUCCESS),
     }
 
@@ -157,7 +163,8 @@ def prove_corpus(
     excluded_defines: list[str] | None = None, library: Path | None = None,
     shared: Path | None = None, report: Path | None = None, evidence: Path | None = None,
     jobs: int | None = None, timeout_ms: int = 5000, ordered_only: bool = False,
-    keep_proof: bool = False, progress: Callable[[int, int], None] | None = None,
+    keep_proof: bool = False, cross_check: bool = False,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     corpus = corpus.resolve()
     if keep_proof and not evidence:
@@ -213,7 +220,7 @@ def prove_corpus(
             dest.mkdir()
         for item in comparisons(
             sources(), jobs=jobs, timeout_ms=timeout_ms,
-            ordered_only=ordered_only, keep_proof=keep_proof,
+            ordered_only=ordered_only, keep_proof=keep_proof, cross_check=cross_check,
         ):
             if dest:
                 item.write(dest)

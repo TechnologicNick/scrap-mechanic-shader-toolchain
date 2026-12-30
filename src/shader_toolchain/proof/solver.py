@@ -10,6 +10,7 @@ import z3
 
 from .. import dxbc
 from ..reflect import ShaderReflector
+from . import crosscheck
 from .control import execute
 from .relation import Problem, relate
 from .smt import Encoding, Query
@@ -135,6 +136,7 @@ def _discharge(
 def verify_bytecodes(
     original: bytes, rebuilt: bytes, *, reflector: ShaderReflector | None = None,
     timeout_ms: int = 5000, ordered_only: bool = False, keep_proof: bool = False,
+    cross_check: bool = False,
 ) -> Evidence:
     """Compare actual DXBC, including the register ABI, before proving the math.
 
@@ -176,6 +178,18 @@ def verify_bytecodes(
         problem = relate(terms, before, after, labels)
         if ordered_only and problem.assumptions:
             raise Unsupported("event order requires " + ", ".join(problem.assumptions))
-        return _discharge(problem, record, timeout_ms, ordered_only, keep_proof)
+        evidence = _discharge(problem, record, timeout_ms, ordered_only, keep_proof)
+        if cross_check and record["status"] in SUCCESS:
+            try:
+                second = crosscheck.check(evidence.smt2, timeout_ms)
+            except (RuntimeError, ValueError) as error:
+                second = {"checked": False, "reason": str(error)}
+            record["cross_check"] = second
+            if not second["checked"]:
+                record["status"] = "unconfirmed"
+                record["reason"] = "Independent check failed: " + second.get(
+                    "reason", second.get("solver_result", "incomplete cvc5 proof")
+                )
+        return evidence
     except Unsupported as error:
         return Evidence({**record, "status": "unsupported", "reason": str(error)})

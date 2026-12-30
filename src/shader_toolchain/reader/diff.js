@@ -11,6 +11,7 @@ const verdicts = {
   unsupported: "Unsupported",
   inconclusive: "Inconclusive",
   unknown: "Solver unknown",
+  unconfirmed: "Cross-check failed",
 };
 
 function unpack64(text) {
@@ -331,6 +332,11 @@ function showEvidence() {
   if (r.changed_chunks?.length) add("p", "Changed chunks · " + r.changed_chunks.join(", "));
   if (query) {
     add("h3", r.solver + " · " + r.logic + " · " + r.solver_result.toUpperCase());
+    if (r.cross_check?.checked) {
+      const second = r.cross_check;
+      add("p", second.solver + " independently proved the same query unsatisfiable and checked " +
+        second.proof_nodes.toLocaleString("en-US") + " proof nodes.");
+    }
     add("p", r.solver_result === "unsat"
       ? "No input or loop state violates the obligations in this model. The solver returned a refutation."
       : "This check did not establish equivalence. A model of the abstraction can differ from GPU behavior.");

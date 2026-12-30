@@ -89,6 +89,36 @@ def test_cli_can_refuse_added_assumptions(demo, monkeypatch, capsys):
     assert "countermodel" in result
 
 
+def test_second_solver_checks_the_saved_query_and_rejects_bad_commands(demo, tmp_path):
+    pytest.importorskip("cvc5")
+    from shader_toolchain.proof.crosscheck import check
+
+    dest = tmp_path / "proofs"
+    result = prove_corpus(demo, cross_check=True, evidence=dest, jobs=2)
+    assert result["summary"]["cross_checked"] == 1
+    identical, proof = result["shaders"]
+    assert "cross_check" not in identical
+    query = (dest / "000000000000000B/query.smt2").read_text()
+    second = proof["cross_check"]
+    assert second["solver_result"] == "unsat" and second["checked"]
+    assert second["proof_nodes"] > 0
+    assert check(query, 5000)["checked"]
+    assert not check("(set-logic QF_UFBV)(assert true)", 5000)["checked"]
+    with pytest.raises(ValueError, match="unexpected SMT command"):
+        check("(set-logic QF_UFBV)(push 1)", 5000)
+
+
+def test_failure_of_a_requested_cross_check_prevents_success(demo, monkeypatch):
+    from shader_toolchain.proof import batch, crosscheck
+
+    monkeypatch.setattr(batch, "require_cvc5", lambda: None)
+    monkeypatch.setattr(crosscheck, "check", lambda *_: {"checked": False, "solver_result": "unknown"})
+    result = prove_corpus(demo, cross_check=True, jobs=1)
+    assert result["summary"]["unresolved"] == 1
+    assert result["shaders"][1]["status"] == "unconfirmed"
+    assert result["shaders"][1]["solver_result"] == "unsat"
+
+
 def test_standalone_edits_and_shared_compile_errors_never_fall_back(demo, tmp_path):
     library = tmp_path / "library"
     export_library(demo, library, excluded_defines=["SWAP"])

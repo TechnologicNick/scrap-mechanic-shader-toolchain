@@ -12,6 +12,9 @@ dependencies = [
     "z3-solver>=4.13",
 ]
 
+[project.optional-dependencies]
+cvc5 = ["cvc5>=1.5,<2"]
+
 [dependency-groups]
 dev = ["pytest>=8.3"]
 
