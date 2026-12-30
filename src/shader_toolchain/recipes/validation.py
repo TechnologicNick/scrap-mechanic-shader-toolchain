@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import hashlib
 import json
 import threading
@@ -13,31 +12,22 @@ from typing import Any
 
 from tqdm import tqdm
 
+from ..artifacts import toolchain
 from ..compare import compare_bytecodes
 from ..dataflow import compare_traces
 from ..hlsl import hlsl_token_sha256
+from ..proof.solver import SUCCESS, verify_bytecodes
 from ..reflect import ShaderReflector
 from ..sbc import D3DCompiler, PROFILES, skip_variant_optimization
 
 
 @cache
 def _validator_id() -> bytes:
-    """Identify the active FXC DLL and the code that computes stored results."""
-    compiler = D3DCompiler()
-    path = ctypes.create_unicode_buffer(32768)
-    length = ctypes.windll.kernel32.GetModuleFileNameW(
-        ctypes.c_void_p(compiler.dll._handle), path, len(path)
-    )
-    if not 0 < length < len(path):
-        raise RuntimeError("could not identify the loaded D3DCompiler DLL")
-    digest = hashlib.sha256(Path(path.value).read_bytes())
-    package = Path(__file__).parent.parent
-    for filename in (
-        "sbc.py", "compare.py", "dxbc.py", "reflect.py", "dataflow.py", "loop_values.py",
-        "hlsl.py", "recipes/validation.py",
-    ):
-        source = (package / filename).read_text(encoding="utf-8")
-        digest.update(hashlib.sha256(source.encode("utf-8")).digest())
+    """Include the loaded compiler, proof implementation and Z3 version."""
+    _, validator = toolchain(strict=False)
+    digest = hashlib.sha256(validator.encode("ascii"))
+    for path in (Path(__file__), Path(__file__).parent.parent / "hlsl.py"):
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.digest()
 
 
@@ -55,12 +45,12 @@ def _input_id(record: dict, source: str, original: bytes) -> bytes:
 
 _FIELDS = (
     "semantic_hlsl_token_sha256", "semantic_assembly_exact", "semantic_abi_compatible",
-    "semantic_traced_outputs", "semantic_traced_loops",
+    "semantic_traced_outputs", "semantic_traced_loops", "semantic_trace_matches", "semantic_proof",
 )
 
 
 def _stamp(key: bytes, checks: dict) -> str:
-    values = json.dumps([checks[field] for field in _FIELDS]).encode("utf-8")
+    values = json.dumps([checks[field] for field in _FIELDS], sort_keys=True).encode("utf-8")
     return hashlib.sha256(key + values).hexdigest()
 
 
@@ -109,19 +99,35 @@ def validate_variants(
             traces = compare_traces(original, candidate, local.compiler)
         except ValueError as error:
             raise RuntimeError(f"{label} cannot trace outputs: {error}") from error
-        if not traces.matches:
+        # A trace can miss equalities such as two permutations of mutually
+        # exclusive cases. It can also hide a floating-point operand swap.
+        # Require a bytecode check in either case. Accept a structural
+        # disagreement only if it can be proved without swap assumptions.
+        proof = verify_bytecodes(
+            original, candidate, reflector=local.reflector, ordered_only=not traces.matches,
+        ).record
+        status = proof["status"]
+        if status not in SUCCESS or (not traces.matches and status == "conditional"):
             changed = traces.changed
             if traces.before.loops != traces.after.loops:
                 changed.append("loop count")
             elif traces.changed_loops:
                 changed.append(f"loop tests {traces.changed_loops}")
-            raise RuntimeError(f"{label} changed output traces: {', '.join(changed)}")
+            detail = f"changed output traces: {', '.join(changed)}. " if changed else ""
+            reason = proof.get("reason", status)
+            raise RuntimeError(f"{label} {detail}DXBC validation {status}: {reason}")
         checks = {
             "semantic_hlsl_token_sha256": hlsl_token_sha256(source),
             "semantic_assembly_exact": comparison["assembly_exact"],
             "semantic_abi_compatible": True,
             "semantic_traced_outputs": len(traces.lanes),
             "semantic_traced_loops": traces.before.loops,
+            "semantic_trace_matches": traces.matches,
+            "semantic_proof": {
+                field: proof[field] for field in (
+                    "status", "rebuilt_sha256", "query_sha256", "obligations", "symmetry_instances",
+                ) if field in proof
+            },
         }
         checks["semantic_validation_sha256"] = _stamp(key, checks)
         return index, checks

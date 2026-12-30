@@ -15,16 +15,16 @@ keys from the [project corpus](SEMANTIC-COVERAGE.md). Output paths must be new.
 # Painted part, pixel stage. Compare exact compiler bytes first.
 uv run sm-shaders prove output --selector 9DDDCDCF5761B059
 
-# Indirect lighting, with loops. Save the proof inputs and Z3 refutation.
-uv run --extra cvc5 sm-shaders prove output --selector 6499CBF6AC5FDE82 `
-  --evidence build\indirect-proof --proof-tree --fp32 --cvc5
+# A material with loops. Save the proof inputs and Z3 refutation.
+uv run --extra cvc5 sm-shaders prove output --selector 06C6FC798EB3F361 `
+  --evidence build\material-proof --proof-tree --fp32 --cvc5
 
 # Recompile and regenerate the proof from those inputs.
-uv run --extra cvc5 sm-shaders replay build\indirect-proof --corpus output --cvc5
+uv run --extra cvc5 sm-shaders replay build\material-proof --corpus output --cvc5
 
 # Ask what we can establish without any arithmetic swap hypotheses.
-uv run sm-shaders prove output --selector 6499CBF6AC5FDE82 --ordered-only `
-  --evidence build\indirect-ordered
+uv run sm-shaders prove output --selector F58063BE2BA112C2 --ordered-only `
+  --evidence build\slant-ordered
 ```
 
 `prove` always expands and compiles the chosen HLSL, even if its fingerprint
@@ -32,6 +32,17 @@ matches the original manifest. It never substitutes a retained shader for a
 failed compilation. `--shared` selects files from an unpacked shared archive.
 `--library` selects an exported standalone tree. Both operate only on the
 variants present there. Use `--require-all` for a coverage gate.
+
+Recipe generation also checks the actual DXBC before publishing a module.
+The manifest stores the result in `semantic_proof` and reports the older
+structural comparison separately as `semantic_trace_matches`. The latter
+can miss a floating-point operand swap, or reject an equivalent rearrangement
+of mutually exclusive face tests. A structural mismatch requires an ordered
+proof. Matching traces still require a successful bytecode check and any
+operand assumptions appear in `symmetry_instances`. An unsupported instruction,
+timeout or countermodel stops generation. The recipe cache binds this summary
+to the input bytes, expanded source, compiler, checker and Z3 version.
+Run `prove` to generate fresh evidence and `--cvc5` to check it independently.
 
 | Result | What was established |
 | --- | --- |

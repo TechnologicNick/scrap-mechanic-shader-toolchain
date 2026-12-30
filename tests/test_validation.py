@@ -1,7 +1,10 @@
+import hashlib
+import json
 from unittest.mock import patch
 
 import pytest
 
+from shader_toolchain.proof.solver import Evidence
 from shader_toolchain.recipes import validation
 from shader_toolchain.sbc import D3DCompiler
 
@@ -71,3 +74,50 @@ def test_incomplete_or_stale_result_requires_a_new_trace(checked):
     with patch.object(validation, "compare_traces", wraps=validation.compare_traces) as trace:
         assert validation.validate_variants("example", records, sources, blobs, 2) == results
         assert trace.call_count == len(records)
+
+
+def _recipe_pair(left, right, kind="uint"):
+    record = {"stage": "pixel", "entry_point": "main", "bundle_index": 0,
+              "selector": "face", "defines": []}
+    signature = f"{kind} main(nointerpolation {kind}4 v:TEXCOORD0) : SV_Target"
+    sources = {"face": f"{signature} {{ return {right}; }}"}
+    original = D3DCompiler().compile_variant(f"{signature} {{ return {left}; }}", record)
+    return [record], sources, [original]
+
+
+def test_exclusive_face_reordering_requires_an_ordered_proof():
+    args = _recipe_pair(
+        "v.x == 2 ? v.y : v.x == 3 ? v.z : 0",
+        "v.x == 3 ? v.z : v.x == 2 ? v.y : 0",
+    )
+    with patch.object(validation, "verify_bytecodes", wraps=validation.verify_bytecodes) as verify:
+        result, = validation.validate_variants("example", *args, 1)
+        assert verify.call_args.kwargs["ordered_only"]
+    assert not result["semantic_trace_matches"]
+    proof = result["semantic_proof"]
+    assert proof["status"] == "proved" and proof["obligations"] > 0
+    assert len(proof["query_sha256"]) == 64
+    assert "symmetry_instances" not in proof
+    with patch.object(validation, "verify_bytecodes", return_value=Evidence({"status": "conditional"})):
+        with pytest.raises(RuntimeError, match="changed output traces.*conditional"):
+            validation.validate_variants("example", *args, 1)
+
+
+def test_matching_traces_do_not_hide_operand_swaps_or_failed_proofs():
+    args = _recipe_pair("v.x * v.y", "v.y * v.x", "float")
+    result, = validation.validate_variants("example", *args, 1)
+    assert result["semantic_trace_matches"]
+    proof = result["semantic_proof"]
+    assert proof["status"] == "conditional" and proof["symmetry_instances"] == {"mul": 1}
+    record = args[0][0]
+    code = D3DCompiler().compile_variant(args[1]["face"], record)
+    assert proof["rebuilt_sha256"] == hashlib.sha256(code).hexdigest()
+
+    record.update(json.loads(json.dumps(result, sort_keys=True)))
+    failed = Evidence({"status": "unknown", "reason": "timeout"})
+    with patch.object(validation, "verify_bytecodes", return_value=failed) as verify:
+        assert validation.validate_variants("example", *args, 1) == [result]
+        verify.assert_not_called()
+        record["semantic_proof"]["status"] = "proved"
+        with pytest.raises(RuntimeError, match="DXBC validation unknown: timeout"):
+            validation.validate_variants("example", *args, 1)
