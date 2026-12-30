@@ -29,6 +29,7 @@ EXAMPLE = "EC21452B378AE81B"
 _SEED = 0x534D5F5348415245
 # Include ordinary and signed zeros, two subnormals and a positive control.
 _WORDS = (0x80000000, 0, 1, 0x80000001, 0x3F000000)
+_SIDES = ("original", "fxc", "isolated", "restored")
 
 
 def _sha(data: bytes) -> str:
@@ -88,11 +89,9 @@ def _check_capture(directory: Path, report: dict, device: str, filtering: str, w
 
 
 def _measure(root: Path, harness: Path, execution: dict, paths: dict, name: str) -> dict:
-    device = {"cases": [], "differences": {side: 0 for side in paths if side != "original"}}
     for sampling in ("linear", "point"):
         samplers = [dict(s, filter=sampling) if s["slot"] == 11 else s for s in execution["samplers"]]
         for word in _WORDS:
-            case = {"filter": sampling, "frame_alpha": word, "captures": {}, "alpha": {}}
             for side, program in paths.items():
                 target = root / name / f"{sampling}-{word:08x}" / side
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -109,6 +108,19 @@ def _measure(root: Path, harness: Path, execution: dict, paths: dict, name: str)
                     relative_tolerance=0, ulp_tolerance=0, fixture="mesh-material", failure_dir=None,
                     capture_dir=target, glass_alpha_word=word,
                 )
+                (target / "report.json").write_bytes((json.dumps(report, indent=2) + "\n").encode())
+    return _summarize(root, name)
+
+
+def _summarize(root: Path, name: str) -> dict:
+    """Derive every displayed pixel and counter from the captured files."""
+    device = {"cases": [], "differences": {side: 0 for side in _SIDES if side != "original"}}
+    for sampling in ("linear", "point"):
+        for word in _WORDS:
+            case = {"filter": sampling, "frame_alpha": word, "captures": {}, "alpha": {}}
+            for side in _SIDES:
+                target = root / name / f"{sampling}-{word:08x}" / side
+                report = json.loads((target / "report.json").read_bytes())
                 hashes, left, right = _check_capture(target, report, name, sampling, word)
                 for key in ("adapter", "device_flags", "feature_level"):
                     if device.setdefault(key, report[key]) != report[key]:
@@ -118,7 +130,6 @@ def _measure(root: Path, harness: Path, execution: dict, paths: dict, name: str)
                 for key in ("cb0", "t15", "baseline"):
                     if case.setdefault(key, hashes[key]) != hashes[key]:
                         raise ToolchainError(f"{key} changed between glass draws")
-                (target / "report.json").write_bytes((json.dumps(report, indent=2) + "\n").encode())
                 diff = len(left) - report["exact_values"]
                 if side != "original":
                     device["differences"][side] += diff

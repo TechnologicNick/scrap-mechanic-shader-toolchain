@@ -272,6 +272,14 @@ def build_parser() -> argparse.ArgumentParser:
     glass.add_argument("--harness", type=Path)
     glass.add_argument("--evidence", type=Path, help="save proofs, binaries and draw captures in a new directory")
     glass.add_argument("--cvc5", action="store_true", help="check both proofs with cvc5")
+    probes = commands.add_parser(
+        "check-probes", help="verify saved device captures and explain the glass max without a GPU",
+    )
+    probes.add_argument("input", type=Path, help="viewer, probe ZIP or capture directory")
+    probes.add_argument("--corpus", type=Path, help="also match the glass shader and shared HLSL to a corpus")
+    probes.add_argument("--evidence", type=Path, help="save the checks and glass SMT queries in a new directory")
+    probes.add_argument("--cvc5", action="store_true", help="also check the regenerated queries with cvc5")
+    probes.add_argument("--timeout-ms", type=int, default=10000, help="per glass solver check")
     fuzz_parser = commands.add_parser(
         "gpu-fuzz", help="differentially fuzz exact and semantic shaders on D3D11"
     )
@@ -416,6 +424,16 @@ def main() -> int:
             )
             print(json.dumps(summary, indent=2, sort_keys=True))
             return 0
+        if args.command == "check-probes":
+            from .probe_replay import check_probes
+
+            result = check_probes(
+                args.input, corpus=args.corpus, evidence=args.evidence,
+                cross_check=args.cvc5, timeout_ms=args.timeout_ms,
+            )
+            print(json.dumps(result, indent=2))
+            glass = result.get("glass", {}).get("differences", {})
+            return 2 if any(d["restored"] for d in glass.values()) else 0
         if args.command == "probe-glass":
             from .glass_probe import EXAMPLE, probe_glass
 

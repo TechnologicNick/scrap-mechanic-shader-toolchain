@@ -474,6 +474,45 @@ specific proof premise. The viewer export checks that the original, FXC
 and restored binaries and both proof queries match the captured draw.
 The separate `glass-probe.zip` contains the evidence directory above.
 
+#### Verify the displayed captures without a GPU
+
+Use the [capture checker](../src/shader_toolchain/probe_replay.py) on
+the whole viewer to check the data shown on screen. It also accepts
+either probe ZIP or the original capture directory. The glass check
+requires FXC and the DXBC writer. No D3D11 draw or dispatch takes place.
+
+```powershell
+uv run --extra cvc5 sm-shaders check-probes build\library --corpus output --cvc5 --evidence build\probe-checks
+uv run --extra cvc5 sm-shaders check-probes build\library\glass-probe.zip --cvc5
+uv run --extra cvc5 sm-shaders check-probes build\library\fp32-probes.zip --cvc5
+```
+
+The checker recompiles the sources, regenerates the swap plan and proof
+queries, and verifies the isolated program. It reconstructs the device
+tables from all the captured words and compares them with the viewer.
+`--corpus` also checks the game bytecode, descriptor and shared HLSL
+against the local corpus. This establishes consistency of the saved
+measurements. The captures themselves cannot authenticate which driver
+produced them. As with `probe-glass`, the command exits 2 if the fully
+restored shader differs in a capture.
+
+The [glass analysis](../src/shader_toolchain/proof/glass.py) removes just
+the symmetry equation for the last alpha `max` from a freshly generated
+query. The instruction definition and the other 19 equations remain.
+For `EC21452B378AE81B`, Z3 and cvc5 give the following three results.
+
+| Saved query | Result | Meaning |
+|---|---|---|
+| `other-goals.smt2` | UNSAT | The other 112 obligations hold. Both programs also agree on the sampled frame alpha and saturated opacity entering the last `max`. |
+| `signed-zero.smt2` | UNSAT | Given frame alpha −0, opacity +0 and a second-operand tie for these two input orders, the game must produce +0 and FXC must produce −0 on both alpha lanes. |
+| `witness.smt2` | SAT | One concrete assignment to every input and opaque function satisfies the remaining equations and violates the original output comparison. All 114 obligations are present. |
+
+The last check rules out a vacuous implication from contradictory
+assumptions. Its abstract operators deliberately use simple total
+functions. The WARP experiment separately demonstrates a real device
+difference. The restored shader passes the full ordered proof without
+any of the 20 symmetry equations or the signed-zero hypotheses.
+
 ### 6. Check and reproduce the refutations
 
 [Z3](../src/shader_toolchain/proof/solver.py) checks the quantifier-free

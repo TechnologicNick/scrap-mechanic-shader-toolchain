@@ -161,12 +161,19 @@ def _dispatch(op: str, root: Path, device: str, harness: Path) -> tuple[str, dic
     if device == "warp":
         command.append("--warp")
     report = run_harness(command)
+    measurement = _check_readback(op, capture, device, report)
+    (capture / "comparison.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report["adapter"], measurement
+
+
+def _check_readback(op: str, capture: Path, device: str, report: dict) -> dict:
     result = _measure(
         op, (capture / "baseline.bin").read_bytes(), (capture / "candidate.bin").read_bytes(),
     )
     changed = result["differing"]
     if (
-        report["driver"] != device or report["tested_cases"] != 1
+        report["driver"] != device or report["tested_cases"] != 1 or not report["bitwise"]
+        or report["passed"] != (changed == 0) or report["stage"] != "compute"
         or report["compared_values"] != 4 * result["cases"]
         or report["exact_values"] != report["compared_values"] - changed
         or report.get("differing_values", 0) != changed
@@ -177,8 +184,7 @@ def _dispatch(op: str, root: Path, device: str, harness: Path) -> tuple[str, dic
         if (replay["baseline_changed_values"] or replay["candidate_changed_values"]
                 or replay["pair_differing_values"] != changed):
             raise ToolchainError(f"{op}: unstable device replay")
-    (capture / "comparison.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    return report["adapter"], result
+    return result
 
 
 def probe_fp32(
