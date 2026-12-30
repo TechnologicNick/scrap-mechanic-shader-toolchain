@@ -100,6 +100,24 @@ Start-Process .\build\library\index.html
    reads compressed local files on demand. A current browser supporting
    `DecompressionStream` works directly from disk.
 
+### Find bindings by name
+
+Open `#02B6320EEE89A166/diff/restored/packed/names` or choose **Named
+operands** in the DXBC diff. Search for `cb_laser.fFresnelIntensity`. The
+annotation under the multiply identifies `cb0[2].x` on both sides. Searching
+for `tLaserMask` finds the resource declaration and sample. The SSA trace
+also shows these names.
+
+The [name reader](../src/shader_toolchain/reader/names.js) reads each
+shader's signatures and SM5.0 reflection records independently. It combines
+the [reflected member offsets](https://learn.microsoft.com/en-us/windows/win32/api/d3d11shader/ns-d3d11shader-d3d11_shader_type_desc)
+with [HLSL constant-buffer packing](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-packing-rules)
+to resolve arrays, nested structs, matrix rows or columns and fields sharing
+a register. Indices start at zero. Dynamic addresses keep the buffer name.
+An annotation lists slots mentioned by the printed swizzle. A destination
+mask may make some of those lanes irrelevant. Only the instruction words
+decide whether the instruction changed.
+
 ### Follow instructions back to HLSL
 
 Click an **L** number on the rebuilt side of the diff or in **Trace SSA**.

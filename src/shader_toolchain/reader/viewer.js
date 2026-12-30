@@ -468,7 +468,7 @@ function hashState() {
     row: shaders.get(source[1].toUpperCase()), tab: DIFF, mode: "asm",
     source: {file: Number(source[2]), line: Number(source[3])},
   };
-  const view = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(ssa|hex|words|container|packing|reflection)(?:\/(e\d+))?$/i);
+  const view = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(names|ssa|hex|words|container|packing|reflection)(?:\/(e\d+))?$/i);
   if (view) return {
     row: shaders.get(view[1].toUpperCase()), tab: DIFF,
     mode: view[2].toLowerCase(), expression: view[3]?.toLowerCase(),

@@ -271,9 +271,16 @@ function showTrace(op = "", site = "", selected = "", local = null) {
           };
         }
         const line = diffData[side].listing[index];
-        if (line) traceElement(parent, "code", line.at(-1).trim(), "traceAsm");
+        if (line) {
+          traceElement(parent, "code", line.at(-1).trim(), "traceAsm");
+          const names = operandNames(diffData[side], line[0]);
+          if (names) traceElement(parent, "code", names, "operandNames");
+        }
         if (source) traceElement(parent, "code", source.text.trim(), "traceHlsl");
       } else traceElement(head, "span", label);
+    } else if (name.startsWith("$input_")) {
+      const names = operandNames(diffData.original, name.slice(7));
+      if (names) traceElement(parent, "code", names, "operandNames");
     }
     const expression = traceElement(parent, "code", "", "formula");
     const buttons = [];

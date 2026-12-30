@@ -40,6 +40,7 @@ function instructionRows(side, mode) {
     return {
       line: mode === "words" ? start : i + 1,
       key: i ? raw : side.program + raw,
+      annotation: mode === "names" ? operandNames(side, decimal) : "",
       op: i ? view.getUint32(4 * start, true) & 2047 : -1,
       text: i || mode === "words" ? text : text + "  // " + side.program + " · " + size / 4 + " DWORDs",
       exact, raw, location, offset: start, end,
@@ -150,7 +151,7 @@ function markedPair(left, right, format = escapeCode) {
 function diffRow(pair, i, mode) {
   const [a, b] = pair;
   const changed = a?.key !== b?.key;
-  const highlightAsm = mode === "asm" || mode === "hex";
+  const highlightAsm = mode === "asm" || mode === "hex" || mode === "names";
   const format = mode === "ssa" ? expressionHTML : escapeCode;
   const marked = changed && a && b ? markedPair(a.text, b.text, format) : null;
   const cells = pair.map((line, side) => {
@@ -172,9 +173,10 @@ function diffRow(pair, i, mode) {
           + ' title="Trace SSA at ' + label + '" aria-label="Trace SSA at ' + label + '">↗</button>' + number;
       }
     }
+    const annotation = line.annotation ? '<span class="operandNames">' + escapeCode(line.annotation) + '</span>' : "";
     return '<div class="' + css + '"><span class="gutter" title="'
       + escapeCode(line.location || "").replaceAll('"', "&quot;") + '">' + number
-      + '</span><code>' + html + '</code>' + (line.source ? sourceButton(line.source) : "") + '</div>';
+      + '</span><code>' + html + annotation + '</code>' + (line.source ? sourceButton(line.source) : "") + '</div>';
   });
   const kind = changed ? "changed" : b?.source ? "equal mapped" : "equal";
   return '<div class="diffRow ' + kind + '" data-index="' + i
@@ -431,7 +433,7 @@ function searchRows(rows, text, side) {
       if (!line || (side === "original" && column) || (side === "rebuilt" && !column)) return;
       const found = side === "source" ? column === 1 && sourceMatches(line.source, phrase) : address
         ? line.offset <= Number(address[1]) && Number(address[1]) < line.end
-        : line.text.toLowerCase().includes(phrase);
+        : line.text.toLowerCase().includes(phrase) || line.annotation?.toLowerCase().includes(phrase);
       if (found) cells.push(column);
     });
     if (cells.length) matches.push({index, cells});
@@ -495,7 +497,7 @@ function jumpToExpression(id, remember = true) {
 
 function jumpToWord(side, offset, remember = true) {
   $("evidence").close();
-  if (!["asm", "hex", "words"].includes($("diffMode").value)) {
+  if (!["asm", "names", "hex", "words"].includes($("diffMode").value)) {
     $("diffMode").value = "asm";
     renderDiff();
   }

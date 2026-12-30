@@ -221,6 +221,7 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .diffRow:hover { background: #ffffff07 }
 .diffRow.focus { box-shadow: inset 3px 0 var(--gold); background: #ffffff0c }
 .diffRow code { flex: 1; min-width: 0; font: inherit }
+.operandNames { display: block; color: #9dcac4; font: 12px/1.55 var(--mono); overflow-wrap: anywhere }
 .expression { color: var(--blue) }
 .expression:hover { text-decoration: underline; text-underline-offset: 3px }
 .diffRow mark .expression { color: inherit }

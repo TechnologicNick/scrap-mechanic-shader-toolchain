@@ -295,7 +295,7 @@ def prepare_viewer(
     _script(data / "fp32.js", "loadFloatLaws", laws)
     _device_tests(root, probe_device, cross_check)
     scripts = (
-        "viewer.css", "code.js", "source.js", "diff.js", "trace.js",
+        "viewer.css", "code.js", "source.js", "names.js", "diff.js", "trace.js",
         "binary.js", "words.js", "execute.js", "lift.js", "check.js",
         "check-library.js", "local.js", "probes.js", "packing.js", "summary.js", "viewer.js",
     )

@@ -64,7 +64,7 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
     summary = export_library(corpus, dest, viewer=True)
     assert Path(summary["viewer"]) == dest / "index.html"
     for name in (
-        "code.js", "source.js", "diff.js", "trace.js", "binary.js", "words.js", "execute.js",
+        "code.js", "source.js", "names.js", "diff.js", "trace.js", "binary.js", "words.js", "execute.js",
         "lift.js", "check.js", "local.js",
         "check-library.js", "summary.js", "swaps.js", "viewer.js", "catalog.js", "viewer.css",
         "probes.js", "devices.js", "packing.js",
@@ -294,6 +294,54 @@ assert.equal(link(false, 0, 3), undefined); // repeated in shared
 assert.equal(link(true, 0, 4), undefined); // repeated in standalone
 assert.deepEqual(sharedLineLinks(data, {selector:"v",column:1})(false, 0, 1), {file:1,line:2});
 """, check=True, encoding="utf-8")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
+def test_named_operands_follow_physical_swizzles_and_nested_cbuffer_offsets():
+    compiler = D3DCompiler()
+    code = compiler.compile("""
+struct Settings { float2 scale; float weight; };
+cbuffer Projection : register(b3) {
+    float2 shift;
+    float2 speed;
+    Settings layers[3];
+    column_major float2x3 rotation;
+    row_major float2x3 frame;
+}
+Texture2D<float4> tAlbedo : register(t2);
+SamplerState Linear : register(s1);
+float4 main(float2 uv : TEXCOORD2) : SV_Target {
+    float2 p = uv * layers[1].scale + shift * speed;
+    return tAlbedo.Sample(Linear, p) * layers[1].weight + rotation[1][2] * frame[1][1];
+}
+""", "main", "ps_5_0")
+    reader = Path(__file__).parents[1] / "src/shader_toolchain/reader"
+    script = "\n".join(
+        (reader / name).read_text(encoding="utf-8") for name in ("code.js", "names.js", "diff.js")
+    ) + "\nconst side = " + json.dumps(_side(code, compiler)) + r""";
+const assert = require("node:assert/strict");
+side.bytes = Uint8Array.from(Buffer.from(side.binary, "base64"));
+const names = text => operandNames(side, text);
+assert.equal(names("sample r0.xy, v0.xyxx, t2.xyzw, s1"),
+  "v0.xy → TEXCOORD2 · t2 → tAlbedo · s1 → Linear");
+assert.equal(names("cb3[0].zwzz"), "cb3[0].zw → speed");
+assert.equal(names("cb3[0].xwxx"), "cb3[0].x → shift · cb3[0].w → speed");
+assert.equal(names("cb3[2].xzxx"), "cb3[2].x → layers[1].scale · cb3[2].z → layers[1].weight");
+assert.equal(names("cb3[6].y"), "cb3[6].y → rotation column 2");
+assert.equal(names("cb3[8].y"), "cb3[8].y → frame row 1");
+assert.equal(names("mov o0.xyzw, cb3[r2.w + 1].xyzw"), "o0 → SV_Target0 · cb3 → Projection");
+assert.equal(names("dcl_constantbuffer CB3[9], immediateIndexed"), "cb3 → Projection");
+assert.equal(names("r12.x, t20, cb3[3].w"), "cb3 → Projection"); // padding
+const plain = displayRows(side, side, "asm");
+const named = displayRows(side, side, "names");
+assert.deepEqual(named.map(r => r[0].key), plain.map(r => r[0].key));
+assert.deepEqual(changes(named), []);
+assert.ok(searchRows(named, "layers[1].weight", "rebuilt").length);
+assert.equal(searchRows(plain, "layers[1].weight", "rebuilt").length, 0);
+const truncated = {...side, chunks: {RDEF: [0, 7]}};
+assert.equal(operandNames(truncated, "cb3[0].x"), "");
+"""
+    subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
