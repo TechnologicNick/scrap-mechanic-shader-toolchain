@@ -51,7 +51,7 @@ float3 DecodeViewNormal(float2 encoded)
     float z = 1.0 - abs(oct.x) - abs(oct.y);
     float fold = saturate(-z);
     float2 correction = oct >= 0.0 ? -fold.xx : fold.xx;
-    return normalize(float3(oct + correction, z));
+    return normalize(float3(correction + oct, z));
 }
 
 #if PS_SHADER_QUALITY_HIGH
@@ -63,7 +63,7 @@ float3 DecodeTangent(float3 normal, float turn)
     float3 axisY = cross(normal, axisX);
     float sine, cosine;
     sincos(6.28318548 * turn, sine, cosine);
-    return cosine * axisX + sine * axisY;
+    return axisX * cosine + axisY * sine;
 }
 #endif
 

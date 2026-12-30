@@ -100,11 +100,11 @@ float3 ShadeProfileLight(DeferredSurface surface, LightSample light)
         float scatter = back * back * grazingSquared * cb_profiles.arrSkin[index].fTranslucency;
         float wrap = alignment * light.diffuse * cb_profiles.arrSkin[index].fSubdermalStrength
                 + cb_profiles.arrSkin[index].fSubdermalOffset;
-        float transmission = max(wrap, scatter) * light.intensity * detail;
+        float transmission = max(scatter, wrap) * light.intensity * detail;
         diffuse += transmission * cb_profiles.arrSkin[index].vSubdermalColor;
         float exponent = surface.specularExponent * cb_profiles.arrSkin[index].fBroadLobeScale;
         float lobe = pow(alignment, exponent);
-        narrow = max(peak, lobe * lobe) * intensity * (gloss * gloss);
+        narrow = max(lobe * lobe, peak) * intensity * (gloss * gloss);
         float edge = abs(grazing) * abs(grazing);
         edge *= edge;
         broad = (min(1.0, abs(grazing) * edge) * gloss) * intensity;
@@ -147,7 +147,7 @@ float3 ShadeProfileLight(DeferredSurface surface, LightSample light)
     else if (surface.profile == 7)
     {
         float aspect = (1.0 - specular) * gloss;
-        float2 axes = max(float2(0.0001, aspect * -0.9 + 1.0), float2(1.0, 0.0001));
+        float2 axes = max(0.0001, float2(1.0, aspect * -0.9 + 1.0));
         narrow = AnisotropicLobe(surface, halfVector, axes, specular) * intensity;
         float width = specular * 0.5 + surface.specularBias + 0.5;
         broad = BroadLobe(surface, alignment, intensity, width);
@@ -157,6 +157,6 @@ float3 ShadeProfileLight(DeferredSurface surface, LightSample light)
         narrow = NarrowLobe(surface, alignment, intensity);
         broad = BroadLobe(surface, alignment, intensity, 1.0 + surface.specularBias);
     }
-    return max(narrow, broad) * tint + diffuse;
+    return max(broad, narrow) * tint + diffuse;
 }
 #endif

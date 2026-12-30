@@ -189,7 +189,7 @@ void SpotLights(MaterialCluster cluster, DeferredSurface surface, inout LightAcc
         screenShadows = tSSS.Load(surface.pixel);
 #endif
     float3 world = surface.worldPosition;
-    float3 neighbor = world + ddx_coarse(world) + ddy_coarse(world);
+    float3 neighbor = ddx_coarse(world) + world + ddy_coarse(world);
     uint words = cluster.header & 0xff0000u;
     while (words)
     {
