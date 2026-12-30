@@ -47,7 +47,7 @@ float4 GlassFrame(MaterialVaryings input, MaterialSurface surface, float3 view, 
 #if PS_DEPTH_BLUR_DISTANCE
     float base = blur * 5.0;
     float amount = saturate(cb_glass.fDepthBlurRcp * separation);
-    float adjusted = base * cb_glass.fDepthBlurBase + (amount * base) * cb_glass.fDepthBlurRange;
+    float adjusted = base * cb_glass.fDepthBlurBase + (base * amount) * cb_glass.fDepthBlurRange;
     float lod = (adjusted * saturate(100.0 * separation)) * cb_vRenderScale.x;
 #else
     float lod = (cb_vRenderScale.x * blur) * 5.0;
@@ -94,12 +94,14 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     float3 illumination = lerp(sun.strongest + ambient, 1.0, surface.glow);
     float fresnel = GlassFresnel(surface, view);
     float alpha = GlassOpacity(input.frontFace, sun.highlight, fresnel);
+    float specular = sun.highlight + fresnel;
     float3 color = surface.albedo * illumination + reflection * surface.gloss;
 #if PS_TRANSPARENT_TINTED && !PS_LEGACY_GLASS_BLOCKS
+    // Measure the tint before the specular highlights brighten the glass.
     float darkness = 1.0 - dot(color, float3(0.299, 0.587, 0.114));
     alpha *= darkness * 0.5 + 0.1;
 #endif
-    color += illumination * (sun.highlight + fresnel);
+    color += illumination * specular;
     return AccumulateBehind(color, alpha, input.screen.z, surface.albedo);
 }
 #else

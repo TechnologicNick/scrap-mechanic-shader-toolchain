@@ -118,6 +118,8 @@ ASSET_PROBES = [
      "surface.albedo *= occlusion;", "surface.albedo *= 0.0;"),
     ("glass light grid", "SM_SHADER_95B1938C3DDC4539",
      "viewDepth < cb_cluster.fClusterMaxFarTotal", "false"),
+    ("tinted glass highlights", "SM_SHADER_12B8FFB052421FAC",
+     "color += illumination * specular;", "color += 0.0;"),
 ]
 
 BLOCK_PROBES = [
