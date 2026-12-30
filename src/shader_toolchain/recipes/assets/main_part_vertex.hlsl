@@ -140,18 +140,18 @@ MaterialVaryings mainVS(PartVertex vertex)
 #endif
     float3 position = vertex.position;
     float3 restNormal = mad(vertex.normal, 2.0, -1.0);
+#if VS_WAVE
+    position += WaveOffset(position, restNormal, PartScale(placement));
+#elif VS_WAVE_NO_SCALE
+    position += WaveOffset(position, restNormal, 0.25);
+#endif
+
 #if TRANSFER_TANGENTS
     // The tangent frame belongs to the rest mesh, before the normal morphs.
     float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
     float3 bitangent = cross(restNormal, tangent) * (bool(vertex.tangent.w) ? 1.0 : -1.0);
 #endif
     float3 normal = restNormal;
-
-#if VS_WAVE
-    position += WaveOffset(position, normal, PartScale(placement));
-#elif VS_WAVE_NO_SCALE
-    position += WaveOffset(position, normal, 0.25);
-#endif
 
 #if VS_POSE_0_ANIM
     // Each morph target stores the whole pose. All deltas use the rest pose.

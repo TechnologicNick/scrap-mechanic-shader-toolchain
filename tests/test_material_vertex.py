@@ -56,6 +56,38 @@ def test_skinned_grid_vertex_packs_uv_sets_and_preserves_the_tangent_frame() -> 
     assert {row["bind_point"] for row in abi["constant_buffers"]} == {4, 5, 7, 12}
 
 
+def test_part_wave_and_bitangent_use_the_rest_normal_even_with_morphing() -> None:
+    declarations = """
+struct Wave { float fSpeed, fStrength; };
+cbuffer Motion : register(b3) { float cb_fTime; Wave cb_wave; }
+"""
+    compiler = D3DCompiler()
+    for wave in ("VS_WAVE", "VS_WAVE_NO_SCALE"):
+        source = declarations + part_vertex(
+            "VS_FULL_TRANSFORM", "VS_INPUT_TANGENTS", "VS_POSE_0_ANIM",
+            "TRANSFER_NORMAL", "TRANSFER_TANGENTS", wave,
+        )
+        code = compiler.compile(source, "mainVS", "vs_5_0")
+        graph = ValueGraph()
+        trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+
+        def inputs(output):
+            pending, seen = [trace.outputs[output]], set()
+            while pending:
+                node = pending.pop()
+                if node not in seen:
+                    seen.add(node)
+                    pending.extend(graph.values[node].operands)
+            return {graph.values[i].operation for i in seen if not graph.values[i].operands}
+
+        clip = inputs("SV_POSITION0.x")
+        bitangent = inputs("BITANGENT0.x")
+        assert {"NORMAL0.x", "POSITION1.x"} <= clip
+        assert {"NORMAL0.x", "TANGENT0.y"} <= bitangent
+        assert "NORMAL1.x" not in clip | bitangent
+        assert "NORMAL1.x" in inputs("NORMAL0.x")
+
+
 def test_part_occlusion_inverts_only_the_selected_channel() -> None:
     compiler = D3DCompiler()
     graph = ValueGraph()
