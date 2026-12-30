@@ -78,6 +78,6 @@ float2 AnimationOffset(float frame)
 {
     float columns = ceil(1.0 / uvAnimationFrame.x);
     float row = floor((frame + 0.5) / columns);
-    return float2(fmod(frame, columns), -row) * uvAnimationFrame.xy;
+    return uvAnimationFrame.xy * float2(fmod(frame, columns), -row);
 }
 #endif
