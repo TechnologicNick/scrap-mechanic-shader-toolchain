@@ -246,6 +246,30 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #proofInfo summary { color: var(--blue); cursor: pointer }
 #downloads { border-top: 1px solid var(--edge); flex-wrap: wrap; font-size: 12px }
 #downloads a[download$=".smt2"] { color: var(--gold) }
+#evidence.tracing { width: min(940px, 96vw); max-width: 96vw; height: min(740px, 90dvh) }
+.tracing #proofInfo { flex: 1 }
+#proofInfo .inspect { color: var(--blue); font-size: 12px; white-space: nowrap }
+#proofInfo li .inspect { margin-left: .55em }
+#proofInfo .inspect:hover { text-decoration: underline }
+.traceControls, .traceSource { display: flex; align-items: center; gap: 8px; margin-bottom: 8px }
+.traceControls > button { border: 1px solid #3b4655; padding: 6px 12px }
+.traceControls > input { flex: 1 }
+.traceControls:first-child select { width: auto }
+.traceSource { justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--edge); padding-top: 12px }
+.traceSource strong { color: var(--green); font: 13px var(--mono) }
+.traceDetail code { display: block; font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+.traceColumns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 14px }
+.traceAsm { color: var(--text); margin: 4px 0 }
+.formula, .traceLaw { background: var(--bg); padding: 8px 10px; border-radius: 6px; margin-bottom: 12px }
+.traceLaw { color: var(--gold) }
+.formula button { color: var(--blue); background: #243245; padding: 0 3px; margin: 2px 0; max-width: 100% }
+.formula button:hover, .formula button[aria-expanded=true] { color: white; background: #345480 }
+@media (max-width: 620px) {
+  .traceColumns { grid-template-columns: 1fr }
+  .traceControls { flex-wrap: wrap }
+  .traceControls > input { flex: 1 0 100% }
+  .traceControls > select { flex: 1 }
+}
 @media (max-width: 1130px) {
   .top { align-items: flex-start; flex-wrap: wrap; padding: 13px 15px 6px; gap: 8px }
   .heading { flex-basis: 100% }

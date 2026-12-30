@@ -42,7 +42,7 @@ function instructionRows(side, mode) {
       key: i ? raw : side.program + raw,
       op: i ? view.getUint32(4 * start, true) & 2047 : -1,
       text: i || mode === "words" ? text : text + "  // " + side.program + " · " + size / 4 + " DWORDs",
-      exact, raw, location,
+      exact, raw, location, offset: start,
     };
   });
 }
@@ -247,6 +247,7 @@ function showDiff() {
     return;
   }
   $("diffBar").hidden = $("diffHead").hidden = false;
+  $("trace").hidden = !diffData.query;
   const count = v => (v.offsets.length - 1).toLocaleString("en-US");
   $("before").textContent = "Original DXBC · " + count(original) + " instructions";
   $("after").textContent = "Recompiled HLSL · " + count(rebuilt) + " instructions";
@@ -287,11 +288,32 @@ function gotoChange(direction) {
   if (!starts?.length || $("diffBar").hidden) return;
   if (focusIndex < 0 && direction < 0) focusIndex = 0;
   focusIndex = (focusIndex + direction + starts.length) % starts.length;
-  const target = $("diffCode").querySelector('[data-index="' + starts[focusIndex] + '"]');
+  focusRow(starts[focusIndex]);
+  $("hunk").textContent = (focusIndex + 1) + " / " + starts.length;
+}
+
+function focusRow(index) {
+  const target = $("diffCode").querySelector('[data-index="' + index + '"]');
   $("diffCode").querySelector(".focus")?.classList.remove("focus");
   target.classList.add("focus");
   target.scrollIntoView({block: "center", inline: "nearest"});
-  $("hunk").textContent = (focusIndex + 1) + " / " + starts.length;
+}
+
+function jumpToWord(side, offset) {
+  $("evidence").close();
+  if (!["asm", "hex", "words"].includes($("diffMode").value)) {
+    $("diffMode").value = "asm";
+    renderDiff();
+  }
+  const position = diffLines.findIndex(pair => pair[side === "original" ? 0 : 1]?.offset === offset);
+  if (position < 0) return;
+  for (const gap of $("diffCode").querySelectorAll(".gap")) {
+    if (Number(gap.dataset.from) <= position && position < Number(gap.dataset.to)) gap.click();
+  }
+  focusIndex = starts.findLastIndex(i => i <= position);
+  focusRow(position);
+  $("diffCode").focus({preventScroll: true});
+  $("hunk").textContent = side + " · DWORD " + offset;
 }
 
 function explainLaw(name) {
@@ -352,6 +374,8 @@ function showFloatLaws(r, add) {
 function showEvidence() {
   const {record: r, original, rebuilt, query, input} = diffData;
   const panel = $("proofInfo");
+  $("evidenceTitle").textContent = "Validation evidence";
+  $("evidence").classList.remove("tracing");
   panel.replaceChildren();
   function add(tag, text, parent = panel) {
     const node = document.createElement(tag);
@@ -392,7 +416,15 @@ function showEvidence() {
     if (r.assumptions.length) {
       add("h3", "Required assumptions");
       const list = add("ul", "");
-      for (const item of r.assumptions) add("li", explainLaw(item), list);
+      for (const item of r.assumptions) {
+        const row = add("li", explainLaw(item), list);
+        const op = item.slice(10);
+        if (item.startsWith("symmetric-") && query.includes("; symmetry of " + op + " at ")) {
+          const button = add("button", "Trace " + op + " ↗", row);
+          button.className = "inspect";
+          button.onclick = () => showTrace(op);
+        }
+      }
       if (r.assumptions.some(x => x.startsWith("symmetric-"))) {
         add("p", "NaN payloads, signed zero and hardware-specific arithmetic can make operand order matter.");
       }
@@ -404,6 +436,9 @@ function showEvidence() {
     }
     const goals = add("details", "");
     add("summary", "Inspect obligations", goals);
+    const inspect = add("button", "Trace SSA definitions ↗", goals);
+    inspect.className = "inspect";
+    inspect.onclick = () => showTrace();
     add("pre", query.split("\n").filter(line => line.startsWith("  (distinct ")).join("\n"), goals);
   }
   const hashes = add("details", "");
@@ -413,6 +448,10 @@ function showEvidence() {
     if (value) add("pre", name + "\n" + value, hashes);
   }
   add("p", "This evidence describes the files when the library was exported. Recompile after editing.");
+  if ($("evidence").open) {
+    panel.scrollTop = 0;
+    return;
+  }
   $("downloads").replaceChildren();
   if (rebuilt && ["dxbc-exact", "program-exact", "proved", "conditional"].includes(r.status)) {
     const snapshot = {
@@ -444,6 +483,10 @@ function initDiff() {
   };
   $("closeEvidence").onclick = () => $("evidence").close();
   $("verdict").onclick = showEvidence;
+  $("trace").onclick = () => {
+    showEvidence();
+    showTrace();
+  };
   $("previous").onclick = () => gotoChange(-1);
   $("next").onclick = () => gotoChange(1);
   $("context").onclick = () => {

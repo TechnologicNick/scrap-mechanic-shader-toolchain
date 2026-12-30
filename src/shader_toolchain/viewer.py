@@ -137,7 +137,8 @@ def write_viewer(
 
         laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
     _script(data / "fp32.js", "loadFloatLaws", laws)
-    for path in (root / "index.html", *(data / p for p in ("viewer.css", "code.js", "diff.js", "viewer.js"))):
+    scripts = ("viewer.css", "code.js", "diff.js", "trace.js", "viewer.js")
+    for path in (root / "index.html", *(data / p for p in scripts)):
         path.write_bytes(assets.joinpath(path.name).read_bytes())
 
     originals = {s["selector"]: s for s in records}

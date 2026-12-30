@@ -11,6 +11,7 @@ import z3
 
 from shader_toolchain.export import export_library
 from shader_toolchain.hlsl import SharedModule, render_factored_module, render_shared_module
+from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.reconstruct import ToolchainError
 from shader_toolchain.sbc import D3DCompiler
 from shader_toolchain.viewer import _Module, _shared_sources
@@ -61,7 +62,7 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
     dest = tmp_path / "library"
     summary = export_library(corpus, dest, viewer=True)
     assert Path(summary["viewer"]) == dest / "index.html"
-    for name in ("code.js", "diff.js", "viewer.js", "catalog.js", "viewer.css"):
+    for name in ("code.js", "diff.js", "trace.js", "viewer.js", "catalog.js", "viewer.css"):
         assert (dest / "_reader" / name).is_file()
         assert name in (dest / "index.html").read_text(encoding="utf-8")
     rows = payload(dest / "_reader/catalog.js", "loadShaderCatalog")
@@ -220,6 +221,40 @@ def test_multiline_constants_and_unrecognized_disassembly_layouts():
     offset, size = side["chunks"]["SHEX"]
     assert code[offset-8:offset-4] == b"SHEX" and len(code[offset:offset+size]) == size
     assert side["offsets"][:2] == [0, 2]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
+def test_reader_traces_a_real_obligation_and_premise_to_both_token_streams():
+    compiler = D3DCompiler()
+    a, b = [
+        compiler.compile(
+            "float main(nointerpolation float2 v:TEXCOORD):SV_Target {return " + expr + ";}",
+            "main", "ps_5_0", skip_optimization=True,
+        ) for expr in ("v.x*v.y", "v.y*v.x")
+    ]
+    evidence = verify_bytecodes(a, b)
+    assert evidence.record["status"] == "conditional"
+    reader = Path(__file__).parents[1] / "src/shader_toolchain/reader/trace.js"
+    script = reader.read_text(encoding="utf-8") + "\nconst data = " + json.dumps({
+        "original": _side(a, compiler), "rebuilt": _side(b, compiler), "query": evidence.smt2,
+    }) + r""";
+const assert = require("node:assert/strict");
+const {goals, premises, values} = traceGraph(data.query);
+assert.equal(premises.length, 1);
+assert.equal(premises[0].op, "mul");
+assert.equal(premises[0].equality, "(= (f_mul $input_v0.x $input_v0.y) (f_mul $input_v0.y $input_v0.x))");
+assert.equal(goals.length, 2);
+assert.equal(goals[0].label, "output SV_TARGET0.x");
+assert.deepEqual(goals[0].names, premises[0].names);
+for (const [i, side] of ["original", "rebuilt"].entries()) {
+  const {site, expression} = values.get(goals[0].names[i]);
+  assert.equal(site.side, side);
+  const index = data[side].offsets.indexOf(site.offset);
+  assert.match(data[side].listing[index][0], /mul /);
+  assert.equal(expression, "(f_mul $input_v0.y $input_v0.x)");
+}
+"""
+    subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")

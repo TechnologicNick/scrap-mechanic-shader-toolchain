@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="_reader/viewer.css">
   <script defer src="_reader/code.js"></script>
   <script defer src="_reader/diff.js"></script>
+  <script defer src="_reader/trace.js"></script>
   <script defer src="_reader/fp32.js"></script>
   <script defer src="_reader/viewer.js"></script>
   <script defer src="_reader/catalog.js"></script>
@@ -93,6 +94,7 @@
         <select id="chunk" aria-label="DXBC chunk" hidden></select>
         <button id="context" aria-pressed="false" title="Show changes with three lines of context">Changes only</button>
         <button id="unified" aria-pressed="false" title="Stack the original and rebuilt lines">Unified</button>
+        <button id="trace" title="Follow proof obligations through the SSA definitions" hidden>Trace SSA</button>
         <div class="hunks">
           <button id="previous" title="Previous change (Shift+F7)" aria-label="Previous change">↑</button>
           <span id="hunk" aria-live="polite"></span>
