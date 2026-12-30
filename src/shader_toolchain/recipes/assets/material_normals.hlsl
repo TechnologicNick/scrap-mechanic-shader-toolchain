@@ -87,6 +87,7 @@ float3 TangentNormal(MaterialVaryings input)
 
 float3 MaterialNormal(MaterialVaryings input)
 {
+#if PS_NOR_TEX
 #if PS_BEND_GBUFFER_NORMAL && !PS_PERM_CHARACTER_ICON
     // Rebuild the decal basis from the normal already in the G-buffer.
     float2 xy = tGbufferNormal.Sample(PointClampClamp, input.screen.xy).xy * 2.0 - 1.0;
@@ -99,13 +100,13 @@ float3 MaterialNormal(MaterialVaryings input)
     tangent *= sign(dot(input.tangent.zxy, tangent.zxy));
     bitangent *= sign(dot(input.bitangent.zxy, bitangent.zxy));
     float3x3 basis = float3x3(tangent, bitangent, underlying);
-    float3 normal = mul(TangentNormal(input), basis);
-#elif SM_CLUTTER && PS_NOR_TEX
+#elif SM_CLUTTER
     float3x3 basis = float3x3(normalize(input.tangent), normalize(input.bitangent), normalize(input.normal));
-    float3 normal = mul(TangentNormal(input), basis);
-#elif PS_NOR_TEX
+#else
     float3x3 basis = float3x3(input.tangent, input.bitangent, input.normal);
-    float3 normal = mul(TangentNormal(input), basis);
+#endif
+    // The constructor fills rows. Each column of the transform is one basis vector.
+    float3 normal = mul(transpose(basis), TangentNormal(input));
 #if PS_FLIP_BACKFACE_NORMALS
     // Two-sided materials normalize both before and after the face selection.
     normal = normalize(normal);
