@@ -27,8 +27,8 @@ void AccumulateLight(MaterialSurface surface, float3 view, float3 direction,
     float exponent = surface.gloss * surface.gloss * 750.0 + 35.0;
     float scale = dot(surface.specular.xx, surface.gloss.xx);
     float peak = saturate(pow(alignment, exponent) * intensity * scale);
-    lights.highlight = max(lights.highlight, peak);
-    lights.transmitted = max(lights.transmitted, intensity * diffuse);
+    lights.highlight = max(peak, lights.highlight);
+    lights.transmitted = max(intensity * diffuse, lights.transmitted);
 #endif
     float3 rgb = float3(packed >> 24, (packed >> 16) & 255, (packed >> 8) & 255);
     float3 color = (rgb * diffuse) * intensity / 255.0;

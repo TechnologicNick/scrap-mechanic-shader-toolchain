@@ -12,14 +12,16 @@ float3 SampleSceneColor(float2 uv)
 #if PS_BARREL_DISTORTION
     float2 center = cb_vRenderScale * 0.5;
     float2 centered = uv - center;
+    float2 warped = BarrelOffset(centered);
     float zoom = max(0.0001, 1.0 + cb_fZoom);
-    float2 warped = BarrelOffset(centered) * (1.0 / zoom);
+    warped *= 1.0 / zoom;
     uv = warped + center;
     #if PS_CHROMATIC
         // FXC uses div for the central sample and rcp for the two offsets.
         // Preserve the subtraction before translating back to texture space.
-        float2 redOffset = BarrelOffset(centered + fringe) * rcp(zoom) - warped;
-        float2 blueOffset = BarrelOffset(centered - fringe) * rcp(zoom) - warped;
+        float invZoom = rcp(zoom);
+        float2 redOffset = BarrelOffset(centered + fringe) * invZoom - warped;
+        float2 blueOffset = BarrelOffset(centered - fringe) * invZoom - warped;
     #endif
 #elif PS_CHROMATIC
     float2 redOffset = fringe;
