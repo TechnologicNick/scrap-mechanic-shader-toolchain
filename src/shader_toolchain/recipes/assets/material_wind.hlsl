@@ -14,11 +14,12 @@ float3 PushAsset(float3 world, float3 origin, float3 normal, inout float2 weight
         float3 push = tPushMap.Load(int3(cell, 0));
         float height = push.z * cb_fPushMapDepth + cb_fPushMapZ;
         float delta = anchor.z - (1.0 + height);
+        float flexibility = min(1.0, 100.0 * weights.x);
         float influence = 1.0 - min(1.0, abs(delta));
         float2 bend = push.xy * 2.0 - 1.0;
         if (perVertex)
         {
-            influence *= min(1.0, 100.0 * weights.x);
+            influence *= flexibility;
             influence *= dot(abs(bend), 1.0);
             windResponse = 1.0 - saturate(100.0 * influence);
             bend *= influence;
@@ -28,13 +29,14 @@ float3 PushAsset(float3 world, float3 origin, float3 normal, inout float2 weight
         else
         {
             float2 angle = (bend.yx * influence) * float2(-0.314159265, 0.314159265);
-            float2 s, c;
-            sincos(angle, s, c);
+            float sinX, cosX, sinY, cosY;
+            sincos(angle.y, sinY, cosY);
+            sincos(angle.x, sinX, cosX);
             float3 local = world - origin;
             float3 rotated;
-            rotated.x = dot(local, float3(c.y, s.y * s.x, s.y * -c.x));
-            rotated.y = dot(local.yz, float2(c.x, s.x));
-            rotated.z = dot(local, float3(s.y, c.y * -s.x, c.y * c.x));
+            rotated.x = dot(local, float3(cosY, sinY * sinX, sinY * -cosX));
+            rotated.y = dot(local.yz, float2(cosX, sinX));
+            rotated.z = dot(local, float3(sinY, cosY * -sinX, cosY * cosX));
             world = rotated + origin;
         }
     }
