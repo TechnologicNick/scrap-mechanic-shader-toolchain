@@ -149,41 +149,6 @@ def _device_tests(root: Path, device: str | None, cross_check: bool) -> None:
     _script(root / "_reader" / "devices.js", "loadDeviceProbes", data)
 
 
-def prepare_viewer(
-    corpus: Path, root: Path, records: list[dict], rows: list[dict], *,
-    cross_check: bool = False, fp32: bool = False, probe_device: str | None = None,
-):
-    """Share viewer assets and exact on-disk inputs between development and fresh exports."""
-    assets = files("shader_toolchain").joinpath("reader")
-    data = root / "_reader"
-    data.mkdir()
-    (data / "diff").mkdir()
-    laws = None
-    if fp32:
-        from .proof.fp32 import prove_laws
-
-        laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
-    _script(data / "fp32.js", "loadFloatLaws", laws)
-    _device_tests(root, probe_device, cross_check)
-    scripts = (
-        "viewer.css", "code.js", "source.js", "diff.js", "trace.js",
-        "binary.js", "words.js", "execute.js", "lift.js", "check.js",
-        "check-library.js", "local.js", "probes.js", "summary.js", "viewer.js",
-    )
-    for path in (root / "index.html", *(data / p for p in scripts)):
-        path.write_bytes(assets.joinpath(path.name).read_bytes())
-
-    originals = {s["selector"]: s for s in records}
-    groups = defaultdict(list)
-    for row in rows:
-        groups[row["source_name"]].append(row)
-    sources = (
-        exported_source(corpus, root, originals[row["selector"]], row)
-        for variants in groups.values() for row in variants
-    )
-    return originals, groups, sources, laws
-
-
 def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
     cross_check: bool = False, fp32: bool = False,
@@ -267,3 +232,38 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
         json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n",
     )
     return summary
+
+
+def prepare_viewer(
+    corpus: Path, root: Path, records: list[dict], rows: list[dict], *,
+    cross_check: bool = False, fp32: bool = False, probe_device: str | None = None,
+):
+    """Share viewer assets and exact on-disk inputs between development and fresh exports."""
+    assets = files("shader_toolchain").joinpath("reader")
+    data = root / "_reader"
+    data.mkdir()
+    (data / "diff").mkdir()
+    laws = None
+    if fp32:
+        from .proof.fp32 import prove_laws
+
+        laws = prove_laws(evidence=root / "fp32", cross_check=cross_check)
+    _script(data / "fp32.js", "loadFloatLaws", laws)
+    _device_tests(root, probe_device, cross_check)
+    scripts = (
+        "viewer.css", "code.js", "source.js", "diff.js", "trace.js",
+        "binary.js", "words.js", "execute.js", "lift.js", "check.js",
+        "check-library.js", "local.js", "probes.js", "summary.js", "viewer.js",
+    )
+    for path in (root / "index.html", *(data / p for p in scripts)):
+        path.write_bytes(assets.joinpath(path.name).read_bytes())
+
+    originals = {s["selector"]: s for s in records}
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["source_name"]].append(row)
+    sources = (
+        exported_source(corpus, root, originals[row["selector"]], row)
+        for variants in groups.values() for row in variants
+    )
+    return originals, groups, sources, laws
