@@ -44,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--ordered-only", action="store_true", help="reject floating-point swaps")
     check.add_argument("--timeout-ms", type=int, default=5000)
     check.add_argument("-j", "--jobs", type=int, default=4)
+    check.add_argument("--preview", type=Path, help="new offline viewer directory (live with --watch)")
     check.add_argument("--watch", action="store_true", help="keep workers alive and recheck edits")
     reconstruct_parser = commands.add_parser(
         "reconstruct", help="extract and lift shaders.sbc into 80 HLSL modules"

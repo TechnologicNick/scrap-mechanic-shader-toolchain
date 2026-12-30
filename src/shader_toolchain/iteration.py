@@ -11,7 +11,7 @@ from .artifacts import Artifacts, digest, key, toolchain
 from .export import _selected_modules
 from .hlsl import SharedModule, semantic_module_variants
 from .proof.batch import Source, _native, summarize
-from .proof.solver import SUCCESS, verify_bytecodes
+from .proof.solver import SUCCESS, Evidence, verify_bytecodes
 from .reconstruct import ToolchainError
 from .sbc import PROFILES, variant_flags
 
@@ -78,7 +78,7 @@ def _worker_store(path):
     return Artifacts(path)
 
 
-def _run(path, versions, source, options, store=None):
+def _evaluate(path, versions, source, options, store=None):
     store = store or _worker_store(path)
     fxc, validator = versions
     compiler, reflector = _native()
@@ -87,27 +87,48 @@ def _run(path, versions, source, options, store=None):
     sha = digest(source.hlsl.encode())
     compile_id = key(fxc, sha, shader["entry_point"], PROFILES[shader["stage"]], variant_flags(shader))
     code = store.get("fxc", compile_id)
-    row = {**shader, "source_sha256": sha, "original_sha256": digest(source.original),
+    row = {**shader, "profile": PROFILES[shader["stage"]], "ordered_only": options["ordered_only"], "source_sha256": sha, "original_sha256": digest(source.original),
            "compiler_flags": variant_flags(shader)}
     if code is None:
         stats["compiled"] += 1
         try:
             code = compiler.compile_variant(source.hlsl, shader)
         except RuntimeError as error:
-            return {**row, "status": "compile-error", "reason": str(error), "assumptions": []}, stats
+            evidence = Evidence({**row, "status": "compile-error", "reason": str(error), "assumptions": []})
+            return None, evidence, None, stats
         store.put("fxc", compile_id, code)
     else:
         stats["compile_hits"] += 1
     proof_id = key(validator, row["original_sha256"], digest(code), options)
-    record = store.read("proof", proof_id)
-    if record is None:
+    cached = store.read("evidence", proof_id)
+    if cached is None:
         stats["validated"] += 1
-        record = verify_bytecodes(source.original, code, reflector=reflector, **options).record
-        if record["status"] in SUCCESS:
-            store.write("proof", proof_id, record)
+        evidence = verify_bytecodes(source.original, code, reflector=reflector, **options)
+        if evidence.record["status"] in SUCCESS:
+            store.write("evidence", proof_id, [evidence.record, evidence.smt2])
     else:
         stats["proof_hits"] += 1
-    return {**row, **record}, stats
+        evidence = Evidence(*cached)
+    evidence.record.update(row)
+    locations = None
+    if source.files:
+        from .source_map import source_map
+
+        location_id = key(validator, compile_id, digest(code), list(source.files.items()))
+        locations = store.read("locations", location_id)
+        if locations is None:
+            stats["mapped"] += 1
+            locations = source_map(compiler, shader, source.hlsl, code, source.files)
+            if locations:
+                store.write("locations", location_id, locations)
+    return code, evidence, locations, stats
+
+
+def _run(path, versions, source, options, store=None):
+    code, evidence, locations, stats = _evaluate(path, versions, source, options, store)
+    if source.files:
+        return (code, evidence.record, evidence.smt2, evidence.witness, locations), stats
+    return evidence.record, stats
 
 
 def _bodies(module, rows, direct):
@@ -120,16 +141,19 @@ def _bodies(module, rows, direct):
 
 
 def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector=None,
-          quick=None, strict=False, ordered_only=False, timeout_ms=5000, jobs=4, pool=None):
+          quick=None, strict=False, ordered_only=False, timeout_ms=5000, jobs=4, pool=None,
+          preview=None):
     """Reuse a row only after checking its full dependency snapshot and original bytes."""
     start = time.perf_counter()
     if jobs < 1 or timeout_ms < 1 or (quick is not None and quick < 1):
         raise ToolchainError("jobs, quick limit and timeout must be positive")
     corpus = corpus.resolve()
     root = shared.resolve() if shared else corpus / "semantic"
+    if preview and shared:
+        raise ToolchainError("--preview uses the specialized semantic corpus")
     if selector:
         selector = "SM_SHADER_" + selector.upper().removeprefix("SM_SHADER_")
-    _, groups = _selected_modules(corpus, modules)
+    records, groups = _selected_modules(corpus, modules)
     versions = toolchain(strict)
     options = dict(cross_check=strict, ordered_only=ordered_only, timeout_ms=timeout_ms)
     path = cache_path.resolve()
@@ -142,6 +166,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
     owned = None
     scope = key(str(corpus), str(root), options)
     total = 0
+    selected = []
 
     def finish():
         entry, failure_id, task = pending.popleft()
@@ -162,6 +187,9 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
                       store.read("failure", key(scope, r["selector"]))}
             if quick:
                 rows = representatives(rows, quick, failed)
+            if preview:
+                selected.extend(rows)
+                continue
             if not shared and any(Path(r["semantic_hlsl_path"]) != Path("semantic") / f"{name}.hlsl"
                                   for r in rows):
                 raise ToolchainError(f"unexpected semantic module path for {name}")
@@ -194,6 +222,15 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
                     finish()
         while pending:
             finish()
+        if preview and selected:
+            from .preview import render
+
+            if not pool and jobs > 1 and len(selected) > 1:
+                owned = pool = ProcessPoolExecutor(max_workers=jobs)
+            results = render(preview, corpus, store, path, versions, options, records,
+                             selected, pool, jobs, stats)
+            for record in results:
+                store.write("failure", key(scope, record["selector"]), record["status"] not in SUCCESS)
     finally:
         if owned:
             owned.shutdown(cancel_futures=True)
@@ -222,16 +259,33 @@ def run(args):
         from .proof.crosscheck import require_cvc5
         require_cvc5()
 
+    live = None
+    if args.preview and args.shared:
+        raise ToolchainError("--preview uses the specialized semantic corpus")
+    if args.preview and args.watch:
+        from .preview import LivePreview
+        live = LivePreview(args.preview, args.corpus)
+
     def stamp():
-        root = args.shared or args.corpus / "semantic"
-        paths = [args.corpus / "manifest.json", *root.rglob("*"), *(args.corpus / "dxbc").rglob("*")]
+        import os
+
         snapshot = {}
-        for path in paths:
+        manifest = args.corpus / "manifest.json"
+        if manifest.is_file():
+            snapshot[str(manifest)] = manifest.stat().st_mtime_ns
+        pending = [args.shared or args.corpus / "semantic", args.corpus / "dxbc"]
+        while pending:
             try:
-                info = path.stat()
+                # On Windows directory enumeration already carries the timestamps.
+                with os.scandir(pending.pop()) as entries:
+                    for entry in entries:
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                        else:
+                            info = entry.stat()
+                            snapshot[entry.path] = (info.st_mtime_ns, info.st_size)
             except FileNotFoundError:
                 continue
-            snapshot[path] = (info.st_mtime_ns, info.st_size)
         return snapshot
 
     with (ProcessPoolExecutor(max_workers=args.jobs)
@@ -239,10 +293,15 @@ def run(args):
         while True:
             before = stamp() if args.watch else None
             try:
+                preview = live.next() if live else args.preview
                 result = check(args.corpus, args.cache, modules=args.modules, shared=args.shared,
                                selector=args.selector, quick=args.quick, strict=args.strict,
                                ordered_only=args.ordered_only, timeout_ms=args.timeout_ms,
-                               jobs=args.jobs, pool=pool)
+                               jobs=args.jobs, pool=pool, preview=preview)
+                if live:
+                    live.publish(preview)
+                if preview:
+                    print((live.page if live else preview / "index.html").resolve(), flush=True)
                 if args.report:
                     args.report.parent.mkdir(parents=True, exist_ok=True)
                     with args.report.open("x", encoding="utf-8") as file:

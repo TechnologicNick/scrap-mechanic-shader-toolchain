@@ -65,3 +65,28 @@ def test_subset_stable_and_prioritizes_failures():
     assert sample == representatives(group[::-1], 2, set())
     assert {r["stage"] for r in sample} == {"vertex", "pixel"}
     assert representatives(group, 1, {"3", "4"}) == group[3:]
+
+
+def test_cached_preview_replays_and_keeps_locations(demo, tmp_path):
+    from shader_toolchain.proof.replay import replay
+    from shader_toolchain.preview import LivePreview
+
+    cache = tmp_path / "development.db"
+    live = LivePreview(tmp_path / "snapshots", demo)
+    first, second = live.next(), None
+    cold = check(demo, cache, jobs=1, preview=first)
+    live.publish(first)
+    second = live.next()
+    warm = check(demo, cache, jobs=2, preview=second)
+    live.publish(second)
+    assert (live.root / "latest.js").read_text() == "latest(2);\n"
+    assert cold["shaders"] == warm["shaders"]
+    assert warm["summary"]["work"] == {"compile_hits": 2, "proof_hits": 2, "diff_hits": 2}
+    assert replay(second, corpus=demo, jobs=1)["summary"]["unresolved"] == 0
+    with pytest.raises(ToolchainError, match="new directory"):
+        check(demo, cache, jobs=1, preview=first)
+
+
+def test_preview_rejects_source_mismatch(demo, tmp_path):
+    with pytest.raises(ToolchainError, match="specialized"):
+        check(demo, tmp_path / "cache.db", shared=demo / "semantic", preview=tmp_path / "viewer")

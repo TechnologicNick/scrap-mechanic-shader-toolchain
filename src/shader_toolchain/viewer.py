@@ -152,7 +152,7 @@ def _device_tests(root: Path, device: str | None, cross_check: bool) -> None:
 def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
     cross_check: bool = False, fp32: bool = False,
-    probe_device: str | None = None,
+    probe_device: str | None = None, development=None, cached_diff=None,
 ) -> dict:
     """Prepare lazy source bundles and validate the on-disk export via FXC."""
     assets = files("shader_toolchain").joinpath("reader")
@@ -184,11 +184,14 @@ def write_viewer(
     )
     if jobs is None:
         jobs = DEFAULT_WORKERS if len(rows) >= DEFAULT_WORKERS else 1
-    with closing(comparisons(sources, jobs=min(jobs, len(rows)), cross_check=cross_check)) as results:
-        return _publish(corpus, root, originals, groups, results, laws)
+    stream = development(sources) if development else comparisons(
+        sources, jobs=min(jobs, len(rows)), cross_check=cross_check,
+    )
+    with closing(stream) as results:
+        return _publish(corpus, root, originals, groups, results, laws, cached_diff)
 
 
-def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None) -> dict:
+def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None, cached_diff=None) -> dict:
     data = root / "_reader"
     compiler = D3DCompiler()
     reflector = ShaderReflector()
@@ -212,8 +215,11 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
                 swaps[selector[10:]] = sites
             abi = reflector.abi(bytecode, include_bindings=True)
             listing = normalized_assembly(bytecode, compiler)
-            _script(data / "diff" / f"{selector[10:]}.js", "loadShaderDiff",
-                    diff_payload(item, compiler, listing))
+            def make_payload():
+                return diff_payload(item, compiler, listing)
+
+            payload = cached_diff(item, make_payload) if cached_diff else make_payload()
+            _script(data / "diff" / f"{selector[10:]}.js", "loadShaderDiff", payload)
             assembly = listing.splitlines()
             first = next((i for i, line in enumerate(assembly)
                           if line.strip() and not line.startswith("//")), len(assembly))
@@ -241,7 +247,7 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
     _script(data / "swaps.js", "loadShaderSwaps", {"lines": list(lines), "sites": swaps})
     _script(data / "catalog.js", "loadShaderCatalog", catalog)
     summary = summarize(proofs)
-    summary["source"] = "standalone"
+    summary["source"] = "development-preview" if cached_diff else "standalone"
     report = {"format_version": 1, "summary": summary, "shaders": proofs}
     if laws:
         from .proof.fp32 import coverage
