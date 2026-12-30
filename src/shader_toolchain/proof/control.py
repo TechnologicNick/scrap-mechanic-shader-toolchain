@@ -195,9 +195,11 @@ class _Executor(Machine):
         writes = self._writes()
         for op in self.program.body:
             try:
+                self.t.site = (self.side, op.offset)
                 self._run(op, writes)
             except Unsupported as error:
                 raise Unsupported(f"DWORD {op.offset} {op.name}: {error}") from error
+        self.t.site = None
         if self.choices or self.loops or not self.returns or self.program.body[-1].name != "ret":
             raise Unsupported("unterminated shader")
         self.trace.outputs = {key: self._join(self.returns, key) for key in outputs}

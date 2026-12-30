@@ -164,12 +164,18 @@ class Encoding:
         functions: dict[str, int] = {}
         names: dict[int, str] = {}
         laws = set()
-        orientations = set()
+        orientations = {}
+        previous_site = None
         for i in self.live:
             op, operands = p.terms.nodes[i]
+            site = p.terms.origins[i]
+            if site != previous_site and not op.startswith("#x"):
+                definitions.append(f"; {site[0]} DWORD {site[1]}" if site else "; join")
+                previous_site = site
             if i in p.substitutions:
                 names[i] = names[p.substitutions[i]]
-                definitions.append(f"; invariant {op} = {names[i]}")
+                role = "invariant" if op.startswith("$phi_") else "matched response"
+                definitions.append(f"; {role} {op} = {names[i]}")
             elif op.startswith("#x"):
                 names[i] = op
             elif op.startswith("$"):
@@ -197,9 +203,13 @@ class Encoding:
                         expression = _expression(op, flipped, functions)
                         # The FP32 lemmas do not cover minimum precision.
                         laws.add(op)
-                        definitions.append(f"(assert (= {raw} {expression})) ; symmetry of {op}")
+                        earlier = orientations[op, reverse]
+                        definitions.append(
+                            f"(assert (= {raw} {expression})) ; symmetry of {op} at v{i}, "
+                            f"oriented by v{earlier}"
+                        )
                     else:
-                        orientations.add((op, order))
+                        orientations.setdefault((op, order), i)
                 names[i] = f"v{i}"
                 definitions.append(f"(define-fun v{i} () W {expression})")
 

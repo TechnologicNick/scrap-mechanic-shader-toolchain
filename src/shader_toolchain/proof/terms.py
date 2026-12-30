@@ -15,6 +15,10 @@ from .tokens import Unsupported
 class Terms:
     def __init__(self) -> None:
         self.nodes: list[tuple[str, tuple[int, ...]]] = []
+        # Audit metadata only. Record the first instruction that materialized
+        # a definition on this side. Synthetic join nodes can lack a site.
+        self.site: tuple[str, int] | None = None
+        self.origins: list[tuple[str, int] | None] = []
         self._numbers: dict[tuple[str, tuple[int, ...]], int] = {}
         self.zero = self.word(0)
         self.ones = self.word(-1)
@@ -24,6 +28,7 @@ class Terms:
         index = self._numbers.setdefault(node, len(self.nodes))
         if index == len(self.nodes):
             self.nodes.append(node)
+            self.origins.append(self.site)
         return index
 
     def word(self, bits: int) -> int:

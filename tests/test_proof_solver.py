@@ -1,11 +1,14 @@
 """Positive and adversarial examples run through real FXC and the SMT checker."""
 
 import hashlib
+import re
 
 import pytest
 import z3
 
 from shader_toolchain.proof.solver import SUCCESS, verify_bytecodes
+from shader_toolchain import dxbc
+from shader_toolchain.proof.tokens import decode
 from shader_toolchain.sbc import D3DCompiler
 
 
@@ -71,8 +74,15 @@ def test_swapping_float_operands_requires_the_corresponding_law(op):
     a, b = [pixel(f"return {s};", "float") for s in (expr, flip)]
     strict = verify_bytecodes(a, b, ordered_only=True).record
     assert strict["status"] not in SUCCESS
-    result = verify_bytecodes(a, b).record
+    evidence = verify_bytecodes(a, b)
+    result = evidence.record
     assert result["status"] == "conditional" and result["assumptions"] == [f"symmetric-{op}"]
+    # A premise must point to a real instruction in each program, even
+    # when the register assignments and scalar value numbers differ.
+    for label, blob in (("original", a), ("rebuilt", b)):
+        offset, = [i.offset for i in decode(dxbc.parse(blob)).body if i.name == op]
+        assert f"; {label} DWORD {offset}\n" in evidence.smt2
+    assert re.search(rf"; symmetry of {op} at v\d+, oriented by v\d+", evidence.smt2)
 
 
 @pytest.mark.parametrize("left,right", [
