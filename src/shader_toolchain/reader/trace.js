@@ -192,6 +192,37 @@ function showPremise(name) {
   showTrace(match.op, "", name);
 }
 
+// Reported words describe one model. Keep navigation tied to the goals and
+// definition sites in the actual query, just like the normal SSA trace.
+function modelDifferences(graph, record) {
+  if (!graph || record.status !== "inconclusive") return [];
+  const titles = {
+    operation: "Different operations", order: "Operands reversed", "factor-signs": "Factor signs changed",
+    operand: "Different input words", leaf: "Different values", definition: "Different results",
+  };
+  const rows = [];
+  for (const pair of record.countermodel?.differences || []) {
+    if (graph.goals[pair.index]?.label !== pair.goal) continue;
+    const nodes = [pair.left, pair.right];
+    if (!nodes.every(n => graph.values.has(n.name) || /^#x[0-9a-f]{8}$/.test(n.name))) continue;
+    const title = titles[pair.kind] || "Unequal words";
+    rows.push({label: pair.goal + " · " + title, title, names: nodes.map(n => n.name), pair});
+  }
+  return rows;
+}
+
+function showModelWords(parent, node, other) {
+  const box = traceElement(parent, "div", "", "modelWords");
+  function word(label, value, changed) {
+    traceElement(box, "span", label);
+    traceElement(box, "code", value, changed ? "unequalWord" : "");
+  }
+  word("Result", node.word, true);
+  node.operands.forEach(({name, word: bits}, i) => {
+    word((i + 1) + " · " + name, bits, bits !== other.operands[i]?.word);
+  });
+}
+
 function showTrace(op = "", site = "", selected = "", local = null) {
   const graph = diffGraph;
   const panel = $("proofInfo");
@@ -212,6 +243,11 @@ function showTrace(op = "", site = "", selected = "", local = null) {
   const next = traceElement(selections, "button", "↓");
   const detail = traceElement(panel, "div", "", "traceDetail");
   const groups = new Map([["goals", graph.goals]]);
+  const differences = modelDifferences(graph, diffData.record);
+  if (differences.length) {
+    kind.add(new Option("Model differences · " + differences.length, "model"));
+    groups.set("model", differences);
+  }
   if (site && graph.sites.has(site)) {
     const here = traceSite(graph, site);
     const label = site.replace("/", " · DWORD ");
@@ -245,11 +281,12 @@ function showTrace(op = "", site = "", selected = "", local = null) {
   const ordered = Boolean(local && graph.premises.length);
   const refs = traceReferences(graph, ordered);
 
-  function definition(parent, name) {
+  function definition(parent, name, model, peer) {
     const node = graph.values.get(name);
     const head = traceElement(parent, "div", "", "traceSource");
     const ref = !ordered && refs.get(name);
     traceElement(head, "strong", ref ? name + " · " + ref : name);
+    if (model) showModelWords(parent, model, peer);
     if (!node) {
       traceElement(head, "span", "Literal");
       return [];
@@ -296,11 +333,11 @@ function showTrace(op = "", site = "", selected = "", local = null) {
     return buttons;
   }
 
-  function path(parents, names, depth = 1) {
+  function path(parents, names, depth = 1, model = []) {
     const buttons = names.map((name, i) => {
       const step = traceElement(parents[i], "div", "", "traceStep");
       step.style.setProperty("--depth", depth);
-      return definition(step, name);
+      return definition(step, name, model[i], model[1 - i]);
     });
     const children = parents.map(parent => traceElement(parent, "div", "", "tracePath"));
     const paired = linked && names.length === 2;
@@ -341,7 +378,25 @@ function showTrace(op = "", site = "", selected = "", local = null) {
       traceElement(detail, "p", "No matches for this filter.");
       return;
     }
-    if (row.site) {
+    if (row.pair) {
+      const {steps, index} = row.pair;
+      traceElement(detail, "strong", row.title);
+      traceElement(detail, "p", "Followed " + steps + (steps === 1 ? " step" : " steps") +
+        " from " + row.pair.goal + " through unequal values in one solver model. " +
+        "Highlighted words differ at the same operand position. A real device may behave differently.");
+      const actions = traceElement(detail, "div", "", "traceLink");
+      const jump = traceElement(actions, "button", "Show failing obligation");
+      jump.onclick = () => {
+        kind.value = "goals";
+        find.value = "";
+        populate();
+        list.selectedIndex = index;
+        display();
+        list.focus({preventScroll: true});
+      };
+      const link = traceElement(actions, "a", "Link to difference", "inspect");
+      link.href = "#" + current.id + "/diff/model/" + (index + 1);
+    } else if (row.site) {
       traceElement(detail, "p", "These definitions first appear at this instruction. Choose Dependent checks to see which proof obligations use them. A dependency can be masked by a branch.");
     } else if (row.equality) {
       traceElement(detail, "p", "This premise swaps operands at " + row.names[1] +
@@ -376,7 +431,8 @@ function showTrace(op = "", site = "", selected = "", local = null) {
     } else traceElement(detail, "p", "Choose an operand to follow it. A DWORD link opens its first instruction.");
     const columns = traceElement(detail, "div", "", row.site ? "traceSingle" : "traceColumns");
     columns.classList.toggle("linked", linked && row.names.length === 2);
-    path(row.names.map(() => traceElement(columns, "div", "", "tracePath")), row.names);
+    path(row.names.map(() => traceElement(columns, "div", "", "tracePath")), row.names, 1,
+      row.pair ? [row.pair.left, row.pair.right] : []);
   }
 
   function populate() {
@@ -406,7 +462,8 @@ function showTrace(op = "", site = "", selected = "", local = null) {
     list.selectedIndex = local.index;
     display();
   } else if (selected) {
-    const index = matches.findIndex(row => row.names[row.equality ? 1 : 0] === selected);
+    const index = matches.findIndex(row => row.pair ?
+      row.pair.index + 1 === selected : row.names[row.equality ? 1 : 0] === selected);
     if (index >= 0) {
       list.selectedIndex = index;
       display();

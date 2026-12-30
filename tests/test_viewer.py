@@ -209,6 +209,8 @@ def test_viewer_recompiles_an_edit_hidden_by_decimal_disassembly(tmp_path):
     item = diff(dest, row["selector"])
     record = item["record"]
     assert record["status"] == "inconclusive" and record["countermodel"]["mismatches"]
+    difference, = record["countermodel"]["differences"]
+    assert (difference["left"]["word"], difference["right"]["word"]) == ("0x3f800000", "0x3f800001")
     assert record["changed_chunks"] == ["SHEX"]
     assert record["source_sha256"] == hashlib.sha256(item["input"].encode()).hexdigest()
     a, b = [item[name]["listing"] for name in ("original", "rebuilt")]
@@ -345,6 +347,33 @@ assert.equal(operandNames(truncated, "cb3[0].x"), "");
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
+def test_reopening_evidence_before_a_queued_close_keeps_new_downloads_alive():
+    reader = Path(__file__).parents[1] / "src/shader_toolchain/reader/diff.js"
+    script = reader.read_text(encoding="utf-8") + r"""
+const assert = require("node:assert/strict");
+const elements = {}, revoked = [];
+const $ = id => elements[id] ??= {};
+const URL = {revokeObjectURL: href => revoked.push(href)};
+const initSource = () => {};
+let href = "first";
+$("downloads").querySelectorAll = () => [{href}];
+$("downloads").replaceChildren = () => { href = null; };
+initDiff();
+clearDownloads();
+assert.deepEqual(revoked, ["first"]);
+href = "second";
+$("evidence").open = true;
+$("evidence").onclose();
+assert.equal(href, "second");
+$("evidence").open = false;
+$("evidence").onclose();
+assert.deepEqual(revoked, ["first", "second"]);
+assert.equal(href, null);
+"""
+    subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
 def test_reader_traces_a_real_obligation_and_premise_to_both_token_streams():
     compiler = D3DCompiler()
     a, b = [
@@ -355,11 +384,25 @@ def test_reader_traces_a_real_obligation_and_premise_to_both_token_streams():
     ]
     evidence = verify_bytecodes(a, b)
     assert evidence.record["status"] == "conditional"
+    ordered = verify_bytecodes(a, b, ordered_only=True)
+    assert ordered.record["status"] == "inconclusive"
     reader = Path(__file__).parents[1] / "src/shader_toolchain/reader/trace.js"
     script = reader.read_text(encoding="utf-8") + "\nconst data = " + json.dumps({
         "original": _side(a, compiler), "rebuilt": _side(b, compiler), "query": evidence.smt2,
+        "strict": {"record": ordered.record, "query": ordered.smt2},
     }) + r""";
 const assert = require("node:assert/strict");
+const strict = traceGraph(data.strict.query);
+const [model] = modelDifferences(strict, data.strict.record);
+assert.equal(model.title, "Operands reversed");
+assert.deepEqual(model.names, strict.goals[model.pair.index].names);
+for (const node of [model.pair.left, model.pair.right]) {
+  assert.deepEqual(strict.values.get(node.name).site, {side: node.side, offset: node.offset});
+}
+assert.deepEqual(modelDifferences(strict, {status:"inconclusive", countermodel:{}}), []);
+assert.deepEqual(modelDifferences(strict, {status:"proved"}), []);
+model.pair.index = 1234;
+assert.deepEqual(modelDifferences(strict, data.strict.record), []);
 const graph = traceGraph(data.query);
 const {goals, premises, values} = graph;
 assert.equal(premises.length, 1);

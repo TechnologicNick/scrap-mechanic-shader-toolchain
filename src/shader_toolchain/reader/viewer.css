@@ -456,6 +456,12 @@ dialog::backdrop { background: #000a }
 .traceControls:first-child select { width: auto }
 .traceSource { justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--edge); padding-top: 12px }
 .traceSource strong { color: var(--green); font: 13px var(--mono) }
+.modelWords {
+  display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 2px 8px;
+  align-items: baseline; margin: 4px 0 10px; padding: 8px 10px; background: var(--bg);
+  border-radius: 6px; font: 12px/1.5 var(--mono); overflow-wrap: anywhere;
+}
+.modelWords .unequalWord { color: var(--gold); font-weight: 600 }
 .traceLink { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 10px 0 }
 .traceLink span { flex: 1 1 240px; font-size: 12px }
 .traceLink button { padding: 5px 9px; border: 1px solid #434c5a }

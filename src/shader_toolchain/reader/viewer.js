@@ -459,6 +459,10 @@ function draw() {
 
 function hashState() {
   const hash = location.hash.replace(/\/diff(?:\/restored)?(?:\/packed)?(?=\/|$)/i, "/diff");
+  const model = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/model(?:\/(\d+))?$/i);
+  if (model) return {
+    row: shaders.get(model[1].toUpperCase()), tab: DIFF, mode: "asm", model: Number(model[2]) || 0,
+  };
   const glass = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/glass$/i);
   if (glass) return {row: shaders.get(glass[1].toUpperCase()), tab: DIFF, mode: "asm", glass: true};
   const premise = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/premise\/(v\d+)$/i);

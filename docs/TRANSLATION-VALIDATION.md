@@ -84,6 +84,13 @@ Start-Process .\build\library\index.html
    only links structurally identical ordered subexpressions, so disabling
    a rule cannot make a false match. Turn linking off to follow different
    paths on the two sides.
+   For an inconclusive result, **Trace SSA → Model differences** opens
+   a pair of unequal definitions from the countermodel. Highlighted
+   values differ at the same operand position. Click **Show failing
+   obligation** to see the original comparison, or a DWORD to jump to
+   its instruction. **Link to difference** points to
+   `#<selector>/diff/model/<obligation number>` in the same library.
+   Obligation numbers in links start at one.
 5. Click **Evidence → Check proof locally**. Toggle arithmetic rules off to
    see which obligations the browser can still prove. **None** restores
    every operand to its ordered definition. Open obligations appear first.

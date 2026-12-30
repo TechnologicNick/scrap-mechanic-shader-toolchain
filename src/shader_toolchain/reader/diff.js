@@ -315,7 +315,7 @@ function showDiff() {
   $("diffBar").hidden = $("diffHead").hidden = false;
   $("trace").hidden = !diffData.query;
   prepareSource();
-  const {word, mode, expression, source, premise, glass} = hashState();
+  const {word, mode, expression, source, premise, glass, model} = hashState();
   if (mode) $("diffMode").value = mode;
   if (!packedView && $("diffMode").value === "packing") $("diffMode").value = "container";
   $("ssaMode").disabled = !diffGraph?.sites.size;
@@ -329,6 +329,13 @@ function showDiff() {
     openGlass();
   }
   else if (word) jumpToWord(word.side, word.offset, false);
+  else if (model !== undefined) {
+    const rows = modelDifferences(diffGraph, record);
+    if (rows.some(row => !model || row.pair.index + 1 === model)) {
+      showEvidence();
+      showTrace("model", "", model);
+    } else announce("No such model difference in this comparison.");
+  }
   else if (premise) showPremise(premise);
   else if (source) findSource(source);
   else if (expression && $("diffMode").value === "ssa") jumpToExpression(expression, false);
@@ -534,6 +541,11 @@ function downloadFile(label, suffix, bytes) {
   $("downloads").append(link);
 }
 
+function clearDownloads() {
+  for (const link of $("downloads").querySelectorAll("[download]")) URL.revokeObjectURL(link.href);
+  $("downloads").replaceChildren();
+}
+
 function showFloatLaws(r, add) {
   if (!floatLaws || r.status !== "conditional") return;
   const {lemmas, policy} = floatLaws;
@@ -700,6 +712,11 @@ function showEvidence() {
     check.className = "inspect checkHere";
     check.onclick = () => showLocalCheck();
   }
+  if (modelDifferences(diffGraph, r).length) {
+    const trace = add("button", "Trace differing words ↗");
+    trace.className = "inspect checkHere";
+    trace.onclick = () => showTrace("model");
+  }
   add("p", r.source_name + " · " + r.entry_point + " · " + r.profile + " · " + r.compiler_flags);
   if (canReplay) sharedEvidence(add);
   packingEvidence(add);
@@ -777,7 +794,13 @@ function showEvidence() {
       if (diffData.witness) {
         add("p", "After the general search timed out, Z3 checked a concrete assignment. The witness defines each free word and operation, keeping every assertion from the shader query. A solver should return SAT.");
       }
-      add("pre", JSON.stringify(r.countermodel, null, 2));
+      const {differences, ...model} = r.countermodel;
+      add("pre", JSON.stringify(model, null, 2));
+      if (differences?.length) {
+        const words = add("details", "");
+        add("summary", "Differing definitions and words", words);
+        add("pre", JSON.stringify(differences, null, 2), words);
+      }
     }
     const goals = add("details", "");
     add("summary", "Inspect obligations", goals);
@@ -811,7 +834,7 @@ function showEvidence() {
     panel.scrollTop = 0;
     return;
   }
-  $("downloads").replaceChildren();
+  clearDownloads();
   if (canReplay) downloadFile("Replay bundle", "evidence.json", JSON.stringify(replaySnapshot(rawDiff)));
   const prefix = r.operand_order ? "restored-" : "";
   if (query) downloadFile("SMT-LIB", prefix + "query.smt2", query);
@@ -848,13 +871,15 @@ function initDiff() {
     switchBackend(output.endsWith("restored"), output.startsWith("packed"));
   };
   $("evidence").onclose = () => {
-    for (const link of $("downloads").querySelectorAll("[download]")) URL.revokeObjectURL(link.href);
+    // The close event is queued. A hash change can already have opened
+    // another evidence dialog with its own set of downloads.
+    if (!$("evidence").open) clearDownloads();
   };
   $("closeEvidence").onclick = () => $("evidence").close();
   $("verdict").onclick = showEvidence;
   $("trace").onclick = () => {
     showEvidence();
-    showTrace();
+    showTrace(modelDifferences(diffGraph, diffData.record).length ? "model" : "goals");
   };
   $("previous").onclick = () => gotoChange(-1);
   $("next").onclick = () => gotoChange(1);
