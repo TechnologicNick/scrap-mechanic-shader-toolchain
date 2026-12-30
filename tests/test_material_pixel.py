@@ -8,6 +8,7 @@ from shader_toolchain.material_fixture import (
     material_vertex,
 )
 from shader_toolchain.proof.control import execute
+from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.proof.terms import Terms
 from shader_toolchain.proof.tokens import decode
 from shader_toolchain.recipes.common import asset
@@ -76,6 +77,52 @@ void main(float2 uv : UV0, out float4 coords : SV_Target0, out float blend : SV_
     one = word(0x3F800000)
     centered = app("mad", app("fneg", second), word(0x40000000), one)
     assert result.outputs["o1.x"] == app("add", app("fneg", app("fabs", centered)), one)
+
+
+def test_translucency_converts_projected_depth_and_preserves_orthographic_separation() -> None:
+    declarations = """
+struct MaterialVaryings { float3 screen : TEXCOORD0; };
+struct Translucent { float fRefraction, fPush, fThicknessFactor; };
+cbuffer Projection {
+    float4x4 cb_xViewToProjection;
+    float2 cb_vInverseCameraRange;
+    Translucent translucent;
+}
+Texture2D<float> tDepth : register(t7);
+SamplerState LinearClampClamp : register(s6);
+"""
+    header = """
+float2 main(MaterialVaryings input, float3 normal : NORMAL, float3 view : TEXCOORD1) : SV_Target
+{
+"""
+    reference = """
+    float3 screen = input.screen;
+    float p = 1.0 - cb_xViewToProjection._m33;
+    float cosine = dot(view, normal);
+    // reflect() negates the doubled cosine in the original MAD.
+    float3 ray = normalize(view + normal * -(cosine + cosine));
+    float2 shift = ray.xy * translucent.fRefraction * screen.z;
+    float z = tDepth.Sample(LinearClampClamp, shift * p + screen.xy).x;
+    float m = cb_xViewToProjection._m22;
+    float n = cb_xViewToProjection._m23;
+    float gap = bool(p) ? n / (z + m) - n / (screen.z + m)
+                        : (screen.z - z) * cb_vInverseCameraRange.y;
+    float bias = dot(translucent.fPush.xx, normal.zz) - translucent.fPush;
+    return float2(abs(cosine), 1.0 - saturate((gap + bias) * translucent.fThicknessFactor));
+}
+"""
+    entry = """
+    float thickness = TranslucentThickness(input, normal, view);
+    return TranslucentUv(normal, view, thickness);
+}
+"""
+    flags = ["PIXEL_SHADER", "SM_THICKNESS", "PS_PERM_IMPOSTOR", "PS_NO_DIF_TEX"]
+    surface = specialize_features(asset("material_surface.hlsl"), {"test": flags})["test"]
+    compiler = D3DCompiler()
+    before = compiler.compile(declarations + header + reference, "main", "ps_5_0")
+    after = compiler.compile(declarations + surface + header + entry, "main", "ps_5_0")
+    record = verify_bytecodes(before, after, ordered_only=True).record
+    assert record["status"] in {"proved", "program-exact", "dxbc-exact"}
 
 
 def test_detail_rotation_uses_the_second_u_gradient_and_falls_back_on_a_zero_sum() -> None:

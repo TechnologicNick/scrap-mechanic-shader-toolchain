@@ -2,7 +2,7 @@
 // ASG stores coverage, gloss, glow and specular intensity in RGBA order.
 float4 SampleAsg(MaterialVaryings input, float2 uv)
 {
-#if PS_CUSTOM_TILING
+#if PS_CUSTOM_TILING && !SM_FLOW
     uv *= vTextureTiling.y;
 #endif
 #if PS_TEXTURE_ARRAYS
@@ -16,6 +16,10 @@ float4 ReadAsg(MaterialVaryings input)
 {
 #if SM_FLOW
     FlowCoordinates flow = FlowUv(input.uv.xy);
+#if PS_CUSTOM_TILING
+    flow.first *= vTextureTiling.y;
+    flow.second *= vTextureTiling.y;
+#endif
     return lerp(SampleAsg(input, flow.first), SampleAsg(input, flow.second), flow.blend);
 #elif PS_ASG_UV1
     return SampleAsg(input, input.detailUv);
@@ -29,22 +33,28 @@ float4 ReadAsg(MaterialVaryings input)
 
 #if (SM_SURFACE && !TERRAIN_WATER) || PS_PERM_IMPOSTOR
 #if SM_THICKNESS
-// The distance to the opaque depth behind the surface is the second axis
-// of the translucency lookup. Orthographic depth is already linear.
-float2 TranslucentUv(MaterialVaryings input, float3 normal, float3 view)
+// Trace the reflected view direction to the opaque depth behind this surface.
+// Perspective depth needs projection inversion. Orthographic depth is linear.
+float TranslucentThickness(MaterialVaryings input, float3 normal, float3 view)
 {
-    float facing = dot(view.zxy, normal.zxy);
-    float3 ray = normalize(view - (facing + facing) * normal);
-    float2 offset = ray.xy * translucent.fRefraction * input.screen.z;
     float perspective = 1.0 - cb_xViewToProjection._m33;
+    float3 ray = normalize(reflect(view, normal));
+    float2 offset = ray.xy * translucent.fRefraction * input.screen.z;
     float2 uv = offset * perspective + input.screen.xy;
     float depth = tDepth.Sample(LinearClampClamp, uv).r;
-    float2 viewDepth = cb_xViewToProjection._m23 / (float2(depth, input.screen.z) + cb_xViewToProjection._m22);
-    float separation = perspective != 0.0 ? viewDepth.x - viewDepth.y
+    bool projected = bool(perspective);
+    float2 viewDepth = cb_xViewToProjection._m23
+        / (float2(depth, input.screen.z) + cb_xViewToProjection._m22);
+    float separation = projected ? viewDepth.x - viewDepth.y
         : (input.screen.z - depth) * cb_vInverseCameraRange.y;
     float push = dot(translucent.fPush.xx, normal.zz) - translucent.fPush;
-    float thickness = 1.0 - saturate((separation + push) * translucent.fThicknessFactor);
-    return float2(abs(facing), thickness);
+    return 1.0 - saturate((separation + push) * translucent.fThicknessFactor);
+}
+
+float2 TranslucentUv(float3 normal, float3 view, float thickness)
+{
+    // Both sides use the same incidence angle.
+    return float2(abs(dot(view, normal)), thickness);
 }
 #endif
 
@@ -52,21 +62,20 @@ float2 TranslucentUv(MaterialVaryings input, float3 normal, float3 view)
 float3 ParallaxLayer(MaterialVaryings input, float3 normal, float3 view, float thickness)
 {
     float3 origin = input.planeOrigin.xyz;
+    float3 center = origin + (origin - input.viewPosition) * parallaxPlane.fSurface;
     float3 planeNormal = normalize(lerp(origin, normal, parallaxPlane.fSurface));
     float2 axis = normalize(cross(planeNormal, float3(0, 1, 0)).xz);
-    float3 center = origin + (origin - input.viewPosition) * parallaxPlane.fSurface;
     float facing = dot(planeNormal, view);
     float distance = dot(center, planeNormal) / min(-0.001, facing);
     float3 hit = view * distance - center;
-    float2 uv = float2(dot(hit.xz, axis), hit.y) * parallaxPlane.fSizeFactor;
-    uv += float2(input.planeOrigin.w, frac(cb_fTime * parallaxPlane.fScrollSpeed));
-    float3 layer = tParallaxPlane.Sample(LinearWrapWrap, uv).rgb * (facing * facing);
-#if SM_THICKNESS
-    float surfaceFacing = dot(view.zxy, normal.zxy);
-#else
+
     float surfaceFacing = dot(view, normal);
-#endif
-    return layer * ((surfaceFacing * surfaceFacing) * pow(1.0 - thickness, 5.0));
+    float visibility = surfaceFacing * surfaceFacing;
+    float2 uv;
+    uv.x = dot(hit.xz, axis) * parallaxPlane.fSizeFactor + input.planeOrigin.w;
+    uv.y = hit.y * parallaxPlane.fSizeFactor + frac(cb_fTime * parallaxPlane.fScrollSpeed);
+    float3 layer = tParallaxPlane.Sample(LinearWrapWrap, uv).rgb * (facing * facing);
+    return layer * (visibility * pow(1.0 - thickness, 5.0));
 }
 #endif
 
@@ -87,11 +96,7 @@ float4 ReadDiffuse(MaterialVaryings input, float3 normal, float3 view)
 {
 #if PS_FBDRF_DIF
     float light = dot(normal, cb_vDirectionalLightDirectionView) * -0.5 + 0.5;
-#if SM_THICKNESS
-    float facing = dot(view.zxy, normal.zxy);
-#else
     float facing = dot(normal, view);
-#endif
     float2 uv = float2(light, facing);
     return SampleDiffuse(input, clamp(uv, 0.01, 0.99));
 #elif SM_FLOW && !PS_DIF_UV1
@@ -153,9 +158,9 @@ float4 ApplyLightCap(MaterialVaryings input, float2 capUv, float4 color)
 #if PS_LIGHT_CAP_MASKED && !PS_GLOW_NEAR_FADE
     return lerp(float4(color.rgb, 0), cap, cap.a * color.a);
 #elif PS_GLOW_NEAR_FADE
+    float glow = lerp(color.a, cap.a, cap.a);
     float distanceFade = saturate((2.0 - input.viewPosition.z) / 12.0);
     float fade = lerp(distanceFade, 1.0, cb_fTodFactor);
-    float glow = lerp(color.a, cap.a, cap.a);
     return float4(color.rgb, max(color.a, glow * fade) * fade);
 #else
     return lerp(color, cap, cap.a);
@@ -187,6 +192,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #endif
 #elif PS_AGS_TEX
     float4 ags = tAgs.SampleBias(LinearWrapWrap, input.uv.xy, cb_fMipBias);
+    float albedoGain = 1.0 + ags.r;
     surface.specular = ags.b;
     surface.gloss = ags.g;
     surface.glow = ags.a * MaterialTint(input).a;
@@ -206,13 +212,13 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     float2 capUv = MaterialCapUv(surface.normal, view);
 #endif
 #if SM_THICKNESS
-    float2 transmission = TranslucentUv(input, surface.normal, view);
-    surface.thickness = transmission.y;
+    surface.thickness = TranslucentThickness(input, surface.normal, view);
 #endif
 #if PS_NO_DIF_TEX
     float4 diffuse = 0.0;
 #elif PS_TRANSLUCENT_MAP_DIF && !PS_FBDRF_DIF
-    float4 diffuse = tDif.Sample(LinearClampClamp, transmission);
+    float4 diffuse = tDif.Sample(LinearClampClamp,
+        TranslucentUv(surface.normal, view, surface.thickness));
 #elif PS_MAT_CAP_DIF && !PS_FBDRF_DIF
     float4 diffuse = SampleDiffuse(input, capUv);
 #else
@@ -226,7 +232,8 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #endif
 #endif
 #if PS_TRANSLUCENT_MAP_ADD
-    diffuse += tTranslucentMap.Sample(LinearClampClamp, transmission);
+    diffuse += tTranslucentMap.Sample(LinearClampClamp,
+        TranslucentUv(surface.normal, view, surface.thickness));
 #endif
 #if PS_PAINT_GRADIENT_MAP
     diffuse.rgb = UnpackPaint(input.accentColor).rgb;
@@ -253,7 +260,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
 #endif
 #endif
 #if PS_AGS_TEX
-    surface.albedo *= 1.0 + ags.r;
+    surface.albedo *= albedoGain;
 #endif
 #if PS_AO_TEX && !(PS_NO_COLOR_BLEND && PS_NO_DIF_TEX)
     surface.albedo *= tAo.SampleBias(LinearWrapWrap, input.detailUv, cb_fMipBias).r;

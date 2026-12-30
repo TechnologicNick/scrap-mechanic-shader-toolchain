@@ -57,7 +57,14 @@ float4 commonPS(MaterialVaryings input) : SV_Target0
     if (vPass.x == 0)
         return float4(surface.albedo, alpha);
     else if (vPass.x == 1)
+    {
+#if PS_ASG_TEX || PS_AGS_TEX || SM_CAP_UV
         return float4(surface.normal, alpha);
+#else
+        // Only this pass needs a normal for portraits without probes or matcaps.
+        return float4(MaterialNormal(input), alpha);
+#endif
+    }
     return float4(ShadePortrait(surface, view), alpha);
 }
 #elif PS_PERM_PREVIEW

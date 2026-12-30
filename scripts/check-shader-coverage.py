@@ -74,7 +74,7 @@ CHARACTER_PROBES = [
     ("skinned pose", "SM_SHADER_504CC0271B230977",
      "float blend = cb_vInstancePoseWeights.x;", "float blend = 0.0;"),
     ("icon diffuse", ICON, "return float4(surface.albedo, alpha);", "return 0.0;"),
-    ("icon normal", ICON, "return float4(surface.normal, alpha);", "return 0.0;"),
+    ("icon normal", ICON, "return float4(MaterialNormal(input), alpha);", "return 0.0;"),
     ("icon lighting", ICON, "return float4(ShadePortrait(surface), alpha);", "return 0.0;"),
     ("skin profile tag", "SM_SHADER_3934BE01075C47B9",
      "EncodeMaterialTag(MODEL_SKIN, profile)", "EncodeMaterialTag(MODEL_SKIN, profile ^ 1u)"),
@@ -88,6 +88,12 @@ CHARACTER_PROBES = [
 
 TERRAIN_WATER = "SM_SHADER_3DD78D9327193683"
 ASSET_PROBES = [
+    ("translucent incidence", "SM_SHADER_63D6F0AFB425FACE",
+     "float2(abs(dot(view, normal)), thickness)", "float2(0.0, thickness)"),
+    ("translucent thickness", "SM_SHADER_C2B12351421371D6",
+     "1.0 - saturate((separation + push) * translucent.fThicknessFactor)", "0.5"),
+    ("parallax visibility", "SM_SHADER_85B6BB993DFF32EC",
+     "visibility * pow(1.0 - thickness, 5.0)", "1.0"),
     ("blended material coverage", "SM_SHADER_E4198C9D2773D0D4",
      "float4(response, 0.0, surface.coverage)", "float4(response, 0.0, 0.0)"),
     ("water vertex height", "SM_SHADER_3A7DEE0A2AC1C99F",

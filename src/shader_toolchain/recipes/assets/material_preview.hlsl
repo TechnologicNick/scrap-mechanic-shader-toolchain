@@ -36,7 +36,7 @@ float3 PreviewGlass(MaterialSurface surface, float3 position, float3 view)
     GlassResponse glass = PrepareGlassResponse(surface);
     MaterialLighting sun = GlassSun(surface, eye, glass, PreviewLight(), 1.0, 1.0);
     float response = saturate(sun.transmitted) * cb_glass.fResponsiveGlowRange + cb_glass.fResponsiveGlowBase;
-    float3 illumination = lerp(sun.strongest, 1.0, response * surface.glow);
+    float3 illumination = lerp(sun.strongest, 1.0, surface.glow * response);
     float highlight = sun.highlight + GlassFresnel(surface, view);
     float3 color = surface.albedo * illumination + illumination * highlight;
     return surface.gloss * 0.12 + color;
@@ -51,7 +51,7 @@ float3 PreviewSolid(MaterialSurface surface, float3 view)
     float3 highlight = 0.0;
 #if PS_SHADER_QUALITY_LOW
     float visibility = min(1.0, angle);
-    highlight = illumination * SurfaceHighlight(surface, view, light, visibility);
+    highlight = SurfaceHighlight(surface, view, light, visibility) * illumination;
 #endif
     float3 reflection = 0.0;
 #if PS_ASG_TEX
