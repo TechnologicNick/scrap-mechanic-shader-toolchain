@@ -40,6 +40,34 @@ def test_depth_coverage_uses_only_asg_on_second_uv_set() -> None:
     assert "UV1.x" in discard and "UV0" not in discard
 
 
+def test_dissolve_averages_surviving_taps_and_returns_zero_for_an_empty_mask() -> None:
+    declarations = """
+struct Dissolve { float3 vScrollSpeed; float fScale, fLoopSpeed, fLoopLength, fLoopOffset, fLength; };
+cbuffer Frame : register(b1) { float cb_fTime; Dissolve cb_dissolve; }
+Texture2D<float> tCutoff : register(t0);
+SamplerState LinearWrapWrap : register(s2);
+"""
+    source = declarations + asset("material_varyings.hlsl") + asset("material_coverage.hlsl")
+    source += "\nfloat main(MaterialVaryings input) : SV_Target { return DissolveSample(input); }\n"
+    flags = ["PIXEL_SHADER", "TRANSFER_CUTOFF", "TRANSFER_UV0", "TRANSFER_UV1", "PS_DISSOLVE_UV1"]
+    compiler = D3DCompiler()
+    body = specialize_features(source, {"test": flags})["test"]
+    code = compiler.compile(body, "main", "ps_5_0")
+    graph = ValueGraph()
+    trace = graph.trace(compiler.to_assembly(code, hex_literals=True).decode())
+    nodes = graph.values
+    result = nodes[trace.outputs["SV_TARGET0.x"]]
+    assert result.operation == "movc"
+    empty, fallback, average = result.operands
+    assert nodes[fallback].operation == "0x00000000"
+    assert nodes[average].operation == "div"
+    total, count = nodes[average].operands
+    assert nodes[empty].operation == "eq" and set(nodes[empty].operands) == {count, fallback}
+    assert nodes[total].operation == nodes[count].operation == "dp4"
+    assert "gather4:t0" in graph.format(total, 5)
+    assert "UV1.x" in graph.format(count, 12)
+
+
 @pytest.mark.parametrize(("signature", "kind", "widths"), [
     ("void main() { discard; }", "depth", [1]),
     ("float main() : SV_Depth { return 0.5; }", "depth", [1]),

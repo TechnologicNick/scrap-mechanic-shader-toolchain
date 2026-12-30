@@ -98,7 +98,7 @@ float DissolveSample(MaterialVaryings input)
     float threshold = max(pairMax.x, pairMax.y) - 0.125;
     float4 keep = float4(taps > threshold);
     float count = dot(keep, 1.0);
-    return count != 0.0 ? dot(keep * taps, 1.0) / count : 0.0;
+    return bool(count) ? dot(keep * taps, 1.0) / count : 0.0;
 #endif
 }
 
