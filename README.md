@@ -5,8 +5,11 @@ This Windows tool reconstructs Scrap Mechanic 1.0.x `shaders.sbc` files as
 The project cache has 4,213 programs. The separately tested installed release
 has 4,232. Each retains its own original DXBC, flags and job mappings.
 
-The tool can also **recompile and prove** each lift against its original DXBC.
-Browse the HLSL, binary differences and SSA proofs in a local HTML library.
+Fresh HLSL builds of both releases match **every program, every packed
+DXBC and the complete compressed cache**. Run `build --byte-exact` to
+enforce all three checks. The local HTML library shows source, bytes and
+evidence. For edits that change instructions, the tool can also prove
+equivalence using SSA.
 The [source walkthrough](docs/READING-THE-SHADERS.md) follows a painted
 part, glass and the two indirect lighting passes through their shared code.
 See the [validation guide](docs/TRANSLATION-VALIDATION.md) for proof scope,
@@ -16,6 +19,7 @@ can be recovered. The cache contains optimized bytecode. HLSL names and
 structure absent from reflection are reconstructed.
 
 For a fast edit loop, run `uv run sm-shaders check main_part --quick`.
+Add `--program-exact` to catch any return to symbolic comparisons.
 See [Faster shader iteration](docs/ITERATION.md) for the local cache, live
 DXBC previews, tracked recipe edits and fresh release checks.
 
@@ -117,10 +121,11 @@ Start-Process .\build\library\index.html
 ```
 
 Open **Proof summary** to filter by module, result, stage or arithmetic rule.
-Choose **Code changes** to see why a proved shader differs from its original.
-Open `#F58063BE2BA112C2/diff/layout/cases` for a worked example with the
-two face comparisons in `main_slant`. If a build needs operand symmetries,
-**Operand swaps** links each affected HLSL line to its proof equations.
+Try `#F58063BE2BA112C2/diff` for the two face tests in `main_slant`.
+In a [cache-bound library](docs/TRANSLATION-VALIDATION.md#inspect-the-actual-packed-bytes),
+open `#summary/packed` to see the full DXBC matches. If an edit needs
+symbolic proof, **Code changes** explains the differences and **Operand
+swaps** links any arithmetic assumptions to their proof equations.
 **DXBC diff** shows original and recompiled instructions, exact literal bits,
 token words, SSA expressions, reflection and bytes. Choose **Named operands**
 to see which inputs, outputs, resources and constant-buffer fields occupy
@@ -128,11 +133,14 @@ the registers. Use **Find** to search those names. **Trace SSA** follows
 matching operands through both programs. Click an **L** number to
 inspect the HLSL line and register names reported by FXC. In the source
 view, select a line number and **DXBC** to find its instructions.
-Click the result for evidence downloads. **Check proof locally** decodes
-both binaries again in the browser,
-matches the formula to their behavior and checks the proof with the selected
-arithmetic rules. Run `node src/shader_toolchain/reader/check-library.js build/library`
-to check a whole export without FXC. You can limit the export with
+Click the result for evidence downloads. **Compare bytes locally** checks
+exact matches in the browser. For symbolic proofs, **Check proof locally**
+decodes both binaries, matches the formula to their behavior and checks
+the proof with the selected arithmetic rules.
+Run `node src/shader_toolchain/reader/check-library.js build/library`
+to check a whole export without FXC. For a cache-bound viewer, append
+`--byte-exact --corpus output --require-all` to require matching program
+and packed DXBC bytes for every shader. You can limit the export with
 `-m main_part` or `--stage pixel`.
 
 For a stable **standings page**, run this once after exporting the viewer.
@@ -146,7 +154,9 @@ Start-Process .\build\standings\index.html
 
 The page reads the selected viewer's catalog each time you open it. Its
 links are relative when the directories share a drive. After replacing a
-viewer at the same path, reload the page to see the new results. Bookmark
+viewer at the same path, reload the page to see the new results. For a
+cache-bound library, use `build/standings/index.html#view=packed` to start
+on the extracted DXBC comparisons. Bookmark
 `build/standings/index.html#q=main_part&stage=pixel` for a specific selection.
 The page shows the exported results without rerunning the proof checker.
 

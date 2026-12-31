@@ -96,15 +96,20 @@ For example, the decoded depth is `encoded * encoded * 499.9 + 0.1`.
 Changing the range changes which surfaces pass the filter. The coverage
 tests exercise this exact edit.
 
-## Inspect a difference
+## Inspect a match
 
-| Shader ID | What to open in **DXBC diff** |
+Each of the following shaders now reproduces the original instruction
+bytes. Open the shader's **DXBC diff**, then click a line number in
+the FXC column to jump to the corresponding HLSL.
+
+| Shader ID | What to look for |
 | --- | --- |
-| `9DDDCDCF5761B059` | **Evidence** to compare the painted shader's bytes |
-| `03E1ED1BD34697B5` | **Register changes** to follow a texture result through different temporary lanes |
-| `17ADC700D0659794` | **Show writer** to see why an extra copy to the same component is harmless |
-| `150263A38D6A98F1` | **Register changes** to follow an independent particle output write |
-| `F58063BE2BA112C2` | **Show cases** for the two face tests in the slant shader |
+| `9DDDCDCF5761B059` | Compare the painted shader's bytes under **Evidence**. |
+| `03E1ED1BD34697B5` | Follow the sampled ASG components through the dissolve test into `PrepareGlassResponse`. |
+| `17ADC700D0659794` | Trace the placement translation through the unoptimized part vertex transform. |
+| `150263A38D6A98F1` | Find the Z write to `o6` before the billboard axes are adjusted in `OrientParticleLight`. |
+| `F58063BE2BA112C2` | Look for the two face masks in `SlantUv` and the direct stretch multiply. |
+| `6572AB2328561F6E` | In a cache-bound viewer, open **Packing changes** to see empty signatures added to the FSR shader. |
 
 The [validation guide](TRANSLATION-VALIDATION.md) explains how the
 ordered SSA checks work. See the [coverage report](SEMANTIC-COVERAGE.md)

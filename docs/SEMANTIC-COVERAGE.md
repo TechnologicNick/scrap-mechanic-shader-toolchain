@@ -21,72 +21,66 @@ binary chunks agree. Use each release's own manifest and job table.
 
 ## Validation results
 
-Both builds recompiled every entry point with **zero bytecode fallbacks**.
-The shared modules and standalone sources are two presentations of the
-same shaders. The test compiles both and compares the resulting FXC bytes.
-Every count below is a unique program in its own cache.
+**All 80 modules reproduce their original program bytes and all packed
+DXBC bytes in both caches.** Every variant was recompiled from HLSL. No
+shader needed a bytecode fallback, operand rewrite or symbolic equivalence
+proof. The shared modules and standalone sources produced the same FXC
+output for every key.
 
-| Corpus | Identical DXBC | Identical program only | Ordered proof | Conditional proof | Identical DXBC after packing |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Project | 4,051 | 2 | 160 | 0 | 4,053 |
-| Installed release | 0 | 4,072 | 160 | 0 | 4,072 |
+| Corpus | Raw DXBC identical | Program identical with different container | Needs SSA | Packed DXBC identical |
+| --- | ---: | ---: | ---: | ---: |
+| Project | 4,211 | 2 | 0 | 4,213 / 4,213 |
+| Installed release | 0 | 4,232 | 0 | 4,232 / 4,232 |
 
-The first four result columns partition the raw FXC output. The last
-column compares decompressed DXBC from the rebuilt cache to the original
-slot. The installed release orders its DXBC chunks differently from FXC.
-Packing restores that order. In both corpora it also adds empty legacy
-input and output signature chunks to two minimum-precision FSR shaders.
-All 135 compute programs match the original instructions, and all 135
-packed compute shaders are byte-identical.
+Raw identity includes the full DXBC header, directory and chunks. All
+4,196 common keys produced the same raw FXC bytes in both releases. The
+installed cache stores the chunks in the opposite order from FXC. In both
+releases, packing adds empty legacy input and output signatures to two
+minimum-precision FSR shaders, `6572AB2328561F6E` and `CCB50F1969826607`.
+The last column compares the actual bytes extracted from each rebuilt slot
+to its retained original. All three builds agreed, using the shared source,
+the specialized source with `--ordered-only`, and the standalone library
+with `--restore-order`. The latter performed zero edits.
 
-**The readable HLSL passes directly through FXC.** For each cache we built
-three times using ordinary recompilation, `--ordered-only` and
-`--restore-order`. All three produced identical SBC files. There were no
-operand swaps, split instructions or replacements with game bytecode. The
-4,196 shared keys produced identical compiler output in both corpora.
+The entire compressed **shaders.sbc** also matches for both releases.
+The installed build matched the 2,155,837-byte game file directly. The
+original project file was unavailable, so we checked the 2,133,471-byte
+build against the SHA-256 recorded at extraction. Repacking the retained
+project DXBC, job table, resource IDs and descriptors independently gave
+the same hash. Both paths use [raw LZ4 at HC level 9](SHADERS-SBC-FORMAT.md#cache-serialization).
 
-| Project module | Programs | Packed DXBC exact | Ordered proofs | Obligations | Loops |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `main_part` vertex | 891 | 865 | 26 | 446 | 0 |
-| `main_part` pixel | 921 | 817 | 104 | 7,750 | 224 |
-| `main_particles` | 258 | 242 | 16 | 2,200 | 96 |
-| `main_slant` | 48 | 34 | 14 | 306 | 0 |
-| `main_asset` | 447 | 447 | 0 | 0 | 0 |
-| `main_character` | 177 | 177 | 0 | 0 | 0 |
-| `main_light` | 296 | 296 | 0 | 0 | 0 |
-| `indirect_light` | 375 | 375 | 0 | 0 | 0 |
-| `indirect_cascade_upscale` | 163 | 163 | 0 | 0 | 0 |
-| Remaining 72 modules | 637 | 637 | 0 | 0 | 0 |
-| **Project total** | **4,213** | **4,053** | **160** | **10,702** | **320** |
+We also reconstructed both caches in empty directories and independently
+refreshed all 80 modules in the existing corpora. All 4,590 project files
+and 4,609 installed files matched byte for byte, including the manifests.
+Every `semantic_proof` now records the same raw FXC hash and verdict as
+the corresponding library entry.
 
-In each corpus, 77 of 80 modules match every packed byte for every shader.
-The installed release adds a net ten exact `main_part` vertex programs and
-nine exact `main_asset` programs. The same 160 shaders need symbolic proofs.
-In the viewer, **Proof summary → Code changes** separates them into four
-groups. The [register comparisons](TRANSLATION-VALIDATION.md#understand-register-changes)
-can be reproduced from the two binaries.
+### The last 160 differences
 
-| Count | Where | Difference | Example in the viewer |
+At revision `d914888`, the same 160 programs in each cache required
+ordered SSA comparisons. Z3 and cvc5 checked 10,702 obligations including
+320 loops per cache. Four changes in shared HLSL now make FXC emit the
+original instruction streams. The other compiler outputs are unchanged.
+Replaying the old evidence and the new evidence against the same original
+shaders confirmed all 160 transitions. The offline byte checker rejected
+exactly these 160 keys in each previous library.
+
+The [incremental checker](ITERATION.md#working-on-a-shader) also caught
+all 160 cached SSA results in each release with `--program-exact`. After
+updating the shared files, `--quick 1` retried every failing key. All
+160 passed and the next run sampled one variant per affected module.
+
+| Variants | Shader | What changed in HLSL | Example key |
 | ---: | --- | --- | --- |
-| 104 | `main_part` pixel | Different texture result lanes and corresponding uses | `#03E1ED1BD34697B5/diff/layout` |
-| 26 | `main_part` vertex | One extra scalar copy to the same register component | `#17ADC700D0659794/diff/layout` |
-| 16 | `main_particles` vertex | One MOV crosses six independent instructions | `#150263A38D6A98F1/diff/layout` |
-| 14 | `main_slant` vertex | Equivalent UV calculations and different selection masks | `#F58063BE2BA112C2/diff/layout/cases` |
+| 104 | `main_part` pixel | Keep gloss, glow and specular in ASG sample order and double the specular–gloss product. This preserves the temporary lanes across dissolve. | `03E1ED1BD34697B5` |
+| 26 | `main_part` vertex | Read the placement origin under `/Od` even without a plane varying. FXC reuses the last translation component and drops the self-copy. | `17ADC700D0659794` |
+| 16 | `main_particles` vertex | Separate light orientation and tangent writes under the same lighting condition. FXC merges the branches and writes Z first. | `150263A38D6A98F1` |
+| 14 | `main_slant` vertex | Write diagonal UV components in output order and test the four axis faces independently. | `F58063BE2BA112C2` |
 
-For each corpus, Z3 and cvc5 checked all 10,702 obligations, including
-induction over 320 loops. The proof compares observable results for all
-inputs under the [validation model](TRANSLATION-VALIDATION.md). Both
-programs share deterministic operations on the same ordered operands.
-No comparison requires floating-point commutativity. Each changed shader
-has a replayable query. The code-change descriptions explain the proof
-and play no role in accepting it.
-
-For the project reference, the original compressed file was unavailable.
-The cache-level check uses a repack of the retained original bytes with
-SHA-256 `c58bdecb5f34656e80fd71c7992d239d59fe96bbd1003ad52ea67e923c0d597e`.
-Its job and resource tables, descriptors and every extracted shader matched
-the retained project. The installed release was checked against its actual
-cache file.
+Open `#summary/packed` in a cache-bound viewer to inspect all packed results,
+or append `/diff` to an example key in the URL fragment. The historical
+[register comparisons](TRANSLATION-VALIDATION.md#understand-register-changes)
+explain how the earlier differences were proved harmless.
 
 ## Reading the lifts
 
@@ -131,13 +125,14 @@ uv run sm-shaders export output build\lighting --viewer --fp32 -m indirect_light
 ## Reproduce the checks
 
 Set `$original` to the source cache used to create `output`. Use new paths
-for outputs and reports. The full cross-check recompiles every variant
-and runs both solvers on every differing executable. Use `--ordered-only`
-to require success without arithmetic swap assumptions.
+for outputs and reports. The first build requires byte identity through
+compression. The proof and replay commands independently recompile HLSL
+and bind each shader to its cache slot.
 
 ```powershell
 uv run sm-shaders verify output
-uv run sm-shaders build output build\semantic.sbc --ordered-only --jobs 8
+uv run sm-shaders check main_part main_slant main_particles --program-exact
+uv run sm-shaders build output build\semantic.sbc --shared output\semantic --byte-exact --jobs 8
 uv run --extra cvc5 sm-shaders prove output --require-all --ordered-only --cvc5 `
   --original-cache $original --rebuilt-cache build\semantic.sbc `
   --evidence build\proofs --proof-tree --timeout-ms 12000 -j 8
@@ -146,9 +141,10 @@ uv run --extra cvc5 sm-shaders replay build\proofs --corpus output --require-all
   --report build\proof-replay.json --timeout-ms 12000 -j 8
 ```
 
-The evidence includes FXC input and both binary files for each key. The 160
-symbolic comparisons also have `query.smt2` and `z3.proof`. Replay checks
-the stored file hashes and proves the regenerated queries again.
+The evidence includes FXC input and both binary files for each key.
+For an edit that changes the program, `--ordered-only` allows an SSA proof
+without arithmetic swap assumptions. In that case the proof directory
+also contains `query.smt2` and `z3.proof`. Exact programs need neither.
 
 To compare the optional order restoration backend as well, run the following
 after the raw build.
@@ -159,17 +155,17 @@ uv run sm-shaders build output build\ordered.sbc --restore-order --jobs 8
 uv run --extra cvc5 sm-shaders export output build\checked --viewer --verify-shared `
   --cvc5 --fp32 --restore-order --require-all --original-cache $original `
   --rebuilt-cache build\semantic.sbc --restored-cache build\ordered.sbc -j 8
-node src/shader_toolchain/reader/check-library.js build/checked --ordered-only --corpus output --require-all --shared output/semantic
+node src/shader_toolchain/reader/check-library.js build/checked --byte-exact --corpus output --require-all --shared output/semantic
 node src/shader_toolchain/reader/check-library.js build/checked --restored --corpus output --require-all --shared output/semantic
 uv run --extra cvc5 sm-shaders replay build\checked --corpus output --require-all --cvc5 `
   --original-cache $original --rebuilt-cache build\semantic.sbc --restored-cache build\ordered.sbc `
   --timeout-ms 12000 -j 8 --report build\replay.json
 ```
 
-Open `build/checked/index.html#summary` in a browser. Select a count in
-**Proof summary** to inspect the corresponding shaders. The report has
-the same breakdown in `summary.by_module` and lists the four kinds of
-code changes in `summary.layouts`.
+Open `build/checked/index.html#summary/packed` in a browser. Select a count
+to inspect the corresponding shaders. The report groups the same results
+by module in `summary.by_module`. In a byte-identical build,
+`summary.layouts` is empty.
 
 To try a maintained recipe change, refresh its module and any consumers of
 shared headers. This command checks for local semantic edits first.
@@ -177,6 +173,18 @@ shared headers. This command checks for local semantic edits first.
 ```powershell
 uv run python scripts\apply-semantic-module.py output main_part
 uv run sm-shaders prove output -m main_part --ordered-only
+```
+
+For a corpus created by an older revision, refresh every module to populate
+missing `semantic_proof` fields and update validation fingerprints. Selecting
+one module leaves unrelated entries at their previous revision. A fresh
+`reconstruct` also validates the full set.
+
+```powershell
+$manifest = Get-Content -Raw output\manifest.json | ConvertFrom-Json
+$modules = $manifest.summary.semantic_recipes.name
+uv run python scripts\apply-semantic-module.py output @modules
+uv run sm-shaders verify output
 ```
 
 ## Exercise the fixtures
@@ -196,9 +204,13 @@ do not contribute extra observations.
 We used seed `0x534D5F5348415245`, 4,099 vertices per vertex shader and
 1,024 cases per pixel or compute shader. The native harness first ran the
 original against itself. We matched both tested hashes to the original
-and verified compiler output in the cache build. These checks cover
-specific inputs and pipeline settings. The SSA proofs cover the stated
-model for all inputs.
+and verified compiler output in the cache build. For each sampler setting
+and device we reran 1,253 variants per release, including all 160 former
+SSA comparisons. The other 2,960 project variants and 2,979 installed
+variants reused measurements only when source, original shader, compiler
+settings, driver selection, fixture, seed and harness agreed. These
+results cover specific inputs and pipeline settings. Program byte identity
+holds independently of those inputs.
 
 We made 508 deliberate edits across the 80 project modules. Each changed
 at least one output on WARP. Across all edits, 1,287,951 words differed
@@ -218,6 +230,13 @@ their observed differences. For all 393 countermodels we saved a
 to the abstract operations and inputs. Z3 and cvc5 both confirmed that each
 assignment satisfies its difference query. All 138 queries with bit-field
 operations used exact word semantics.
+
+The installed release has two additional vertex tests. Removing inverted
+occlusion changed 64 words and zeroing the third asset pose weight changed
+960. Across all 510 edits, WARP reported 1,288,975 differing words. The
+checker found 394 countermodels, 95 interface changes and 21 unsupported
+comparisons. Each of the 508 common tests produced the same edited FXC
+output and changed the same number of words in both releases.
 
 For example, changing `AO_DEPTH_RANGE` from `499.9` to `49.9` in the cascade
 upscaler `AEDE88DF42CB8FB5` changed 1,494 words. Changing the slant stretch

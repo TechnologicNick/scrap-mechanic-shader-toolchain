@@ -15,7 +15,7 @@ keys from the [project corpus](SEMANTIC-COVERAGE.md). Output paths must be new.
 # Painted part, pixel stage. Compare exact compiler bytes first.
 uv run sm-shaders prove output --selector 9DDDCDCF5761B059
 
-# A material with loops. Save the proof inputs and Z3 refutation.
+# Save compiler input and DXBC. A symbolic comparison also saves a Z3 refutation.
 uv run --extra cvc5 sm-shaders prove output --selector 06C6FC798EB3F361 `
   --evidence build\material-proof --proof-tree --fp32 --cvc5
 
@@ -61,6 +61,22 @@ The `chunks_exact` field separately compares named chunk contents independent
 of packaging. Rounded Microsoft assembly text is useful for reading. A literal
 can change by one bit with no visible change in decimal text.
 
+### Require byte identity for publication
+
+While editing, use `check main_part --program-exact` for fast feedback.
+It requires the original program and interface on the selected variants.
+The [incremental check](ITERATION.md#working-on-a-shader) can reuse
+results and does not pack a cache.
+
+`build --byte-exact` compiles every entry, checks the program bytes and
+runtime interface, packs a new cache, extracts every shader and compares
+the complete DXBC to its original. It also checks the compressed SBC
+SHA-256 against the input manifest. No fallback or order restoration
+is allowed. Both [reference releases](SEMANTIC-COVERAGE.md) pass this
+check. Raw containers may differ in their chunk order and empty signatures.
+The build report counts exact raw programs, raw containers and extracted
+containers separately and records both file hashes.
+
 ### Require ordered proofs for publication
 
 `build --ordered-only` recompiles every entry, refuses DXBC fallback and
@@ -87,15 +103,16 @@ Start-Process .\build\library\index.html
    Filter by stage or arithmetic rule, then click a count to see that set
    of shaders. **Open filtered view** gives you a bookmarkable link. A full
    module name matches exactly, so `#summary?q=main_part&stage=pixel` excludes
-   `main_particles`. Use **Code changes** to see why instructions differ
-   in the [current builds](SEMANTIC-COVERAGE.md). **Operand swaps** only
+   `main_particles`. In a cache-bound export, open `#summary/packed` for
+   extracted DXBC. **Code changes** describes symbolic comparisons when
+   instructions differ. **Operand swaps** only
    becomes available if the library contains conditional proofs. There you
    can click the HLSL text to inspect a premise, or the variant count to
    list every example.
 2. **DXBC diff** compares original and rebuilt programs for the active shader.
    **Compare** in the header holds a different HLSL variant for comparison.
    Try `#6499CBF6AC5FDE82/diff` for an identical indirect-light program or
-   `#03E1ED1BD34697B5/diff/layout` to see temporary register differences.
+   `#03E1ED1BD34697B5/diff` for glass with a dissolve test.
 3. Switch between instructions, hex literals, token words, reflection and
    individual chunks or the complete binary. **F7** and **Shift+F7** move
    between changes. **Ctrl+F** searches folded lines too. Search `@282` for
@@ -106,11 +123,11 @@ Start-Process .\build\library\index.html
    or ↗ to see the checks that depend on it. **Trace SSA** starts from an
    output, event, loop invariant or symmetry equation. The graphical alignment
    and expression IDs are navigation aids. The solver receives the complete
-   ordered definitions in the SMT file. To follow the frame texture
-   sample, open `#06C6FC798EB3F361/diff`, click **Trace SSA**, choose
+   ordered definitions in the SMT file. A program whose executable bytes
+   already match needs no SSA trace. In the earlier `d914888` export, open
+   `#06C6FC798EB3F361/diff`, click **Trace SSA**, choose
    `output SV_TARGET0.w` and follow the second operand of `max`. Both
-   sides sample `tFrame` using `LinearMirrorMirror`. A program whose
-   executable bytes already match needs no SSA trace.
+   sides sample `tFrame` using `LinearMirrorMirror`.
    With **Link operands** on, click a value on either side to follow the
    matching operand through both definitions. A green source line shows
    where FXC located the rebuilt instruction. Matching uses the saved
@@ -143,9 +160,12 @@ Start-Process .\build\library\index.html
 
 ### Understand register changes
 
-Open **Proof summary → Code changes** or `#summary/layout`. Each row
-counts raw FXC programs that differ from the original and have an ordered
-SSA proof. The counts split those proofs into disjoint groups.
+The following examples use the **earlier export from revision
+`d914888`**. Open **Proof summary → Code changes** or `#summary/layout`
+in that viewer. Each row counts raw FXC programs that differ from the
+original and have an ordered SSA proof. The counts split those proofs
+into disjoint groups. [All four differences now compile away](SEMANTIC-COVERAGE.md#the-last-160-differences).
+For the current library use `/diff` to see the identical instructions.
 
 * **Temporary lanes** shows where FXC used a different component of the
   same register. Try `#03E1ED1BD34697B5/diff/layout` and follow the texture
@@ -832,11 +852,12 @@ and rederives the plan without trusting a supplied list of edits.
 Use the same original cache used to reconstruct `output`. The optional
 `--original-cache` and `--rebuilt-cache` checks include the job and resource
 tables, shader descriptors, bundle indices, original program bytes and the
-actual contents after BSCD compression. A fresh build with `--recompile-all`
-avoids confusing bytecode reuse with successful lifting.
+actual contents after BSCD compression. A fresh build with `--byte-exact`
+also checks every unpacked DXBC and the final SBC file against the original.
+Use `--recompile-all` to investigate deliberately changed bytes instead.
 
 ```powershell
-uv run sm-shaders build output build\compiled.sbc --recompile-all --jobs 8
+uv run sm-shaders build output build\compiled.sbc --byte-exact --jobs 8
 uv run --extra cvc5 sm-shaders prove output --require-all --cvc5 --fp32 `
   --original-cache $original --rebuilt-cache build\compiled.sbc `
   --timeout-ms 12000 -j 8 --evidence build\proofs
@@ -869,7 +890,8 @@ and both rebuilt outputs before publishing the library.
 uv run --extra cvc5 sm-shaders export output build\cache-view --viewer --verify-shared `
   --cvc5 --fp32 --restore-order --require-all --original-cache $original `
   --rebuilt-cache build\compiled.sbc --restored-cache build\ordered.sbc -j 8
-node build/cache-view/_reader/check-library.js --restored build/cache-view
+node src/shader_toolchain/reader/check-library.js build/cache-view --byte-exact --corpus output --require-all
+node src/shader_toolchain/reader/check-library.js build/cache-view --restored
 ```
 
 In **Proof summary** or **DXBC diff**, **Packed FXC** and **Packed ordered**
@@ -880,6 +902,14 @@ program before and after compression. Try
 `SHEX`. The two sides have different signatures and identical instructions.
 **Evidence** shows the chunk order and fingerprints. **Packed** downloads
 the selected DXBC, including the actual container header.
+
+For an offline check, use a trusted copy of `check-library.js`.
+`--byte-exact` requires raw FXC program identity and a packed FXC capture
+whose complete bytes match the original. It rejects missing captures,
+symbolic comparisons and the `--restored` option. Add `--corpus DIR` and
+`--require-all` to check every original DXBC against an independent extraction.
+The portable checker reads the captured shaders. Use `build --byte-exact`
+to verify fresh compilation and the complete compressed file.
 
 The browser and Node independently check that every supplied chunk survived
 unchanged. They compare the extracted bytes to the original and allow only
