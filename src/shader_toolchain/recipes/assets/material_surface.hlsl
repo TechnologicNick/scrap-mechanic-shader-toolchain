@@ -133,9 +133,11 @@ struct MaterialResponse
 #if PS_MATERIAL_FOILAGED && PS_PERM_GBUFFER
     float occlusion;
 #endif
+    // Keep the ASG sample order after separating coverage. FXC uses the
+    // returned field order to pack channels live across the dissolve test.
     float gloss;
-    float specular;
     float glow;
+    float specular;
 };
 
 struct MaterialSurface

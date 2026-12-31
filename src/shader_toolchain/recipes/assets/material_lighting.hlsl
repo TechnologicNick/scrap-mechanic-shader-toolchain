@@ -48,7 +48,7 @@ GlassResponse PrepareGlassResponse(MaterialResponse material)
     GlassResponse response;
     float glossSquared = material.gloss * material.gloss;
     response.roughness = 1.0 - material.gloss;
-    response.scale = dot(material.specular.xx, material.gloss.xx);
+    response.scale = (material.specular * material.gloss) * 2.0;
     response.exponent = glossSquared * 750.0 + 35.0;
     return response;
 }

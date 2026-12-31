@@ -612,6 +612,47 @@ void main(MaterialVaryings input, out float4 material : SV_Target0, out float2 n
         assert verify_bytecodes(bad, rebuilt, ordered_only=True).record["status"] == "inconclusive"
 
 
+@pytest.mark.parametrize(("pass_name", "swizzle"), [("BEHIND", "ywxz"), ("SURFACE", "yxwz")])
+def test_glass_dissolve_keeps_asg_channels_in_the_original_lanes(pass_name: str, swizzle: str) -> None:
+    declarations = """
+struct Dissolve {
+    float3 vScrollSpeed;
+    float fScale, fLoopSpeed, fLoopLength, fLoopOffset, fLength, fRcpFade, fFadePower;
+    float4 vStartColor, vEndColor;
+};
+struct Glass { float fTransparencyFront, fTransparencyBack; };
+cbuffer Frame {
+    Glass cb_glass;
+    Dissolve cb_dissolve;
+    float cb_fTime, cb_fMipBias, cb_fDirectionalLightIntensity;
+    float cb_fTimeOfDay, cb_fDirectionalLightMapMul;
+    float3 cb_vDirectionalLightDirectionView;
+    float4 cb_vDirectionalShadowColor;
+    float2 cb_vRenderScale, cb_vUvLimit;
+};
+Texture2D tDif, tAsg, tNor, tLightColorMap, tFrame;
+Texture2D<float> tCutoff, tDepth;
+SamplerState LinearWrapWrap, LinearWrapClamp, PointClampClamp, LinearMirrorMirror;
+"""
+    flags = [
+        "PIXEL_SHADER", f"PS_PERM_TRANSPARANT_{pass_name}", "PS_GLASS", "PS_REFLECTION_OFF",
+        "PS_ALPHA_CUTOFF", "PS_DISSOLVE_UV0", "PS_ASG_TEX", "PS_NOR_TEX", "PS_FLIP_BACKFACE_NORMALS",
+        "TRANSFER_COLOR", "TRANSFER_CUTOFF", "TRANSFER_FOG_COLOR", "TRANSFER_NORMAL",
+        "TRANSFER_SCREEN_UV", "TRANSFER_TANGENTS", "TRANSFER_UV0", "TRANSFER_VIEW_POSITION",
+    ]
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
+    )
+    body = specialize_features(source, {"test": flags})["test"]
+    compiler = D3DCompiler()
+    shader = compiler.compile(body, "commonPS", "ps_5_0", release=True)
+    assembly = compiler.to_assembly(shader).decode()
+    # Coverage dies at the cutout. The specular channel survives until the highlight dot.
+    assert f"r0.xyzw, v2.xyxx, t1.{swizzle}," in assembly
+    lane = "xyzw"[swizzle.index("w")]
+    assert f"dp2 r0.{lane}, r0.{lane * 4}, r0.xxxx" in assembly
+
+
 @pytest.mark.parametrize("high_quality", [False, True])
 def test_opaque_glass_limits_transmission_by_shadow_visibility(high_quality: bool) -> None:
     source = """
