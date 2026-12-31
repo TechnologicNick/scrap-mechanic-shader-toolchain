@@ -60,8 +60,8 @@ MaterialVaryings mainVS(AssetVertex vertex)
     float3 restNormal = vertex.normal * 2.0 - 1.0;
 #if TRANSFER_TANGENTS
     // The tangent frame uses the rest mesh even when pose normals change.
-    float3 tangent = vertex.tangent.xyz * 2.0 - 1.0;
-    float3 bitangent = cross(restNormal, tangent) * (bool(vertex.tangent.w) ? 1.0 : -1.0);
+    float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
+    float3 bitangent = cross(restNormal, tangent) * TangentHandedness(vertex.tangent.w);
 #endif
     float3 normal = restNormal;
 

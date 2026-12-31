@@ -205,7 +205,7 @@ cbuffer CB_TRANSFORMS : register(b7) { float4x4 transformArray[1024]; }
 """
     source = declarations + "\n".join(
         asset(name + ".hlsl") for name in (
-            "material_varyings", "material_paint", "material_vertex", "main_block_vertex",
+            "material_varyings", "material_paint", "material_vertex", "material_tint", "main_block_vertex",
         )
     )
     flags = [
@@ -220,6 +220,18 @@ cbuffer CB_TRANSFORMS : register(b7) { float4x4 transformArray[1024]; }
     assert "COLORNORMALTILING0.x" in graph.format(trace.outputs["UV0.z"], 6)
     assert "POSITION0.w" in graph.format(trace.outputs["UV0.x"], 8)
     assert "COLORNORMALTILING" not in graph.format(trace.outputs["NORMAL0.x"], 10)
+
+    # Check every packed word. The block layer occupies the byte normally
+    # used for red, so all three color components move up by one byte.
+    rgb = "DecodeTint(vertex.paint).yzw"
+    assert rgb in body
+    reference = body.replace(rgb, "float3((vertex.paint >> uint3(8, 16, 24)) & 255u) / 255.0")
+    expected = compiler.compile(reference, "mainVS", "vs_5_0")
+    proof = verify_bytecodes(expected, code, ordered_only=True)
+    assert proof.record["status"] in {"proved", "program-exact", "dxbc-exact"}
+
+    swapped = compiler.compile(body.replace(rgb, "DecodeTint(vertex.paint).wzy"), "mainVS", "vs_5_0")
+    assert verify_bytecodes(expected, swapped, ordered_only=True).record["status"] == "inconclusive"
 
 
 def test_slant_tables_reconstruct_the_rounded_geometry_for_all_dimensions() -> None:

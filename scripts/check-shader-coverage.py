@@ -71,6 +71,8 @@ PART_PROBES = [
      "blend.local += (probe.rgb + 8.0) * contribution * valid;"),
     ("reflected view", "SM_SHADER_F4792FD6AD16BC9F",
      "float3 reflected = reflect(-view, normal);", "float3 reflected = reflect(view, normal);"),
+    ("planar UV projection", "SM_SHADER_CDBB325A749CEF2D",
+     "float2(dot(worldPosition, u), dot(worldPosition, v))", "float2(dot(worldPosition, v), dot(worldPosition, u))"),
     *[
         (f"glass cascade {layer}", GLASS,
          "float visibility = FilterCascade(coordinate, layer, cameraFade);",
@@ -95,6 +97,8 @@ CHARACTER_PROBES = [
      "frac(cb_fTime * 0.25)", "frac(cb_fTime * 0.5)"),
     ("skinned pose", "SM_SHADER_504CC0271B230977",
      "float blend = cb_vInstancePoseWeights.x;", "float blend = 0.0;"),
+    ("frame handedness", "SM_SHADER_504CC0271B230977",
+     "bool(signBit) ? 1.0 : -1.0", "bool(signBit) ? -1.0 : 1.0"),
     ("icon diffuse", ICON, "return float4(surface.albedo, alpha);", "return 0.0;"),
     ("icon normal", ICON, "return float4(MaterialNormal(input), alpha);", "return 0.0;"),
     ("icon lighting", ICON, "return float4(ShadePortrait(surface), alpha);", "return 0.0;"),
@@ -185,6 +189,8 @@ ASSET_PROBES = [
 ]
 
 BLOCK_PROBES = [
+    ("block tint channels", "SM_SHADER_51885BC943347864",
+     "DecodeTint(vertex.paint).yzw", "DecodeTint(vertex.paint).wzy"),
     ("block face", "SM_SHADER_E6300B9611D43052",
      "normals[face]", "normals[0]"),
     ("block corner", "SM_SHADER_E6300B9611D43052",

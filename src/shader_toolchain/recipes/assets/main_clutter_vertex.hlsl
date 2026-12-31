@@ -86,8 +86,8 @@ MaterialVaryings mainVS(ClutterVertex vertex)
 #else
     float3 normal = vertex.normal * 2.0 - 1.0;
 #if TRANSFER_TANGENTS
-    float3 tangent = vertex.tangent.xyz * 2.0 - 1.0;
-    float3 bitangent = cross(normal, tangent) * (bool(vertex.tangent.w) ? 1.0 : -1.0);
+    float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
+    float3 bitangent = cross(normal, tangent) * TangentHandedness(vertex.tangent.w);
 #endif
     normal.xy = mul(rotate, normal.xy);
 #if TRANSFER_TANGENTS

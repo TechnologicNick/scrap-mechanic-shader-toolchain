@@ -34,16 +34,16 @@ MaterialVaryings mainVS(CharacterVertex vertex)
     float4x4 modelView = mul(worldToView, placement);
     float3 position = vertex.position;
     float3 restNormal = mad(vertex.normal, 2.0, -1.0);
+#if TRANSFER_TANGENTS
+    // Morphing changes the normal but preserves the rest tangent frame.
+    float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
+    float3 bitangent = cross(restNormal, tangent) * TangentHandedness(vertex.tangent.w);
+#endif
     float3 normal = restNormal;
 #if VS_POSE_0_ANIM
     float blend = cb_vInstancePoseWeights.x;
     position += (vertex.posePosition - position) * blend;
     normal += (vertex.poseNormal * 2.0 - 1.0 - normal) * blend;
-#endif
-#if TRANSFER_TANGENTS
-    float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
-    float handedness = bool(vertex.tangent.w) ? 1.0 : -1.0;
-    float3 bitangent = cross(restNormal, tangent) * handedness;
 #endif
 #if VS_SKEL_ANIM
     position = SkinVertex(float4(position, 1.0), vertex.indices, vertex.weights);

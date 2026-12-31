@@ -1,5 +1,5 @@
-// Decals and billboards store red in the low byte and alpha in the high byte.
-// Material paint uses the opposite byte order.
+// Read bytes from low to high. Decals and billboards store RGBA in this
+// order, while blocks store an atlas layer followed by RGB.
 float4 DecodeTint(uint rgba)
 {
     float4 result;

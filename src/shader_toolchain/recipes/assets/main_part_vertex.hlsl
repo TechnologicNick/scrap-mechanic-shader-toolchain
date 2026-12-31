@@ -57,8 +57,10 @@ float2 PartUv(PartVertex vertex, float4x4 placement, float3 worldPosition, float
 {
 #if VS_UV0_PLANAR_WORLD_SPACE
     float3 worldNormal = mul((float3x3)placement, normal);
-    float slope = abs(worldNormal.z);
-    float3 axis = slope * float3(0, 1, 1) + float3(0, 0, -1);
+    // Tilt the reference axis away from vertical on horizontal surfaces.
+    const float3 down = float3(0, 0, -1);
+    float slope = abs(dot(worldNormal, down));
+    float3 axis = lerp(down, float3(0, 1, 0), slope);
     float3 u = normalize(cross(worldNormal, axis));
     float3 v = normalize(cross(worldNormal, u));
     return float2(dot(worldPosition, u), dot(worldPosition, v)) * cb_planarWorldSpace.vScale;
@@ -149,7 +151,7 @@ MaterialVaryings mainVS(PartVertex vertex)
 #if TRANSFER_TANGENTS
     // The tangent frame belongs to the rest mesh, before the normal morphs.
     float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
-    float3 bitangent = cross(restNormal, tangent) * (bool(vertex.tangent.w) ? 1.0 : -1.0);
+    float3 bitangent = cross(restNormal, tangent) * TangentHandedness(vertex.tangent.w);
 #endif
     float3 normal = restNormal;
 

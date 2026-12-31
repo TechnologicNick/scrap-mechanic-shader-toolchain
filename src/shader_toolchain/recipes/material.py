@@ -62,6 +62,8 @@ class MeshPipeline:
 
 def _material_pipeline(source_name: str, features: set[str]) -> MeshPipeline:
     vertex = ["material_fog", "material_paint", "material_vertex"]
+    if source_name == "main_block":
+        vertex.append("material_tint")
     if source_name == "main_clutter":
         vertex.extend(("material_ground_normal", "material_clutter"))
     if features & {"VS_WIND_BASE", "VS_WIND", "VS_LASER_DISPLACEMENT"}:

@@ -59,8 +59,7 @@ MaterialVaryings mainVS(BlockVertex vertex)
 #if VS_PICKING_BUFFER
     result.color = PickingColor(parent);
 #else
-    uint3 rgb = uint3((vertex.paint >> 8) & 255, (vertex.paint >> 16) & 255, vertex.paint >> 24);
-    result.color = float4(float3(rgb) / 255.0, 1.0);
+    result.color = float4(DecodeTint(vertex.paint).yzw, 1.0);
 #endif
 #endif
 #if TRANSFER_SCREEN_UV

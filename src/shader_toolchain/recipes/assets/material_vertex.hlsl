@@ -1,3 +1,11 @@
+#if TRANSFER_TANGENTS
+// The fourth packed component selects the handedness of the rest frame.
+float TangentHandedness(float signBit)
+{
+    return bool(signBit) ? 1.0 : -1.0;
+}
+#endif
+
 #if VS_PICKING_BUFFER
 // Four parent IDs share a constant register in the picking pass.
 float4 PickingColor(uint parent)
