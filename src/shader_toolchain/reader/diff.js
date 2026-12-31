@@ -117,7 +117,17 @@ function displayRows(left, right, mode, chunk) {
 function registerRows(a, b, detail) {
   const {summary, edits} = detail;
   const left = instructionRows(a, "asm"), right = instructionRows(b, "asm");
-  if (summary.kind === "move") {
+  if (summary.kind === "self-copy") {
+    // The program header records the increased length. Keep it in the
+    // instruction view and show only the executable change in this view.
+    left.shift();
+    right.shift();
+    const at = right.findIndex(row => row.offset === summary.rebuilt);
+    const writer = right.find(row => row.offset === edits[0].producer);
+    writer.annotation = "Last write of " + summary.component + " before the copy";
+    right[at].annotation = "Read and write " + summary.component + "  ·  Value from DWORD " + writer.offset;
+    left.splice(at, 0, undefined);
+  } else if (summary.kind === "move") {
     const from = left.findIndex(row => row.offset === summary.original);
     const to = right.findIndex(row => row.offset === summary.rebuilt);
     const {writes} = edits[0];
@@ -146,6 +156,7 @@ function registerRows(a, b, detail) {
 }
 
 function registerSummary({summary, edits}) {
+  if (summary.kind === "self-copy") return "One extra MOV copies " + summary.component + " to itself";
   if (summary.kind === "move") {
     const {original, rebuilt, crossed} = summary;
     return "FXC writes " + edits[0].writes.join(", ") + " " + crossed +
@@ -426,7 +437,9 @@ function renderDiff(keepFocus = false) {
   $("layoutNotice").hidden = !diffLayout || !(layout || mode === "asm" || mode === "names");
   $("layoutText").textContent = diffLayout ? registerSummary(diffLayout) : "";
   if (!$("layoutNotice").hidden) {
+    $("copyProducer").hidden = !layout || diffLayout.summary.kind !== "self-copy";
     $("layoutToggle").textContent = layout ? "Instructions" :
+      diffLayout.summary.kind === "self-copy" ? "Inspect copy" :
       diffLayout.summary.kind === "move" ? "Inspect move" : "Compare lanes";
   }
   if (ssa) {
@@ -809,10 +822,15 @@ function showEvidence() {
   if (r.changed_chunks?.length) add("p", "Changed chunks · " + r.changed_chunks.join(", "));
   if (diffLayout) {
     add("h3", registerSummary(diffLayout));
-    add("p", diffLayout.summary.kind === "move" ?
-      "The same MOV crossed independent instructions. None reads or writes its destination or overwrites its source." :
-      "The instructions use the same operations in the same order. For each read, the offline checker traced " +
-      "the paired components to their writes on every path, including loop iterations.");
+    if (diffLayout.summary.kind === "self-copy") {
+      add("p", "Every other instruction matches byte for byte. The MOV has no modifiers. The program length, " +
+        "instruction count and MOV count account for the extra copy. Show writer jumps to its source value.");
+    } else if (diffLayout.summary.kind === "move") {
+      add("p", "The same MOV crossed independent instructions. None reads or writes its destination or overwrites its source.");
+    } else {
+      add("p", "The instructions use the same operations in the same order. For each read, the offline checker traced " +
+        "the paired components to their writes on every path, including loop iterations.");
+    }
     const inspect = add("button", "Inspect register changes ↗");
     inspect.className = "inspect";
     inspect.onclick = () => {
@@ -992,6 +1010,7 @@ function initDiff() {
     $("diffMode").value = $("diffMode").value === "layout" ? "asm" : "layout";
     $("diffMode").onchange();
   };
+  $("copyProducer").onclick = () => jumpToWord("rebuilt", diffLayout.edits[0].producer);
   $("chunk").onchange = () => renderDiff();
   $("findDiff").onclick = () => setSearch($("diffSearch").hidden);
   $("needle").oninput = $("searchSide").onchange = refreshMatches;

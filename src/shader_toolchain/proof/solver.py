@@ -268,7 +268,7 @@ def verify_bytecodes(
                 record["reason"] = "Independent check failed: " + second.get(
                     "reason", second.get("solver_result", "incomplete cvc5 proof")
                 )
-        if record["status"] == "proved" and record["changed_chunks"] == [a.program_tag]:
+        if record["status"] == "proved" and set(record["changed_chunks"]) <= {a.program_tag, "STAT"}:
             if layout := classify_layout(a, b, left, right):
                 record["layout"] = layout
         return evidence

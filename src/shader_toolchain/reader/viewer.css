@@ -88,6 +88,7 @@ em.compute { color: #ccaff7; background: #352c46 }
 [data-result=dxbc-exact], [data-result=program-exact] { color: var(--green) }
 [data-result=proved], [data-result=temporary-lanes] { color: var(--blue) }
 [data-result=move] { color: var(--green) }
+[data-result=self-copy] { color: #c4b8ff }
 [data-result=other-proof] { color: var(--soft) }
 [data-result=conditional] { color: var(--gold) }
 .more, .empty { color: var(--soft); width: 100%; padding: 16px; font-size: 13px; line-height: 1.6 }
@@ -205,12 +206,13 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   border-bottom: 1px solid var(--edge); color: var(--soft); background: #19212c;
   padding: 6px 12px; font-size: 12px; line-height: 1.45;
 }
-#layoutNotice { display: flex; gap: 8px; align-items: center; justify-content: space-between }
-#layoutToggle {
+#layoutNotice { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+#layoutText { flex: 1 1 145px }
+#layoutToggle, #copyProducer {
   color: var(--blue); border: 1px solid #415674; border-radius: 4px; padding: 3px 8px;
   line-height: 1.35; flex-shrink: 0; max-width: 43%;
 }
-#layoutToggle:hover { background: #27394f }
+#layoutToggle:hover, #copyProducer:hover { background: #27394f }
 .diffRow > .hit { outline: 1px solid #ac8556; outline-offset: -1px; background-color: #efb25c22 }
 #diffHead { background: #15191f; border-bottom: 1px solid var(--edge); font-size: 12px }
 #diffHead > div { flex: 1; padding: 7px 18px; font-weight: 550 }

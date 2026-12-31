@@ -22,6 +22,39 @@ function checkShaderLayout(left, right, programs, claim) {
     if (!op.args.length || /^(if|breakc|continuec|retc|discard|store_.+|atomic_.+)$/.test(op.name)) return 0;
     return 1;
   }
+  if (claim.kind === "self-copy") {
+    check(x.length && y.length === x.length + 1 && left.program === right.program, "instruction count");
+    const i = x.findIndex((op, j) => !same(op.words, y[j].words));
+    check(i > 0, "missing copy or reaching value");
+    const op = y[i], start = 4 * op.offset;
+    check(op.name === "mov" && op.words.length === 5 && !op.flags, "expected plain MOV");
+    const [dst, src] = op.args;
+    check(dst.bank === "r" && dst.slot === src.slot && dst.mask && !src.mask &&
+      dst.lanes.length === 1 && same(dst.lanes, src.lanes) &&
+      op.args.every(a => !a.relative && !a.modifier && !a.precision), "not an identity copy");
+    const lane = dst.lanes[0];
+    // Trace the copied component to a preceding definition in this block.
+    const writer = y.slice(0, i).findLastIndex(step => {
+      check(!/^(if|else|endif|loop|endloop|break|continue|ret)$/.test(step.name), "control flow before copy");
+      return step.args.slice(0, destCount(step)).some(d => d.slot === dst.slot && d.lanes.includes(lane));
+    });
+    check(writer >= 0, "no definition before copy");
+    check(same(left.code.subarray(0, 4), right.code.subarray(0, 4)) &&
+      same(left.code.subarray(8, start), right.code.subarray(8, start)) &&
+      same(left.code.subarray(start), right.code.subarray(start + 20)), "additional program changes");
+    const [a, b] = [left, right].map(side => {
+      const bytes = side.chunks.get("STAT");
+      check(bytes?.length === 148, "missing SM5 statistics");
+      return new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    });
+    for (let j = 0; j < 37; ++j) {
+      const extra = Number(j === 0 || j === 19);
+      check(a.getUint32(4 * j, true) + extra === b.getUint32(4 * j, true), "unexpected STAT change");
+    }
+    const component = dst.slot + "." + "xyzw"[lane];
+    return finish({kind: claim.kind, rebuilt: op.offset, component},
+      [{rebuilt: op.offset, name: "mov", reads: [component], writes: [component], producer: y[writer].offset}]);
+  }
   check(x.length && x.length === y.length && left.program === right.program &&
     same(left.code.subarray(0, 4 * x[0].offset), right.code.subarray(0, 4 * y[0].offset)),
     "different declarations or instruction count");

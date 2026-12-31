@@ -522,6 +522,15 @@ const rows = registerRows(a, side([54,57,56,54]), {summary:{kind:"temporary-lane
 assert.deepEqual(changes(rows), [2]);
 assert.deepEqual(rows[2].map(row => row.annotation), ["Read r0.x  ·  Write r1.z", "Read r0.y  ·  Write r1.w"]);
 assert.deepEqual(searchRows(rows, "r1.w", "both"), [{index:2,cells:[1]}]);
+const copy = {summary:{kind:"self-copy", rebuilt:3, component:"r0.z"}, edits:[{producer:1}]};
+const extra = side([54,56,54,56,54]);
+extra.offsets.push(5);
+const compared = registerRows(a, extra, copy);
+assert.deepEqual(changes(compared), [2]);
+assert.equal(compared[2][0], undefined);
+assert.match(compared[2][1].annotation, /Read and write r0.z.*DWORD 1/);
+assert.match(compared[0][1].annotation, /Last write of r0.z/);
+assert.match(registerSummary(copy), /copies r0.z to itself/);
 """
     subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
 

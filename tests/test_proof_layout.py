@@ -23,8 +23,16 @@ def program(*instructions):
     return struct.pack(f"<{len(body) + 2}I", 0x50, len(body) + 2, *body)
 
 
+def stream(code):
+    base = Container({"SHEX": code}, "SHEX", {})
+    stats = [0] * 37
+    stats[0] = len(list(base.instructions())) - 1
+    stats[19] = sum(inst.opcode == 54 for inst in base.instructions())
+    return Container({"SHEX": code, "STAT": struct.pack("<37I", *stats)}, "SHEX", {})
+
+
 def classify(a, b):
-    left, right = (Container({"SHEX": code}, "SHEX", {}) for code in (a, b))
+    left, right = stream(a), stream(b)
     return classify_layout(left, right, decode(left), decode(right))
 
 
@@ -92,6 +100,14 @@ def slide(first, *, overwrite=False, consume=False, touch_output=False):
 
 LANES = {"kind": "temporary-lanes", "registers": ["r0"]}
 MOV = {"kind": "move", "original": 9, "rebuilt": 16, "crossed": 1}
+COPY = {"kind": "self-copy", "rebuilt": 9, "component": "r0.w"}
+
+
+def copy_pair(*, source=3, slot=0, flags=0, defined=3, output=3):
+    init = op(54, dest(defined), 0, INPUT, 0)
+    final = op(54, OUTPUT, 0, src(3), 0)
+    extra = op(54 | flags, dest(3), 0, src(source), slot)
+    return program(init, final), program(init, extra, op(54, OUTPUT, 0, src(output), 0))
 
 
 def cases():
@@ -113,11 +129,24 @@ def cases():
     for hazard in ("overwrite", "consume", "touch_output"):
         yield slide(True, **{hazard: True}), slide(False, **{hazard: True}), None
     yield slide(False), slide(True), {**MOV, "original": 16, "rebuilt": 9}
+    yield *copy_pair(), COPY
+    for edit in ({"source": 2}, {"slot": 1}, {"flags": 0x2000}, {"defined": 2}, {"output": 1}):
+        yield *copy_pair(**edit), None
 
 
 @pytest.mark.parametrize(("a", "b", "expected"), list(cases()), ids=lambda x: "" if isinstance(x, bytes) else None)
 def test_layout(a, b, expected):
     assert classify(a, b) == expected
+
+
+def test_extra_mov_needs_the_expected_statistics():
+    left, right = map(stream, copy_pair())
+    x, y = decode(left), decode(right)
+    assert classify_layout(left, right, x, y) == COPY
+    right.chunks["STAT"] = left.chunks["STAT"]
+    assert classify_layout(left, right, x, y) is None
+    del right.chunks["STAT"]
+    assert classify_layout(left, right, x, y) is None
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline checker")
@@ -128,7 +157,8 @@ const assert = require("node:assert/strict");
 const read = require("./binary.js"), explain = require("./layout.js");
 function stream(raw) {
   const chunks = new Map([["OSGN", Uint8Array.of(0,0,0,0,8,0,0,0)]]);
-  return {chunks, program: "SHEX", code: Buffer.from(raw, "base64")};
+  chunks.set("STAT", Buffer.from(raw[1], "base64"));
+  return {chunks, program: "SHEX", code: Buffer.from(raw[0], "base64")};
 }
 for (const [a, b, expected, guess] of JSON.parse(require("node:fs").readFileSync(0, "utf8"))) {
   const left = stream(a), right = stream(b);
@@ -141,8 +171,13 @@ for (const [a, b, expected, guess] of JSON.parse(require("node:fs").readFileSync
   const result = check(expected);
   assert.deepEqual(result.summary, expected);
   assert.equal(result.edits.length, expected.instructions || 1);
-  const key = expected.kind === "move" ? "crossed" : "instructions";
+  const key = expected.kind === "move" ? "crossed" : expected.kind === "self-copy" ? "rebuilt" : "instructions";
   assert.throws(() => check({...expected, [key]: expected[key] + 1}), /different layout summary/);
+  if (expected.kind === "self-copy") {
+    assert.equal(result.edits[0].producer, 4);
+    right.chunks.get("STAT")[4] ^= 1;
+    assert.throws(() => check(expected), /STAT/);
+  }
 }
 """
     trials = []
@@ -151,5 +186,6 @@ for (const [a, b, expected, guess] of JSON.parse(require("node:fs").readFileSync
         # Try the last valid claim on each neighboring damaged program.
         if expected:
             previous = expected
-        trials.append([base64.b64encode(code).decode() for code in (a, b)] + [expected, previous])
+        binaries = [[base64.b64encode(part).decode() for part in stream(code).chunks.values()] for code in (a, b)]
+        trials.append(binaries + [expected, previous])
     subprocess.run(["node", "-e", script], input=json.dumps(trials), cwd=reader, text=True, check=True)

@@ -136,10 +136,15 @@ SSA proof. The counts split those proofs into disjoint groups.
   independent instructions. At `#150263A38D6A98F1/diff/layout`, FXC
   writes `o6.z` six instructions later. Neither the source nor destination
   is overwritten in between, and nothing reads the destination early.
+* **Self-copy** identifies a single extra `mov` from a temporary component
+  to itself. **Show writer** locates the instruction that set the value.
+  The checker requires a direct, unmodified read and write, the same
+  bytes for every other instruction, and only the expected changes to
+  the program length and the two statistics counters.
 * **Other proofs** opens the ordinary diff for changes outside these
   patterns. The SSA trace still shows how each output was computed.
 
-In the first two views **Evidence → Register changes** downloads the
+In the three register views **Evidence → Register changes** downloads the
 program offsets, register pairs and binary hashes. A link ending in
 `/diff/layout/rebuilt/118` reopens a specific instruction.
 

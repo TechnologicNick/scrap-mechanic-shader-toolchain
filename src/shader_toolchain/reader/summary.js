@@ -168,10 +168,11 @@ function initSummary() {
   const names = {
     name: "Module", total: "Variants", "dxbc-exact": "Identical DXBC",
     "program-exact": "Same program", proved: "Proved in model", conditional: "Conditional",
-    "temporary-lanes": "Temporary lanes", move: "Independent move", "other-proof": "Other proofs",
+    "temporary-lanes": "Temporary lanes", move: "Independent move", "self-copy": "Self-copy",
+    "other-proof": "Other proofs",
   };
   const short = {"dxbc-exact": "Identical", "program-exact": "Same code", proved: "Proved",
-    "temporary-lanes": "Lanes", move: "Move", "other-proof": "Other"};
+    "temporary-lanes": "Lanes", move: "Move", "self-copy": "Copy", "other-proof": "Other"};
   const count = n => n.toLocaleString("en-US");
   let sort = "total", ascending = false;
   let shaderTitle;
@@ -251,7 +252,7 @@ function initSummary() {
         obligations: result.obligations, crossChecked: result.crossChecked};
     });
     const totals = counts(rows, "validation");
-    const keys = layout ? ["temporary-lanes", "move", "other-proof"] : Object.keys(verdicts);
+    const keys = layout ? ["temporary-lanes", "move", "self-copy", "other-proof"] : Object.keys(verdicts);
     const columns = ["name", "total", ...keys.filter(key => totals.has(key))];
     if (!columns.includes(sort)) {
       sort = "total";

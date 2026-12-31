@@ -152,6 +152,7 @@
       </div>
       <div id="layoutNotice" hidden>
         <span id="layoutText"></span>
+        <button id="copyProducer" hidden>Show writer</button>
         <button id="layoutToggle">Compare registers</button>
       </div>
       <div id="diffHead" hidden><div id="before"></div><div id="after"></div></div>
@@ -207,7 +208,7 @@
       <span id="moduleHint">Select a count to open those variants in DXBC diff.
         These results describe plain FXC output. Conditional proofs require the listed arithmetic rules.</span>
       <span id="layoutHint" hidden>These FXC programs differ from the original and have ordered SSA proofs.
-        Select a count to inspect temporary registers, a rescheduled copy or another change.</span>
+        Select a count to inspect temporary lanes, a moved instruction, an extra copy or another change.</span>
       <span id="orderHint" hidden>The optional compiler pass changes operand order on conditional shaders.
         The counts include unchanged FXC results. Each changed binary has its own proof without swap assumptions.</span>
       <span id="packingHint" hidden>These results compare the shader extracted from the rebuilt cache to the original.

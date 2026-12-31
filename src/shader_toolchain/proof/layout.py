@@ -1,6 +1,6 @@
 """Explain a subset of already proved translations directly from instruction tokens.
 
-Neither classification can turn a failed SSA check into a success. The register
+No classification can turn a failed SSA check into a success. The register
 check relates values at instruction boundaries. A physical component can hold
 many unrelated values over the lifetime of a shader.
 """
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+import struct
 
 from ..dxbc import Container
 from .machine import destinations
@@ -229,14 +230,50 @@ def _relocated_move(a: Container, b: Container, body: list[Op]) -> dict:
     return {"kind": "move", "original": body[first].offset, "rebuilt": offset, "crossed": hi - lo}
 
 
+def _extra_copy(a: Container, b: Container, body: list[Op]) -> dict:
+    """Identify a single scalar MOV to itself in an otherwise identical program."""
+    # The word count in the second DWORD necessarily changes. Compare all
+    # other program bytes, including declarations, on either side of the MOV.
+    _require(a.program[:4] == b.program[:4])
+    offset = next((new.offset for old, new in zip(a.instructions(), b.instructions())
+                   if old.words != new.words), None)
+    index = next((i for i, op in enumerate(body) if op.offset == offset), -1)
+    _require(index > 0)
+    op = body[index]
+    _require(op.name == "mov" and not op.controls and not op.extensions)
+    dst, src = op.args
+    _require(dst.bank == src.bank == "r" and dst.indices == src.indices and dst.mask and not src.mask)
+    _require(not any(arg.modifier or arg.precision or arg.relative for arg in op.args))
+    _require(len(dst.lanes) == 1 and dst.lanes == src.lanes)
+    lane = dst.lanes[0]
+    # Restrict the explanation to a value already defined in this block.
+    for previous in reversed(body[:index]):
+        _require(previous.name not in {"if", "else", "endif", "loop", "endloop", "break",
+                                       "continue", "ret"})
+        if any(d.slot == dst.slot and lane in d.lanes for d in destinations(previous)):
+            break
+    else:
+        raise _Mismatch
+    at = op.offset * 4
+    _require(a.program[8:at] == b.program[8:at] and a.program[at:] == b.program[at + 20:])
+    # FXC counts one additional instruction and one additional MOV.
+    stats = [c.chunks.get("STAT", b"") for c in (a, b)]
+    _require(all(len(chunk) == 148 for chunk in stats))
+    before, after = [struct.unpack("<37I", chunk) for chunk in stats]
+    _require(all(y == x + (i in (0, 19)) for i, (x, y) in enumerate(zip(before, after))))
+    return {"kind": "self-copy", "rebuilt": op.offset, "component": dst.slot + "." + "xyzw"[lane]}
+
+
 def classify_layout(a: Container, b: Container, left: Program, right: Program) -> dict | None:
     """Explain a proved executable difference, declining unfamiliar patterns."""
     x, y = left.body, right.body
-    if not x or len(x) != len(y) or a.program_tag != b.program_tag:
-        return None
-    if a.program[:4 * x[0].offset] != b.program[:4 * y[0].offset]:
+    if not x or a.program_tag != b.program_tag:
         return None
     try:
+        if len(y) == len(x) + 1 and len(b.program) == len(a.program) + 20:
+            return _extra_copy(a, b, y)
+        _require(len(x) == len(y) and a.chunks.get("STAT") == b.chunks.get("STAT"))
+        _require(a.program[:4 * x[0].offset] == b.program[:4 * y[0].offset])
         if any(m.name != n.name or m.offset != n.offset for m, n in zip(x, y)):
             return _relocated_move(a, b, x)
         _check_tokens(a, b)
