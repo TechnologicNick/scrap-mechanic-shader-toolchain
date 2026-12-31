@@ -200,7 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build_parser.add_argument(
         "--byte-exact", action="store_true",
-        help="compile every shader and require identical FXC program bytes and identical DXBC after packing",
+        help="compile every shader and require exact FXC program bytes, unpacked DXBC and full SBC SHA-256",
     )
     build_parser.add_argument(
         "--restore-order", action="store_true",

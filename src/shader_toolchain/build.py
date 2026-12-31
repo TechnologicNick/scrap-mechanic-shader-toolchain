@@ -14,6 +14,8 @@ from itertools import repeat
 from pathlib import Path
 from typing import Any, Callable
 
+import lz4.block
+
 from .cache_artifacts import CacheImage, verify_packing
 from .compare import compare_bytecodes, normalized_assembly
 from .dxbc import parse
@@ -139,8 +141,12 @@ def serialize_payload(manifest: dict[str, Any], bundle: bytes) -> bytes:
     return bytes(output)
 
 
-def serialize_cache(payload: bytes, shader_cache_version: int = 1) -> bytes:
-    compressed = lz4_compress_literals(payload)
+def serialize_cache(payload: bytes, shader_cache_version: int = 1, *, literal_only: bool = False) -> bytes:
+    # GenericCache stores the size in its own header. Adding an LZ4 size
+    # prefix or frame would shift the first token of the compressed block.
+    compressed = lz4_compress_literals(payload) if literal_only else lz4.block.compress(
+        payload, mode="high_compression", compression=9, store_size=False
+    )
     return (
         struct.pack("<4I", 1, 4, len(compressed), len(payload))
         + struct.pack("<I", shader_cache_version)
@@ -229,6 +235,9 @@ def build_cache(
         raise ToolchainError(
             "corpus has no v2 HLSL fingerprints; rerun sm-shaders reconstruct"
         )
+    input_sha256 = manifest["summary"].get("sha256")
+    if byte_exact and not input_sha256:
+        raise ToolchainError("--byte-exact requires the input cache SHA-256 in the manifest")
     shaders = manifest["shaders"]
     exported = open_library(shaders, library=library, shared=shared)
     shared_variants = exported.specialized() if isinstance(exported, SharedLibrary) else None
@@ -440,6 +449,14 @@ def build_cache(
     payload = serialize_payload(manifest, bundle)
     cache_version = manifest["summary"].get("shader_cache_version", 1)
     cache_data = serialize_cache(payload, cache_version)
+    compression = "lz4hc-9"
+    # Older toolchain builds emitted a single literal sequence. Retain
+    # that encoding only if it reproduces the recorded file exactly.
+    if input_sha256 and manifest["summary"].get("compressed_size", 0) > len(payload):
+        legacy = serialize_cache(payload, cache_version, literal_only=True)
+        if hashlib.sha256(legacy).hexdigest() == input_sha256:
+            cache_data = legacy
+            compression = "lz4-literals"
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(f".{output.name}.tmp")
     temporary.write_bytes(cache_data)
@@ -458,6 +475,11 @@ def build_cache(
                 raise ToolchainError(
                     f"{record['selector']}: --byte-exact found different DXBC after cache packing"
                 )
+        if byte_exact and cache.header["sha256"] != input_sha256:
+            raise ToolchainError(
+                f"--byte-exact matched every shader but the SBC SHA-256 differs "
+                f"(expected {input_sha256}, got {cache.header['sha256']})"
+            )
         temporary.replace(output)
     finally:
         if temporary.exists():
@@ -480,7 +502,10 @@ def build_cache(
         "shader_count": len(shaders),
         "bundle_size": len(bundle),
         "jobs": worker_count,
-        "output_sha256": hashlib.sha256(cache_data).hexdigest(),
+        "output_sha256": cache.header["sha256"],
+        "compression": compression,
+        "input_sha256": input_sha256,
+        "cache_matches_original": cache.header["sha256"] == input_sha256,
     }
     if byte_exact:
         summary["byte_exact"] = True

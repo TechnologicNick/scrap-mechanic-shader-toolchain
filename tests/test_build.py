@@ -61,12 +61,27 @@ def test_cache_metadata_serialization_round_trip(tmp_path) -> None:
     assert metadata["jobs"] == manifest["jobs"]
 
 
-@pytest.mark.parametrize("case", ["packed", "different-program", "different-container"])
+def test_cache_uses_the_release_lz4_block_encoding() -> None:
+    # This synthetic table distinguishes HC level 9 from adjacent levels,
+    # even though all of them decompress to the same payload.
+    payload = b"".join(
+        f"variant{i % 257:04} body {i % 37} pixel {i % 11} ENTRY\x00".encode()
+        for i in range(640)
+    )
+    assert hashlib.sha256(serialize_cache(payload)).hexdigest() == (
+        "1ea76130496d3ae30c6eb8c8581903a046758d509ffbf7eb1deee06de6e04655"
+    )
+
+
+@pytest.mark.parametrize("case", [
+    "packed", "legacy", "different-program", "different-container", "different-cache", "missing-hash",
+])
 def test_byte_exact_build_checks_the_compiler_and_decompressed_bytes(tmp_path, monkeypatch, case):
     source = "float mainPS(float2 uv : TEXCOORD) : SV_Target { return uv.x * uv.y; }"
     compiler = D3DCompiler()
     raw = compiler.compile(source, "mainPS", "ps_5_0", release=True)
-    original = compiler.extract(compiler.compress([raw]), 1)[0]
+    bundle = compiler.compress([raw])
+    original = compiler.extract(bundle, 1)[0]
     if case == "different-program":
         source = source.replace("uv.x * uv.y", "uv.y * uv.x")
     elif case == "different-container":
@@ -89,19 +104,32 @@ def test_byte_exact_build_checks_the_compiler_and_decompressed_bytes(tmp_path, m
             "dxbc_path": "original.dxbc", "dxbc_sha256": hashlib.sha256(original).hexdigest(),
         }],
     }
+    reference = serialize_cache(serialize_payload(manifest, bundle), literal_only=case == "legacy")
+    manifest["summary"]["compressed_size"] = len(reference) - 20
+    if case != "missing-hash":
+        digest = hashlib.sha256(reference).hexdigest()
+        manifest["summary"]["sha256"] = "0" * 64 if case == "different-cache" else digest
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     monkeypatch.setattr(build, "verify_output", partial(verify_output, expected_modules=1))
     out = tmp_path / "built.sbc"
-    if case == "packed":
+    if case in {"packed", "legacy"}:
         result = build.build_cache(tmp_path, out, byte_exact=True)
         assert result["compiled_count"] == result["fxc_program_exact_count"] == 1
         assert result["fallback_count"] == result["unchanged_exact_count"] == 0
         assert result["fxc_dxbc_exact_count"] == int(original == raw)
         assert result["packed_matches_original_count"] == 1
+        assert result["cache_matches_original"]
+        assert result["compression"] == ("lz4-literals" if case == "legacy" else "lz4hc-9")
+        assert out.read_bytes() == reference
         assert CacheImage.read(out, compiler).blobs == [original]
     else:
-        detail = "FXC program" if case == "different-program" else "after cache packing"
-        with pytest.raises(ToolchainError, match=rf"{selector}: --byte-exact .*{detail}"):
+        detail = {
+            "different-program": rf"{selector}: --byte-exact .*FXC program",
+            "different-container": rf"{selector}: --byte-exact .*after cache packing",
+            "different-cache": r"--byte-exact .*SBC SHA-256 differs",
+            "missing-hash": r"--byte-exact requires the input cache SHA-256",
+        }[case]
+        with pytest.raises(ToolchainError, match=detail):
             build.build_cache(tmp_path, out, byte_exact=True)
         assert not out.exists() and not (tmp_path / "built.sbc.build.json").exists()
         assert not (tmp_path / ".built.sbc.tmp").exists()

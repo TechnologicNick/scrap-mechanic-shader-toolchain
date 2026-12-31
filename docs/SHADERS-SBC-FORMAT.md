@@ -223,8 +223,11 @@ A forced research rebuild prefers semantic HLSL for covered variants.
 The serializer retains all original shader and job keys, job mappings, resource
 IDs, stages, resource references, and descriptors. It replaces the BSCD bundle
 and its one-to-one indices, then emits a GenericCache version-1 header and a
-deterministic valid raw-LZ4 block. The current encoder uses one literal sequence:
-this is larger than fully compressed LZ4 but simple and deterministic.
+raw LZ4 block. LZ4 high compression at level 9 with no embedded size prefix
+reproduces the compressed bytes of both reference releases. The project pins
+the Python LZ4 package to keep this output reproducible. Older toolchain
+caches used a single literal sequence. The serializer retains that encoding
+when it reproduces the recorded file hash.
 
 Before publishing, the tool reads the serialized cache again and uses
 `D3DDecompressShaders` to recover each embedded program. The Microsoft
@@ -237,8 +240,16 @@ added to compute programs that already have matching empty extended
 signatures. The build report distinguishes identical bytes and identical
 chunk contents.
 
+The `--byte-exact` switch forces every variant through FXC and checks its
+program chunk before packing. It requires every unpacked DXBC to equal the
+original byte for byte, including chunk order and empty signatures. The
+final compressed file must also match the input SHA-256 in the manifest.
+This check uses the original DXBC as a comparison target only. It rejects
+fallback, operand restoration and ABI overrides.
+
 ```powershell
 uv run sm-shaders build --jobs 8 output rebuilt-shaders.sbc
+uv run sm-shaders build --jobs 8 output exact.sbc --shared output\semantic --byte-exact
 uv run sm-shaders compare $original rebuilt-shaders.sbc --report comparison.json
 ```
 
