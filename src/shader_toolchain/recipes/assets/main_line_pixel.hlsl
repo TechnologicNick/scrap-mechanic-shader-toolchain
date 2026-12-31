@@ -40,8 +40,9 @@ float4 commonPS(LineVaryings input) : SV_Target0
 {
 #if PS_FADE_BEHIND
     float sceneZ = tDepth.Sample(PointClampClamp, input.screen.xy).r;
-    float2 depth = cb_xViewToProjection._m23 / (float2(sceneZ, input.screen.z) + cb_xViewToProjection._m22);
-    float separation = depth.y - depth.x;
+    float sceneDepth = cb_xViewToProjection._m23 / (sceneZ + cb_xViewToProjection._m22);
+    float lineDepth = cb_xViewToProjection._m23 / (input.screen.z + cb_xViewToProjection._m22);
+    float separation = lineDepth - sceneDepth;
     float behind = separation < 0.0 ? 0.75 : 0.0;
     float fade = saturate(1.0 - separation * 0.04) * 0.25 + behind;
     float4 diffuse = tDif.Sample(LinearWrapWrap, input.uv);
@@ -56,7 +57,8 @@ float4 commonPS(LineVaryings input) : SV_Target0
     float4 diffuse = LineDiffuse(input);
     if (diffuse.a < 0.5)
         discard;
-    return float4(input.color * diffuse.rgb, EndMask(input) * diffuse.a);
+    float fade = EndMask(input);
+    return float4(input.color * diffuse.rgb, fade * diffuse.a);
 #endif
 }
 #endif

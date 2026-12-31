@@ -11,7 +11,7 @@ float4 mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
         PointClampClamp, uv, 0.0
     );
     float4 accumulation = float4(color, alphaWeight.x);
-    accumulation = alphaWeight.y != 0.0
+    accumulation = bool(alphaWeight.y)
         ? accumulation / alphaWeight.y
         : accumulation;
     return saturate(float4(accumulation.rgb * accumulation.a, accumulation.a));

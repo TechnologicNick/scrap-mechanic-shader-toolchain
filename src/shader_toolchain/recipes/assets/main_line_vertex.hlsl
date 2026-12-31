@@ -24,8 +24,8 @@ LineVaryings mainVS(float3 start : POSITION_A, float3 end : POSITION_B,
     };
     static const bool reverse[6] = {true, false, true, true, false, false};
     float3 corner = corners[id];
-    float3 other = reverse[id] ? end : start;
     float3 center = reverse[id] ? start : end;
+    float3 other = reverse[id] ? end : start;
     float3 otherView = mul(worldToView, float4(other, 1.0)).xyz;
     float4 view = mul(worldToView, float4(center, 1.0));
     float3 right = RibbonRight(view.xyz, otherView);

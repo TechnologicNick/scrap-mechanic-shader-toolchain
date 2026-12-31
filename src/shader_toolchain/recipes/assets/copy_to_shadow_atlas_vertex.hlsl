@@ -19,10 +19,6 @@ void mainVS(
         corner = rectangle.zy;
 
     uv = corner;
-    clipPosition = float4(
-        corner.x * 2.0 - 1.0,
-        (1.0 - corner.y) * 2.0 - 1.0,
-        0.0,
-        1.0
-    );
+    float2 flipped = float2(corner.x, 1.0 - corner.y);
+    clipPosition = float4(flipped * 2.0 - 1.0, 0.0, 1.0);
 }

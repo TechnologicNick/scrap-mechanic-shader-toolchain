@@ -69,6 +69,8 @@ PART_PROBES = [
     ("local probe", "SM_SHADER_F4792FD6AD16BC9F",
      "blend.local += probe.rgb * contribution * valid;",
      "blend.local += (probe.rgb + 8.0) * contribution * valid;"),
+    ("reflected view", "SM_SHADER_F4792FD6AD16BC9F",
+     "float3 reflected = reflect(-view, normal);", "float3 reflected = reflect(view, normal);"),
     *[
         (f"glass cascade {layer}", GLASS,
          "float visibility = FilterCascade(coordinate, layer, cameraFade);",
@@ -305,7 +307,9 @@ LINE_PROBES = [
      "cross(along, float3(0, 1, 0))"),
     ("endpoint reversal", RIBBON, "reverse[id] ? start : end", "end"),
     ("line depth fade", "SM_SHADER_1AC7E999F9D2D972",
-     "float separation = depth.y - depth.x;", "float separation = -12.0;"),
+     "float separation = lineDepth - sceneDepth;", "float separation = -12.0;"),
+    ("line end opacity", "SM_SHADER_5771EA9F8DD0D86D",
+     "fade * diffuse.a", "fade * 0.1"),
 ]
 
 CLUTTER_BILLBOARD_PROBES = [

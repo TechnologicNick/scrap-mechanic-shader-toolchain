@@ -26,7 +26,7 @@ float4 mainPS(DebugVaryings input) : SV_TARGET0
     float visibility = 1.0 - saturate(5.0 * (viewDepth - sceneDepth));
     float alpha = visibility * 0.6 + 0.4;
     float brightness = max(0.6, alpha);
-    return input.color * float4(brightness.xxx, alpha);
+    return float4(input.color.rgb * brightness, input.color.a * alpha);
 #endif
 #endif
 }

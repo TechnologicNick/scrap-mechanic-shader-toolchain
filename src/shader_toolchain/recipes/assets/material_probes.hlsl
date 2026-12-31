@@ -183,13 +183,6 @@ ProbeRay MaterialProbeRay(float3 reflected, float roughness)
     ray.roughness = pow(abs(roughness), 0.75);
     return ray;
 }
-
-float3 SampleMaterialProbes(MaterialCluster cluster, float3 position, float3 reflected, float gloss)
-{
-    float3 world = mul(viewToWorld, float4(position, 1)).xyz;
-    ProbeRay ray = MaterialProbeRay(reflected, 1.0 - gloss);
-    return GatherClusterProbes(cluster, world, ray.direction, ray.roughness, 0.0).reflection;
-}
 #endif
 
 #if PS_PERM_GFORWARD && PS_REFLECTION_AS_DIFFUSE
@@ -198,10 +191,13 @@ ForwardOutput ShowReflection(MaterialVaryings input)
     float3 color;
     if (-input.viewPosition.z < cb_cluster.fClusterMaxFarReflections)
     {
-        MaterialCluster cluster = FindMaterialCluster(input, -input.viewPosition.z);
         float3 view = normalize(-input.viewPosition);
-        float3 reflected = reflect(-view, normalize(input.normal));
-        color = SampleMaterialProbes(cluster, input.viewPosition, reflected, 1.0);
+        float3 normal = normalize(input.normal);
+        MaterialCluster cluster = FindMaterialCluster(input, -input.viewPosition.z);
+        float3 world = mul(viewToWorld, float4(input.viewPosition, 1)).xyz;
+        float3 reflected = reflect(-view, normal);
+        ProbeRay ray = MaterialProbeRay(reflected, 0.0);
+        color = GatherClusterProbes(cluster, world, ray.direction, ray.roughness, 0.0).reflection;
     }
     else
     {

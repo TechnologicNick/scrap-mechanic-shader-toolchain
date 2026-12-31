@@ -12,8 +12,8 @@ TerrainSurface mainVS(float2 heights : HEIGHT, float4 slopes : NORMAL,
     float2 grid = float2(id - row * cb_info.uWidth, row);
     float2 world = grid * 2.0;
 #if GBUFFER
-    output.weightUv = grid * cb_info.fUvScale;
     output.worldUv = grid * 0.5;
+    output.weightUv = grid * cb_info.fUvScale;
     output.color = color.wzyx;
 #endif
 #else
