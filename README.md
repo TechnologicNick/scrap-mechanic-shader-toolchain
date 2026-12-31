@@ -7,6 +7,8 @@ has 4,232. Each retains its own original DXBC, flags and job mappings.
 
 The tool can also **recompile and prove** each lift against its original DXBC.
 Browse the HLSL, binary differences and SSA proofs in a local HTML library.
+The [source walkthrough](docs/READING-THE-SHADERS.md) follows a painted
+part, glass and the two indirect lighting passes through their shared code.
 See the [validation guide](docs/TRANSLATION-VALIDATION.md) for proof scope,
 research and examples, the [coverage report](docs/SEMANTIC-COVERAGE.md)
 for results, and the [cache format](docs/SHADERS-SBC-FORMAT.md) for what
