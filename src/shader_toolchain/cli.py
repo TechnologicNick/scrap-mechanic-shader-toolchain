@@ -38,6 +38,17 @@ def add_game_samplers(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_selector(parser: argparse.ArgumentParser, description: str = "select one shader") -> None:
+    def normalize(value: str) -> str:
+        key = value.upper().removeprefix("SM_SHADER_")
+        if len(key) != 16 or any(c not in "0123456789ABCDEF" for c in key):
+            raise argparse.ArgumentTypeError("expected a 16-digit hex ID, optionally prefixed with SM_SHADER_")
+        return "SM_SHADER_" + key
+
+    parser.add_argument("--selector", type=normalize, metavar="ID",
+                        help=f"{description} by 16-digit hex ID or full SM_SHADER_ selector")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sm-shaders",
@@ -52,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--assets-ref", metavar="COMMIT",
                        help="overlay tracked HLSL asset edits relative to the corpus revision")
     check.add_argument("--shared", type=Path, help="compile a shared tree directly through FXC")
-    check.add_argument("--selector", help="single shader key")
+    add_selector(check)
     check.add_argument("--cache", type=Path, default=Path("build/iteration.sqlite3"))
     check.add_argument("--report", type=Path, help="write a new development report")
     check.add_argument("--quick", type=int, nargs="?", const=12, metavar="N",
@@ -103,7 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
     materialize_parser.add_argument("corpus", type=Path)
     materialize_parser.add_argument("module")
     materialize_parser.add_argument("output", type=Path, nargs="?")
-    materialize_parser.add_argument("--selector")
+    add_selector(materialize_parser)
     materialize_parser.add_argument("--stage", choices=("vertex", "pixel", "compute"))
     materialize_parser.add_argument(
         "--split-bindings", action="store_true",
@@ -230,7 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     prove.add_argument("corpus", type=Path)
     prove.add_argument("-m", "--module", action="append", help="select a module (repeatable)")
-    prove.add_argument("--selector", help="full SM_SHADER_ selector or 16-digit hex ID")
+    add_selector(prove)
     prove.add_argument("--stage", choices=("vertex", "pixel", "compute"))
     prove.add_argument("--define", action="append", help="require an exact definition (repeatable)")
     prove.add_argument("--without", action="append", help="exclude an exact definition (repeatable)")
@@ -268,7 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
     replay_parser.add_argument(
         "--shared", type=Path, help="also require a shared HLSL tree to compile to the verified FXC bytes",
     )
-    replay_parser.add_argument("--selector", help="full SM_SHADER_ selector or 16-digit hex ID")
+    add_selector(replay_parser)
     replay_parser.add_argument("-j", "--jobs", type=int, help="compiler and solver processes (up to 8 by default)")
     replay_parser.add_argument("--timeout-ms", type=int, default=10000, help="per solver check")
     replay_parser.add_argument("--cvc5", action="store_true", help="also check a new cvc5 refutation")
@@ -309,7 +320,7 @@ def build_parser() -> argparse.ArgumentParser:
         "probe-glass", help="measure a final max operand swap on a transparent glass pixel shader",
     )
     glass.add_argument("corpus", type=Path)
-    glass.add_argument("--selector", help="glass variant with a frame-first alpha max (default EC21452B378AE81B)")
+    add_selector(glass, "select a glass variant with a frame-first alpha max (default EC21452B378AE81B)")
     glass.add_argument("--device", choices=("hardware", "warp", "both"), default="both")
     glass.add_argument("--harness", type=Path)
     glass.add_argument("--evidence", type=Path, help="save proofs, binaries and draw captures in a new directory")
@@ -327,7 +338,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fuzz_parser.add_argument("corpus", type=Path)
     fuzz_parser.add_argument("--shader", default="post_fxaa", dest="source_name")
-    fuzz_parser.add_argument("--selector", dest="pixel_selector")
+    add_selector(fuzz_parser)
     add_source_options(fuzz_parser)
     fuzz_parser.add_argument("--cases", type=int, default=256)
     fuzz_parser.add_argument(
@@ -585,12 +596,12 @@ def main() -> int:
             if args.library or args.shared:
                 manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
                 library = open_library(manifest["shaders"], library=args.library, shared=args.shared)
-                _, shader = select_fuzz_shader(manifest, args.source_name, args.pixel_selector)
+                _, shader = select_fuzz_shader(manifest, args.source_name, args.selector)
                 sources = {shader["selector"]: library.read(shader["selector"])}
             report = fuzz_semantic_shader(
                 args.corpus,
                 source_name=args.source_name,
-                pixel_selector=args.pixel_selector,
+                pixel_selector=args.selector,
                 cases=args.cases,
                 seed=args.seed,
                 width=args.width,
