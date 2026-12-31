@@ -154,8 +154,8 @@ function checkShaderLayout(left, right, programs, claim) {
 
   // Check in reverse. Each required pair must have a matching producer
   // along every path. A write to only one side invalidates that link.
-  const predecessors = x.map(() => []), choices = [], loops = [];
-  function edge(from, to) { predecessors[to].push(from); }
+  const successors = x.map(() => []), choices = [], loops = [];
+  function edge(from, to) { successors[from].push(to); }
   x.forEach(({name}, i) => {
     if (!["else", "endloop", "break", "continue", "ret"].includes(name)) edge(i, i + 1);
     switch (name) {
@@ -173,7 +173,16 @@ function checkShaderLayout(left, right, programs, claim) {
       }
     }
   });
-  const pending = steps.map((_, i) => i);
+  // A return or unconditional break can leave dead instructions just
+  // before a join. Only propagate needs along paths from the entry.
+  const predecessors = x.map(() => []), reachable = new Set([0]);
+  for (const i of reachable) {
+    for (const j of successors[i]) {
+      predecessors[j].push(i);
+      reachable.add(j);
+    }
+  }
+  const pending = [...reachable];
   while (pending.length) {
     const i = pending.pop();
     check(i || !steps[i].needs.size, "uninitialized temporary on entry");

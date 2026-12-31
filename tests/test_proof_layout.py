@@ -70,6 +70,18 @@ def sample(swizzle, *, read=2, resource=1, modifier=0):
     )
 
 
+def early_return(lane, *, dead=True):
+    clobber = op(54, dest(0), 0, INPUT | 0x10, 0)
+    return program(
+        op(54, dest(lane), 0, INPUT, 0),
+        op(31 | 0x40000, INPUT, 0),
+        op(62) if dead else op(58),  # ret or nop
+        clobber,
+        op(21),
+        op(54, OUTPUT, 0, src(lane), 0),
+    )
+
+
 def slide(first, *, overwrite=False, consume=False, touch_output=False):
     # Move o0.x = r0.z across a scalar multiply in a different component.
     write = op(54, OUTPUT, 0, src(2), 0)
@@ -86,6 +98,8 @@ def cases():
     yield branch(0), branch(1), {**LANES, "instructions": 3}
     yield branch(0), branch(1, other=0), None
     yield branch(0), branch(1, read=2), None
+    yield early_return(0), early_return(1), {**LANES, "instructions": 2}
+    yield early_return(0, dead=False), early_return(1, dead=False), None
     yield loop(0), loop(3), {**LANES, "instructions": 3}
     # The first visit works. Only propagation along the backedge exposes the bug.
     yield loop(0), loop(3, update=1), None
