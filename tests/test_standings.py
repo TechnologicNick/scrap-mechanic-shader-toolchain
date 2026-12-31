@@ -67,6 +67,17 @@ def test_standings_agree_with_the_viewer_for_every_output_mode(tmp_path):
         "for (const {label} of libraries)", 1,
     )[0] + r"""
 const assert = require("node:assert/strict");
+const exact = {validation:"dxbc-exact", packed:{fxc:true, restored:true}};
+const reordered = {validation:"program-exact", packed:{fxc:true, restored:true}};
+const proof = {validation:"proved", packed:{fxc:false, restored:false}};
+const restored = {validation:"conditional", restored:{status:"program-exact"},
+  packed:{fxc:false, restored:true}};
+assert.deepEqual(identityStats([exact, reordered], false),
+  ["2 shaders", "2 identical programs", "2 byte-identical after packing"]);
+assert.deepEqual(identityStats([exact, reordered, proof, restored], true),
+  ["4 shaders", "3 identical programs", "3 byte-identical after packing"]);
+assert.deepEqual(identityStats([exact, proof, {validation:"unknown"}], false),
+  ["3 shaders", "1 identical program"]);
 const statuses = ["dxbc-exact","program-exact","proved","conditional"];
 for (const validation of [...statuses,"unknown","unsupported","inconclusive","compile-error"]) {
   for (const packed of [true,false]) for (const ordered of [true,false]) {

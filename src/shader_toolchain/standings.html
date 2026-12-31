@@ -205,6 +205,18 @@ function totals(rows) {
   return results;
 }
 
+function identityStats(rows, ordered) {
+  const mode = ordered ? "restored" : "fxc";
+  const programs = rows.filter(row => category(row, mode) < 2).length;
+  const stats = [count(rows.length) + (rows.length === 1 ? " shader" : " shaders"),
+    count(programs) + (programs === 1 ? " identical program" : " identical programs")];
+  if (rows.every(row => typeof row.packed?.[mode] === "boolean")) {
+    const matches = rows.filter(row => category(row, ordered ? "packed-restored" : "packed") === 0).length;
+    stats.push(count(matches) + " byte-identical after packing");
+  }
+  return stats;
+}
+
 function meter(parent, sizes, total) {
   const bar = element("div", "", parent, "meter");
   bar.setAttribute("aria-hidden", "true");
@@ -351,12 +363,14 @@ function render() {
   const proof = r => ordered && r.restored ? r.restored : r;
   const goals = proved.reduce((n, r) => n + (proof(r).obligations || 0), 0);
   const second = proved.filter(r => proof(r).crossChecked).length;
-  const stats = [count(variants.length) + " shaders", count(goals) + " proof obligations"];
+  const stats = identityStats(variants, ordered);
+  if (proved.length) stats.push(count(goals) + " proof obligations");
   if (second) stats.push(count(second) + " programs cross-checked by cvc5");
   $("info").textContent = stats.join("  ·  ");
   const notes = [];
   if (packed) notes.push("These results compare the decompressed bytes in the rebuilt cache to the original shader.");
   else if (ordered) notes.push("This view includes any changes made by the optional operand-order pass.");
+  else if (sizes[0] + sizes[1] === variants.length) notes.push("Every FXC program matches without an SSA proof.");
   else if (sizes[3] + sizes[4] === 0) notes.push("Raw FXC passes every listed comparison without operand swaps.");
   else if (sizes[3]) notes.push("Conditional proofs depend on the arithmetic assumptions shown in the library.");
   if (sizes[4]) notes.push("Open an unresolved shader to inspect its validation result.");
