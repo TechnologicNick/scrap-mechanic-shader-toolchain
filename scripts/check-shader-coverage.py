@@ -52,6 +52,8 @@ PART_PROBES = [
      "response.gloss = metal.y;", "response.gloss = metal.x;"),
     ("dissolve edge glow", "SM_SHADER_0B8DE0A5BEBF4DFD",
      "lerp(edge.a, response.glow, fade)", "lerp(response.glow, edge.a, fade)"),
+    ("foliage occlusion", "SM_SHADER_3EAEE21CE6AB9B1D",
+     "response.occlusion = input.occlusion;", "response.occlusion = 1.0;"),
     ("ambient lights", WATER,
      "float3 color = (intensity * facing)", "float3 color = 16.0 + (intensity * facing)"),
     ("second light bit", WATER,

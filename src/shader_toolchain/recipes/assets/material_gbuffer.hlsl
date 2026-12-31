@@ -45,7 +45,7 @@ float4 PackMaterial(MaterialVaryings input, MaterialSurface surface)
     uint profile = vPaletteIndices.x;
     return float4(response, thickness, EncodeMaterialTag(MODEL_SKIN, profile));
 #elif PS_MATERIAL_FOILAGED
-    return float4(response, input.occlusion, EncodeMaterialTag(MODEL_FOLIAGE, 0u));
+    return float4(response, surface.response.occlusion, EncodeMaterialTag(MODEL_FOLIAGE, 0u));
 #elif PS_MATERIAL_TRANSLUCENT
     return float4(response, surface.thickness, EncodeMaterialTag(MODEL_TRANSLUCENT, 0u));
 #elif PS_GBUFFER_BLEND

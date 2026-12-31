@@ -130,6 +130,9 @@ float2 RemapMetalResponse(float2 response)
 #if SM_SURFACE
 struct MaterialResponse
 {
+#if PS_MATERIAL_FOILAGED && PS_PERM_GBUFFER
+    float occlusion;
+#endif
     float gloss;
     float specular;
     float glow;
@@ -342,6 +345,10 @@ MaterialResponse SampleSurface(MaterialVaryings input, out float3 normal, out fl
     albedo = lerp(edge.rgb, albedo, fade);
     response.glow = lerp(edge.a, response.glow, fade);
 #endif
+#endif
+#if PS_MATERIAL_FOILAGED && PS_PERM_GBUFFER
+    // Foliage carries vertex occlusion in the G-buffer instead of darkening its albedo.
+    response.occlusion = input.occlusion;
 #endif
     return response;
 }
