@@ -64,6 +64,11 @@ def select_shader_source(
 ) -> tuple[str | None, str, str]:
     """Choose exact bytecode or an unambiguous edited representation."""
     raw_changed = meaningfully_edited(shader, raw_source)
+    if raw_changed and shader.get("lift_status") == "declarations-only":
+        raise ToolchainError(
+            f"{shader['selector']}: hlsl/ contains only reflected declarations. "
+            "Restore that file and edit the implementation under semantic/."
+        )
     semantic_changed = False
     if semantic_source is not None or library_source is not None:
         baseline = shader.get("semantic_hlsl_token_sha256")

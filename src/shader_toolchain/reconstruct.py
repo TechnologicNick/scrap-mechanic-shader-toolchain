@@ -9,16 +9,19 @@ import shutil
 import subprocess
 import tempfile
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from . import dxbc as binary
+from .declarations import recipe_declarations
 from .hlsl import (
     hlsl_token_sha256,
     load_semantic_records,
     module_variants,
     render_factored_module,
 )
+from .reflect import ShaderReflector
 from .sbc import D3DCompiler, parse_cache, parse_payload, safe_stem
 
 
@@ -215,7 +218,8 @@ def default_dx_decompiler() -> Path:
 def run_3dmigoto(tool: Path, dxbc_files: list[Path], batch_size: int = 32) -> str:
     if not tool.is_file():
         raise ToolchainError(
-            f"3DMigoto decompiler not found at {tool}; run scripts/build-third-party.ps1"
+            f"3DMigoto decompiler not found at {tool}. Use --no-decompilers for readable HLSL "
+            "or run scripts/build-third-party.ps1 for the raw lifts too."
         )
     log: list[str] = []
     for start in range(0, len(dxbc_files), batch_size):
@@ -314,12 +318,79 @@ def render_module(source_name: str, variants: list[dict[str, Any]]) -> str:
     return render_factored_module(source_name, variants)
 
 
+def _mechanical_sources(
+    work: Path, shaders: list[dict], blobs: list[bytes], compiler: D3DCompiler,
+    migoto: Path, dx_decompiler: Path,
+) -> Iterator[tuple[str, str, str]]:
+    files = []
+    for shader in shaders:
+        path = work / f"{safe_stem(shader)}.dxbc"
+        path.write_bytes(blobs[shader["bundle_index"]])
+        files.append(path)
+    run_3dmigoto(migoto, [
+        path for shader, path in zip(shaders, files, strict=True)
+        if _supports_migoto(blobs[shader["bundle_index"]])
+    ])
+    for shader, path in zip(shaders, files, strict=True):
+        code = blobs[shader["bundle_index"]]
+        lifted = path.with_suffix(".hlsl")
+        if lifted.is_file() and lifted.stat().st_size:
+            hlsl = normalize_3dmigoto(
+                lifted.read_text(encoding="utf-8", errors="replace"),
+                compiler.to_assembly(code).decode("utf-8", errors="replace"),
+                shader["entry_point"],
+            )
+            yield hlsl, "3dmigoto", "lifted"
+            continue
+        fallback = path.with_suffix(".fallback.hlsl")
+        ok, _log = run_dx_decompiler(dx_decompiler, path, fallback)
+        if ok:
+            hlsl = normalize_dx_decompiler(
+                fallback.read_text(encoding="utf-8", errors="replace"),
+                shader["entry_point"],
+            )
+            yield hlsl, "dxdecompiler", "fallback-incomplete"
+        else:
+            yield _assembly_fallback(compiler, code), "assembly", "assembly-only"
+
+
+def _reflected_sources(shaders: list[dict], blobs: list[bytes]) -> Iterator[tuple[str, str, str]]:
+    reflector = ShaderReflector()
+    for shader in shaders:
+        try:
+            declarations = recipe_declarations(reflector, blobs[shader["bundle_index"]])
+        except ValueError as error:
+            raise ToolchainError(f"{shader['source_name']} {shader['shader_key']}: {error}") from error
+        yield declarations, "reflection", "declarations-only"
+
+
+def _check_shader_headers(shaders: list[dict]) -> None:
+    """Report uninitialized submodules before starting any expensive work."""
+    root = repository_root() / "third_party"
+    modules = {s["source_name"] for s in shaders}
+    headers = {
+        "post_smaa": ("SMAA/SMAA.hlsl",),
+        "cmp_fsr": ("FidelityFX-FSR/ffx-fsr/ffx_a.h", "FidelityFX-FSR/ffx-fsr/ffx_fsr1.h"),
+    }
+    for name in sorted(modules & headers.keys()):
+        for header in headers[name]:
+            if not (root / header).is_file():
+                raise ToolchainError(
+                    f"missing third_party/{header}. From the checkout, run "
+                    "git submodule update --init third_party/FidelityFX-FSR third_party/SMAA"
+                )
+
+
 def reconstruct(
     cache: Path,
     output: Path,
     migoto: Path | None = None,
     dx_decompiler: Path | None = None,
+    *,
+    no_decompilers: bool = False,
 ) -> dict[str, Any]:
+    if no_decompilers and (migoto is not None or dx_decompiler is not None):
+        raise ToolchainError("--no-decompilers cannot be combined with --3dmigoto or --dxdecompiler")
     if output.exists():
         raise ToolchainError(f"output path already exists: {output}")
     output_parent = output.resolve().parent
@@ -327,59 +398,29 @@ def reconstruct(
 
     header, payload = parse_cache(cache)
     metadata, bundle = parse_payload(payload)
+    shaders = metadata["shaders"]
+    for shader in shaders:
+        name = shader["source_name"]
+        if not name or Path(name).name != name or name == "..":
+            raise ToolchainError(f"invalid shader module name {name!r}")
+    _check_shader_headers(shaders)
     compiler = D3DCompiler()
     blobs = compiler.extract(bundle, metadata["shader_count"])
-    migoto = (migoto or default_migoto()).resolve()
-    dx_decompiler = (dx_decompiler or default_dx_decompiler()).resolve()
 
     with tempfile.TemporaryDirectory(prefix="sm-shaders-", dir=output_parent) as temporary:
         work = Path(temporary)
-        dxbc_dir = work / "dxbc"
-        dxbc_dir.mkdir()
         records: list[dict[str, Any]] = []
-        dxbc_files: list[Path] = []
-        assemblies: dict[int, str] = {}
-
-        for shader in metadata["shaders"]:
-            bytecode = blobs[shader["bundle_index"]]
-            dxbc = dxbc_dir / f"{safe_stem(shader)}.dxbc"
-            dxbc.write_bytes(bytecode)
-            dxbc_files.append(dxbc)
-            assemblies[shader["index"]] = compiler.to_assembly(bytecode).decode(
-                "utf-8", errors="replace"
+        modules: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        if no_decompilers:
+            sources = _reflected_sources(shaders, blobs)
+        else:
+            sources = _mechanical_sources(
+                work, shaders, blobs, compiler,
+                (migoto or default_migoto()).resolve(),
+                (dx_decompiler or default_dx_decompiler()).resolve(),
             )
 
-        run_3dmigoto(migoto, [
-            path for shader, path in zip(metadata["shaders"], dxbc_files, strict=True)
-            if _supports_migoto(blobs[shader["bundle_index"]])
-        ])
-        modules: dict[str, list[dict[str, Any]]] = defaultdict(list)
-
-        for shader, dxbc in zip(metadata["shaders"], dxbc_files, strict=True):
-            lifted = dxbc.with_suffix(".hlsl")
-            backend = "3dmigoto"
-            lift_status = "lifted"
-            if lifted.is_file() and lifted.stat().st_size:
-                hlsl = normalize_3dmigoto(
-                    lifted.read_text(encoding="utf-8", errors="replace"),
-                    assemblies[shader["index"]],
-                    shader["entry_point"],
-                )
-            else:
-                backend = "dxdecompiler"
-                fallback = dxbc.with_suffix(".fallback.hlsl")
-                ok, _log = run_dx_decompiler(dx_decompiler, dxbc, fallback)
-                if ok:
-                    hlsl = normalize_dx_decompiler(
-                        fallback.read_text(encoding="utf-8", errors="replace"),
-                        shader["entry_point"],
-                    )
-                    lift_status = "fallback-incomplete"
-                else:
-                    hlsl = _assembly_fallback(compiler, blobs[shader["bundle_index"]])
-                    backend = "assembly"
-                    lift_status = "assembly-only"
-
+        for shader, (hlsl, backend, lift_status) in zip(shaders, sources, strict=True):
             selector = f"SM_SHADER_{shader['shader_key'][2:].upper()}"
             record = {
                 key: value for key, value in shader.items() if key != "resource_id_indices"
@@ -421,6 +462,10 @@ def reconstruct(
         from .recipes import apply_recipes
 
         semantic_recipes = apply_recipes(staging, records, blobs, compiler)
+        if no_decompilers:
+            missing = sorted({s["source_name"] for s in records if not s.get("semantic_hlsl_path")})
+            if missing:
+                raise ToolchainError(f"no readable recipe for {', '.join(missing)} in this cache")
 
         factored_hlsl_bytes = sum(
             path.stat().st_size for path in hlsl_dir.glob("*.hlsl")
@@ -466,6 +511,6 @@ def reconstruct(
             encoding="utf-8",
             newline="\n",
         )
+        verify_output(staging)
         shutil.move(str(staging), str(output))
-        verify_output(output)
         return summary

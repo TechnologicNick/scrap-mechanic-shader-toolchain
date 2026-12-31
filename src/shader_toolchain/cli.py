@@ -72,6 +72,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reconstruct_parser.add_argument("cache", type=Path)
     reconstruct_parser.add_argument("output", type=Path)
+    reconstruct_parser.add_argument(
+        "--no-decompilers", action="store_true",
+        help="use Windows reflection for bindings and skip the raw decompiler output",
+    )
     reconstruct_parser.add_argument("--3dmigoto", type=Path, dest="migoto")
     reconstruct_parser.add_argument("--dxdecompiler", type=Path)
     verify_parser = commands.add_parser(
@@ -378,6 +382,7 @@ def main() -> int:
                 args.output,
                 migoto=args.migoto,
                 dx_decompiler=args.dxdecompiler,
+                no_decompilers=args.no_decompilers,
             )
             print(json.dumps(summary, indent=2, sort_keys=True))
             return 0

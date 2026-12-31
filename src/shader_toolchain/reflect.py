@@ -161,7 +161,7 @@ class ShaderReflector:
         ]
         self.reflect.restype = HRESULT
 
-    def _type(self, pointer: int) -> dict[str, Any]:
+    def _type(self, pointer: int, names: bool) -> dict[str, Any]:
         desc = ShaderTypeDesc()
         result = _method(pointer, 0, HRESULT, ctypes.POINTER(ShaderTypeDesc))(
             pointer, ctypes.byref(desc)
@@ -170,10 +170,15 @@ class ShaderReflector:
             raise RuntimeError(f"shader type reflection failed: 0x{result & 0xffffffff:08x}")
         members = []
         get_member = _method(pointer, 1, ctypes.c_void_p, UINT)
+        if names and desc.Members:
+            get_name = _method(pointer, 3, ctypes.c_char_p, UINT)  # GetMemberTypeName
         for index in range(desc.Members):
-            member = get_member(pointer, index)
-            members.append(self._type(member))
+            member = self._type(get_member(pointer, index), names)
+            if names:
+                member["name"] = _text(get_name(pointer, index))
+            members.append(member)
         return {
+            **({"type_name": _text(desc.Name)} if names else {}),
             "class": desc.Class,
             "type": desc.Type,
             "rows": desc.Rows,
@@ -183,7 +188,7 @@ class ShaderReflector:
             "members": members,
         }
 
-    def _constant_buffer(self, pointer: int, bindings: dict[str, int]) -> dict[str, Any]:
+    def _constant_buffer(self, pointer: int, bindings: dict[str, int], names: bool) -> dict[str, Any]:
         desc = ShaderBufferDesc()
         result = _method(pointer, 0, HRESULT, ctypes.POINTER(ShaderBufferDesc))(
             pointer, ctypes.byref(desc)
@@ -203,24 +208,29 @@ class ShaderReflector:
             variable_type = _method(variable, 1, ctypes.c_void_p)(variable)
             variables.append(
                 {
+                    **({"name": _text(variable_desc.Name)} if names else {}),
                     "offset": variable_desc.StartOffset,
                     "size": variable_desc.Size,
-                    "type": self._type(variable_type),
+                    "type": self._type(variable_type, names),
                 }
             )
         variables.sort(key=lambda item: (item["offset"], item["size"]))
         return {
+            **({"name": _text(desc.Name)} if names else {}),
             "bind_point": bindings.get(_text(desc.Name), -1),
             "type": desc.Type,
             "size": desc.Size,
             "variables": variables,
         }
 
-    def abi(self, bytecode: bytes, *, include_bindings: bool = False) -> dict[str, Any]:
+    def abi(
+        self, bytecode: bytes, *, include_bindings: bool = False, include_buffer_names: bool = False,
+    ) -> dict[str, Any]:
         """Return the portable ABI, optionally including names and physical I/O slots.
 
         A draw fixture needs the actual register layout for VS-to-PS linkage.
-        Keep it opt-in so these details do not alter existing ABI fingerprints.
+        Only declaration recovery needs buffer and member names. Keep them out
+        of runtime comparisons and ABI fingerprints.
         """
         source = ctypes.create_string_buffer(bytecode)
         reflection = ctypes.c_void_p()
@@ -301,7 +311,7 @@ class ShaderReflector:
             get_buffer = _method(reflection.value, 4, ctypes.c_void_p, UINT)
             buffers = [
                 self._constant_buffer(
-                    get_buffer(reflection.value, index), constant_buffer_bindings
+                    get_buffer(reflection.value, index), constant_buffer_bindings, include_buffer_names
                 )
                 for index in range(desc.ConstantBuffers)
             ]
