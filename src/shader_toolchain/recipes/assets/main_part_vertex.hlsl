@@ -228,8 +228,12 @@ MaterialVaryings mainVS(PartVertex vertex)
 #if TRANSFER_SCREEN_UV
     result.screen = ProjectScreenUv(result.position);
 #endif
+#if PARALLAX_PLANE || DISCARD_BEHIND_CENTER || VS_SKIP_OPTIMIZATION
+    // Reading the three rows individually lets FXC reuse the final translation
+    // component even when this pass omits the plane varying.
+    float3 origin = float3(placement[0].w, placement[1].w, placement[2].w); // Preserve /Od row packing.
+#endif
 #if PARALLAX_PLANE || DISCARD_BEHIND_CENTER
-    float3 origin = float3(placement[0].w, placement[1].w, placement[2].w);
     float4 viewOrigin = mul(worldToView, float4(origin, 1.0));
     float4 plane = float4(viewOrigin.xyz, 0.0);
     result.planeOrigin = plane;

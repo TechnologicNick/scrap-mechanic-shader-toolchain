@@ -8,10 +8,14 @@ from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.reflect import ShaderReflector
 from shader_toolchain.sbc import D3DCompiler
+from shader_toolchain.slice_hlsl import slice_entry_point
 
 
 def part_vertex(*flags: str) -> str:
     source = """
+// SM_ENTRY_POINTS mainVS
+// SM_SPECIALIZE_HELPERS 2
+// SM_BINDINGS_BEGIN
 cbuffer Camera : register(b5)
 {
     float4x4 cb_xViewToProjection;
@@ -20,6 +24,7 @@ cbuffer Camera : register(b5)
 cbuffer Frame : register(b12) { float3 cb_vShake; }
 cbuffer Parents : register(b7) { float4x4 transformArray[1024]; }
 cbuffer Bones : register(b4) { float4x4 xBones[128]; }
+// SM_BINDINGS_END
 """
     for name in ("material_varyings", "material_paint", "material_vertex", "main_part_vertex"):
         source += asset(name + ".hlsl") + "\n"
@@ -38,6 +43,28 @@ def test_full_placement_keeps_paint_and_shake_in_distinct_lanes() -> None:
     assert "INSTANCE_DATA0.x" in paint and "INSTANCE_DATA0.y" not in paint
     assert "INSTANCE_DATA0.y" in clip and "INSTANCE_DATA0.x" not in clip
     assert "LTW0" in clip and "cb7[" not in clip
+
+
+def test_unoptimized_grid_reuses_the_last_translation_component_without_parallax() -> None:
+    source = part_vertex("VS_SKEL_ANIM", "VS_SKIP_OPTIMIZATION")
+    source = source.replace("[1024]", "[8]").replace("[128]", "[8]")
+    standalone = slice_entry_point(source, "mainVS")
+    assert len(standalone) < len(source)
+    compiler = D3DCompiler()
+
+    def build(text: str) -> bytes:
+        return compiler.compile(text, "mainVS", "vs_5_0", skip_optimization=True, release=True)
+
+    code = build(standalone)
+    assert code == build(source)
+    # FXC transposes the parent transform for the three position dots. The
+    # final add already wrote the twelfth component in its destination lane.
+    ops = compiler.to_assembly(code).decode().splitlines()
+    parent = max(i for i, line in enumerate(ops) if "cb7[" in line)
+    position = ops.index("mov r0.xyz, v0.xyzx", parent)
+    moves = ops[parent + 2:position]
+    assert len(moves) == 11
+    assert all(re.fullmatch(r"mov r\d+\.[xyzw], r\d+\.[xyzw]", line) for line in moves)
 
 
 def test_skinned_grid_vertex_packs_uv_sets_and_preserves_the_tangent_frame() -> None:
