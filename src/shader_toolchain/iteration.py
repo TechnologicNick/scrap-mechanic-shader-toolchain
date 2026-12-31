@@ -20,6 +20,13 @@ from .reconstruct import ToolchainError
 from .sbc import PROFILES, variant_flags
 
 
+def passes_check(row: dict, program_exact: bool) -> bool:
+    """Keep the original proof verdict visible even under a stricter edit policy."""
+    if program_exact:
+        return row["status"] in ("dxbc-exact", "program-exact") and row.get("program_exact") is True
+    return row["status"] in SUCCESS
+
+
 def representatives(rows: list[dict], limit: int, failures: set[str]) -> list[dict]:
     """Deterministic greedy coverage of stages, positive and absent defines.
 
@@ -201,11 +208,13 @@ def _bodies(module, rows, direct, store=None, stats=None):
 def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector=None,
           quick=None, strict=False, ordered_only=False, timeout_ms=5000, jobs=4, pool=None,
           preview=None, device=None, cases=64, semantic=None, restore_order=False, game_samplers=None,
-          progress=None):
+          program_exact=False, progress=None):
     """Reuse a row only after checking its full dependency snapshot and original bytes."""
     start = time.perf_counter()
     if ordered_only and restore_order:
         raise ToolchainError("--ordered-only checks raw FXC. Use --restore-order alone to check both.")
+    if program_exact and restore_order:
+        raise ToolchainError("--program-exact checks raw FXC and cannot be combined with --restore-order")
     if cases < 1:
         raise ToolchainError("device case count must be positive")
     if game_samplers is not None and not device:
@@ -230,8 +239,17 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
     pending = deque()
     owned = None
     scope = key(str(corpus), str(shared), options, restore_order)
+    if program_exact:
+        # A previous SSA proof is still useful for diagnostics. Reuse it,
+        # but track the selectors to retry separately for this policy.
+        scope = key(scope, "program-exact")
     total = 0
     selected = []
+
+    def remember(failure_id, row):
+        failed = not passes_check(row, program_exact)
+        if bool(store.read("failure", failure_id)) != failed:
+            store.write("failure", failure_id, failed)
 
     def finish():
         entry, specialized, failure_id, task = pending.popleft()
@@ -240,7 +258,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
         if row["status"] in SUCCESS:
             store.write("result", entry, row)
             store.write("specialized", specialized, row)
-        store.write("failure", failure_id, row["status"] not in SUCCESS)
+        remember(failure_id, row)
         results.append(row)
 
     try:
@@ -270,8 +288,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
                 if hit is None:
                     missing.append((row, src, entry, failure_id))
                 else:
-                    if store.read("failure", failure_id):
-                        store.write("failure", failure_id, False)
+                    remember(failure_id, hit)
                     results.append(hit)
                     stats["result_hits"] += 1
             if not missing:
@@ -288,8 +305,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
                     # An inactive edit reached this module but left this FXC
                     # input intact. Avoid shipping the whole source to a worker.
                     store.write("result", entry, hit)
-                    if store.read("failure", failure_id):
-                        store.write("failure", failure_id, False)
+                    remember(failure_id, hit)
                     results.append(hit)
                     stats["specialized_hits"] += 1
                     continue
@@ -310,7 +326,7 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
             results = render(preview, corpus, store, path, versions, options, records,
                              selected, pool, jobs, stats, root)
             for record in results:
-                store.write("failure", key(scope, record["selector"]), record["status"] not in SUCCESS)
+                remember(key(scope, record["selector"]), record)
         if device and results:
             from .iteration_devices import test_devices
 
@@ -324,6 +340,8 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
         raise ToolchainError("no shaders match this selection")
     results.sort(key=lambda r: r["selector"])
     summary = summarize(results)
+    if program_exact:
+        summary["program_exact_failures"] = sum(not passes_check(r, True) for r in results)
     summary.update(eligible=total, sampled=len(results) < total, strict=strict,
                    ordered_only=ordered_only, restore_order=restore_order,
                    source="shared" if shared else "assets" if semantic else "semantic",
@@ -395,6 +413,7 @@ def run(args):
                         args.corpus, args.cache, modules=args.modules, shared=args.shared,
                         selector=args.selector, quick=args.quick, strict=args.strict,
                         ordered_only=args.ordered_only, timeout_ms=args.timeout_ms,
+                        program_exact=args.program_exact,
                         restore_order=args.restore_order,
                         jobs=args.jobs, pool=pool, preview=preview, semantic=semantic,
                         device=args.device, cases=args.cases, game_samplers=args.game_samplers,
@@ -411,11 +430,13 @@ def run(args):
                     with args.report.open("x", encoding="utf-8") as file:
                         json.dump(result, file, indent=2)
                 summary = result["summary"]
-                failures = [r for r in result["shaders"] if r["status"] not in SUCCESS]
+                failures = [r for r in result["shaders"] if not passes_check(r, args.program_exact)]
                 print(json.dumps({k: v for k, v in summary.items() if k != "by_module"}), flush=True)
                 for row in failures[:10]:
-                    print(row["source_name"], row["selector"], row["status"],
-                          row.get("reason", row.get("countermodel", "")), flush=True)
+                    reason = row.get("reason", row.get("countermodel", ""))
+                    if args.program_exact and row["status"] in SUCCESS:
+                        reason = "--program-exact requires identical FXC program bytes"
+                    print(row["source_name"], row["selector"], row["status"], reason, flush=True)
                     if hint := difference_hint(row):
                         print("  " + hint, flush=True)
                 if not args.watch:

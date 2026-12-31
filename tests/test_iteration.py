@@ -67,6 +67,62 @@ def test_policies_and_original_bytes(demo, tmp_path):
         check(demo, cache)
 
 
+def test_program_exact_remembers_cached_symbolic_results(demo, tmp_path, capsys):
+    from shader_toolchain.cli import build_parser
+    from shader_toolchain.iteration import run
+
+    cache = tmp_path / "development.db"
+    args = build_parser().parse_args([
+        "check", "--program-exact", "--corpus", str(demo), "--cache", str(cache), "-j", "1",
+    ])
+    before = check(demo, cache, jobs=1)
+    assert before["summary"]["statuses"] == {"dxbc-exact": 1, "conditional": 1}
+    assert run(args) == 2
+    message = capsys.readouterr().out
+    assert "SM_SHADER_000000000000000B conditional --program-exact" in message
+    assert '"result_hits": 2' in message
+    assert '"program_exact_failures": 1' in message
+
+    # A successful ordinary check must leave the exact policy's retry list intact.
+    assert check(demo, cache, jobs=1, quick=1)["shaders"] == before["shaders"][:1]
+    exact = dict(program_exact=True, quick=1, jobs=1)
+    assert check(demo, cache, **exact)["shaders"] == before["shaders"][1:]
+    with pytest.raises(ToolchainError, match="--program-exact"):
+        check(demo, cache, **exact, restore_order=True)
+    file = demo / "semantic/demo.hlsl"
+    file.write_text(file.read_text().replace("p.y * p.x", "p.x * p.y"))
+    assert run(args) == 0
+    assert '"program_exact_failures": 0' in capsys.readouterr().out
+    assert check(demo, cache, **exact)["shaders"][0]["selector"].endswith("A")
+
+
+def test_program_exact_accepts_container_changes_and_rejects_ssa_and_abi_changes():
+    from shader_toolchain.iteration import passes_check
+    from shader_toolchain.proof.solver import verify_bytecodes
+    from shader_toolchain.sbc import D3DCompiler
+
+    compiler = D3DCompiler()
+    source = """uint main(nointerpolation uint4 v : TEXCOORD0) : SV_Target {
+        return v.x == 2 ? v.y : v.x == 3 ? v.z : 0;
+    }"""
+
+    def compile_pixel(text):
+        return compiler.compile(text, "main", "ps_5_0", release=True)
+
+    raw = compile_pixel(source)
+    packed, = compiler.extract(compiler.compress([raw]), 1)
+    reordered = compile_pixel(source.replace("2 ? v.y : v.x == 3 ? v.z", "3 ? v.z : v.x == 2 ? v.y"))
+    renamed = compile_pixel(source.replace("TEXCOORD0", "CUSTOM1"))
+    for candidate, status, accepted in (
+        (raw, "dxbc-exact", True), (packed, "program-exact", True),
+        (reordered, "proved", False), (renamed, "interface-changed", False),
+    ):
+        row = verify_bytecodes(raw, candidate, ordered_only=True).record
+        assert row["status"] == status
+        assert passes_check(row, True) == accepted
+        assert passes_check(row, False) == (status != "interface-changed")
+
+
 @pytest.mark.skipif(not has_writer, reason="optional vkd3d-shader library unavailable")
 def test_restored_edit_reuses_raw_proofs_and_replays_both_previews(demo, tmp_path):
     from shader_toolchain.proof.replay import replay
@@ -379,6 +435,12 @@ def test_release_is_fresh_and_requires_both_devices(demo, tmp_path, monkeypatch,
     assert (target / "sources.zip").is_file()
     assert (target / "library/index.html").is_file()
 
+    args.program_exact = True
+    args.release = tmp_path / "exact"
+    with pytest.raises(ToolchainError, match="--program-exact rejected raw FXC"):
+        release.release(args)
+    assert not args.release.exists()
+    args.program_exact = False
     args.ordered_only = True
     args.release = tmp_path / "ordered"
     with pytest.raises(ToolchainError, match="ordered-only rejected raw FXC"):
@@ -395,3 +457,9 @@ def test_release_is_fresh_and_requires_both_devices(demo, tmp_path, monkeypatch,
     proofs = json.loads((args.release / "library/proofs.json").read_bytes())
     assert "fp32" not in proofs["summary"]
     assert all(r["ordered_only"] and not r["assumptions"] for r in proofs["shaders"])
+
+    args.program_exact, args.ordered_only = True, False
+    args.release = tmp_path / "exact"
+    assert release.release(args) == 0
+    summary = json.loads((args.release / "release.json").read_bytes())["summary"]
+    assert summary["program_exact"] and summary["independent"]["exact"] == 2

@@ -9,6 +9,7 @@ corpus or game.
 
 ```powershell
 uv run sm-shaders check main_part --selector 0005E3CE8AA239F3
+uv run sm-shaders check main_part --program-exact --quick --watch
 uv run sm-shaders check main_part --quick
 uv run sm-shaders check main_part main_asset --quick 16 --watch
 uv run sm-shaders check main_part --quick 16 --restore-order --preview build/ordered-live --watch
@@ -27,6 +28,13 @@ whole corpus. A single selector can be given with or without `SM_SHADER_`.
   `sampled` and `eligible` in the summary show what was covered. A sample can
   miss a specific branch or interaction. Run a whole-module check before
   accepting a change.
+* `--program-exact` requires the raw FXC instruction bytes and runtime
+  interface to match. It accepts both `dxbc-exact` and `program-exact`.
+  An SSA proof still appears in the report, but each such result counts
+  toward `program_exact_failures` and makes a single run exit with code 2.
+  The checker reuses cached evidence and remembers failed selectors for
+  the next exact `--quick` run. This policy works with `--preview` and
+  `--watch` and excludes `--restore-order`.
 * `--strict` cross-checks symbolic proofs with cvc5. This still permits
   explicit floating-point symmetry assumptions. Add `--ordered-only` to
   reject those assumptions. Exact binary matches need no solver.
@@ -146,6 +154,11 @@ release also checks the reference FP32 lemmas. Conditional proofs retain
 their labels and reference-model restrictions.
 Use the separate [cache binding checks](TRANSLATION-VALIDATION.md) when
 shipping a rebuilt SBC. Refresh recipe edits into the corpus before release.
+
+With `--program-exact`, the release requires both the native checker and
+Node to confirm program identity before device tests and publication.
+This mode checks the selected modules. To verify the packed DXBC and
+the entire compressed SBC, use [`build --byte-exact`](TRANSLATION-VALIDATION.md#require-byte-identity-for-publication).
 
 With `--ordered-only`, the release requires every raw FXC program to pass
 without any arithmetic swap assumptions. It skips the unused reference

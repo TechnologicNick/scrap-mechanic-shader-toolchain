@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .artifacts import digest
 from .export import archive_sources, export_library
+from .iteration import passes_check
 from .iteration_devices import test_devices
 from .progress import report_progress
 from .proof.order import require_ordered_raw
@@ -25,6 +26,8 @@ def release(args):
         raise ToolchainError("--release takes complete corpus modules and runs both devices")
     if args.ordered_only and args.restore_order:
         raise ToolchainError("--ordered-only cannot be combined with --restore-order")
+    if args.program_exact and args.restore_order:
+        raise ToolchainError("--program-exact checks raw FXC and cannot be combined with --restore-order")
     if args.timeout_ms != 5000:
         raise ToolchainError("--release uses the viewer's standard solver timeout")
     if args.jobs < 1 or args.cases < 1:
@@ -45,17 +48,22 @@ def release(args):
         root = Path(temp) / "release"
         viewer = root / "library"
         print("Compiling and checking the exported HLSL with both solvers", file=sys.stderr, flush=True)
+        fp32 = not (args.ordered_only or args.program_exact)
         export_library(corpus, viewer, modules=args.modules, viewer=True,
-                       jobs=args.jobs, cross_check=True, fp32=not args.ordered_only,
+                       jobs=args.jobs, cross_check=True, fp32=fp32,
                        ordered_only=args.ordered_only, restore_order=args.restore_order,
                        verify_shared=True, progress=report_progress)
         report = json.loads((viewer / "proofs.json").read_bytes())
         rows = report["shaders"]
         if (len(rows) != len(selected)
                 or {s["selector"] for s in selected} != {s["selector"] for s in rows}
-                or (not args.ordered_only and report["summary"]["fp32"]["conditional_remaining"])
+                or (fp32 and report["summary"]["fp32"]["conditional_remaining"])
                 or report["summary"]["unresolved"]):
             raise ToolchainError("missing or unresolved shaders in release")
+        if args.program_exact:
+            for row in rows:
+                if not passes_check(row, True):
+                    raise ToolchainError(f"{row['selector']}: --program-exact rejected raw FXC ({row['status']})")
         if args.ordered_only:
             for row in rows:
                 require_ordered_raw(row["selector"], row)
@@ -76,6 +84,7 @@ def release(args):
         checked = json.loads(independent.stdout)
         if (checked["open"] or checked["snapshots"] != len(rows)
                 or checked["matchedCorpus"] != len(rows) or checked["checkedDisplay"] != len(rows)
+                or args.program_exact and checked["exact"] + checked["program"] != len(rows)
                 or (args.ordered_only or args.restore_order) and checked["conditional"]
                 or args.restore_order and checked["restored"] != changed):
             raise ToolchainError("independent checker left open obligations")
@@ -107,6 +116,7 @@ def release(args):
             "variants": len(rows), "statuses": report["summary"]["statuses"],
             "matched_shared": len(shared),
             "restore_order": args.restore_order, "ordered_only": args.ordered_only, "changed": changed,
+            "program_exact": args.program_exact,
             "independent": checked, "devices": devices, "sources_sha256": archive["sha256"],
             "proofs_sha256": digest((viewer / "proofs.json").read_bytes()),
         }

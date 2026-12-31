@@ -54,6 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--release", type=Path, metavar="DIR",
                        help="fresh whole-module checks, both devices, viewer and HLSL ZIP")
     check.add_argument("--strict", action="store_true", help="require cvc5 as a second solver")
+    check.add_argument("--program-exact", action="store_true",
+                       help="require matching raw FXC program bytes and runtime interface")
     check.add_argument("--ordered-only", action="store_true", help="reject floating-point swaps")
     check.add_argument("--restore-order", action="store_true",
                        help="also restore operand order and check the emitted program")
