@@ -76,6 +76,9 @@ SamplerState LinearClampClamp : register(s6);
 
 def test_spherical_impostor_retains_both_view_axes_and_the_depth_only_push() -> None:
     declarations = """
+// SM_ENTRY_POINTS mainVS mainPS
+// SM_BINDINGS_BEGIN
+#if VERTEX_SHADER
 cbuffer CB_PROJECTION : register(b5) {
     float4x4 viewToWorld, worldToView, worldToViewProjection;
     uint2 cb_vuViewportSize;
@@ -83,11 +86,15 @@ cbuffer CB_PROJECTION : register(b5) {
 cbuffer CB_IMPOSTORS : register(b6) {
     struct { float3 vCenter; float fRadius; float fPush; float3 pad; } vecImpostorSlots[256];
 }
-Texture2DArray<float4> taDif : register(t0), taNormalMaterial : register(t1);
+#else
+Texture2DArray<float4> taDif : register(t0);
+Texture2DArray<float4> taNormalMaterial : register(t1);
 Texture2D<float4> tDitherNoise : register(t14);
 SamplerState PointWrapWrap : register(s0);
 SamplerState PointClampClamp : register(s1);
 SamplerState LinearClampClamp : register(s6);
+#endif
+// SM_BINDINGS_END
 """
     compiler = D3DCompiler()
     for mode in ("DEPTH", "GBUFFER"):
@@ -96,6 +103,12 @@ SamplerState LinearClampClamp : register(s6);
         ps = stage_source(IMPOSTOR, flags, declarations)
         vertex = compiler.compile(vs, "mainVS", "vs_5_0")
         pixel = compiler.compile(ps, "mainPS", "ps_5_0")
+        # Removing unused material tags once changed which atlas coordinate
+        # FXC fused into a multiply-add. Check both forms of the entry point.
+        shared = "".join(f"#define {flag} 1\n" for flag in flags) + declarations
+        shared += "\n".join(asset(name + ".hlsl") for name in (IMPOSTOR.varyings, *IMPOSTOR.pixel))
+        assert "MODEL_HAIR" in shared and "MODEL_HAIR" not in ps
+        assert compiler.compile(shared, "mainPS", "ps_5_0") == pixel
         check_stage_linkage(vertex, pixel)
         check_stage_linkage(material_vertex(compiler, flags, "main_impostor"), pixel)
         execution = material_execution({"stage": "pixel", "defines": flags}, pixel)

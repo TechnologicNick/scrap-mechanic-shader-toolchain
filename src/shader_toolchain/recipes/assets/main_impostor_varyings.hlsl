@@ -14,7 +14,9 @@ struct ImpostorVaryings
 
 float2 ImpostorAtlasUv(float2 uv, float tile)
 {
-    float2 local = uv / 6.0;
-    float row = tile / 6.0;
-    return float2(fmod(tile, 6.0), floor(row)) / 6.0 + local;
+    const float tilesPerAxis = 6.0;
+    float2 local = uv / tilesPerAxis;
+    local.y += floor(tile / tilesPerAxis) / tilesPerAxis;
+    local.x += fmod(tile, tilesPerAxis) / tilesPerAxis;
+    return local;
 }

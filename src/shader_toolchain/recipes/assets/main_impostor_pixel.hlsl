@@ -21,8 +21,8 @@ float ChooseTile(ImpostorVaryings input, float noise)
 
 GBuffer mainPS(ImpostorVaryings input)
 {
-    float noise = tDitherNoise.SampleLevel(PointWrapWrap, input.ditherUv, 0).r;
     float4 paint = UnpackPaint(input.paint);
+    float noise = tDitherNoise.SampleLevel(PointWrapWrap, input.ditherUv, 0).r;
     if (paint.a < noise)
         discard;
 
@@ -34,8 +34,9 @@ GBuffer mainPS(ImpostorVaryings input)
 
     float s, c;
     sincos(input.rotation, s, c);
+    float2x2 rotation = float2x2(c, -s, s, c);
     float3 normal = DecodeOctNormal(surface.xy);
-    normal.xy = mul(float2x2(c, -s, s, c), normal.xy);
+    normal.xy = mul(rotation, normal.xy);
     float4 diffuse = taDif.SampleLevel(LinearClampClamp, coord, 0);
 
     GBuffer output;

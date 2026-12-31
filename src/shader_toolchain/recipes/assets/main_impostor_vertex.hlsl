@@ -60,8 +60,10 @@ ImpostorVaryings mainVS(ImpostorVertex vertex)
     // The centers of the first and last rings lie half a step from the poles.
     const float pi = 3.14159265;
     const float ringAngle = pi / 7.0;
-    float polar = acos(-vertex.view.y) - 0.5 * ringAngle;
-    float azimuth = atan2(vertex.view.x, vertex.view.z) + pi;
+    float azimuth = pi + atan2(vertex.view.x, vertex.view.z);
+    // The atlas measures the polar angle from the negative Y axis.
+    float down = vertex.view.y * -1.0;
+    float polar = acos(down) - 0.5 * ringAngle;
     float nearest = round(polar / ringAngle);
     float tilt = polar / ringAngle - nearest;
     float latitude = min(nearest, 7.0);
