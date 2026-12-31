@@ -22,6 +22,202 @@ function checkShaderLayout(left, right, programs, claim) {
     if (!op.args.length || /^(if|breakc|continuec|retc|discard|store_.+|atomic_.+)$/.test(op.name)) return 0;
     return 1;
   }
+  function statistics() {
+    return [left, right].map(side => {
+      const bytes = side.chunks.get("STAT");
+      check(bytes?.length === 148, "missing SM5 statistics");
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+      return Array.from({length: 37}, (_, j) => view.getUint32(j * 4, true));
+    });
+  }
+  function flow() {
+    const successors = x.map(() => []), choices = [], loops = [];
+    function edge(from, to) { successors[from].push(to); }
+    x.forEach(({name}, i) => {
+      if (!["else", "endloop", "break", "continue", "ret"].includes(name)) edge(i, i + 1);
+      switch (name) {
+        case "if": choices.push(i); break;
+        case "else": edge(choices.pop(), i + 1); choices.push(i); break;
+        case "endif": edge(choices.pop(), i + 1); break;
+        case "loop": loops.push({start: i + 1, exits: []}); break;
+        case "continue": case "continuec": edge(i, loops.at(-1).start); break;
+        case "break": case "breakc": loops.at(-1).exits.push(i); break;
+        case "endloop": {
+          const loop = loops.pop();
+          edge(i, loop.start);
+          for (const j of loop.exits) edge(j, i + 1);
+          break;
+        }
+      }
+    });
+    return successors;
+  }
+  function guarded(changed) {
+    check(changed.length <= 16, "too many changed instructions");
+    const stats = statistics(), sides = [programs.a, programs.b];
+    const temporaries = sides.map((p, index) => {
+      check(p.temporaries.length === 1, "expected dcl_temps");
+      const {count} = p.temporaries[0];
+      check(count === stats[index][1], "STAT temporary count");
+      for (const op of p.body) {
+        for (const arg of op.args) {
+          for (const reg of [arg, arg.relative]) {
+            if (reg?.bank === "r") check(reg.indices[0] < count, "undeclared temporary");
+          }
+        }
+      }
+      return count;
+    });
+    const skip = 4 * (programs.a.temporaries[0].offset + 1);
+    check(programs.a.temporaries[0].offset === programs.b.temporaries[0].offset &&
+      same(left.code.subarray(0, 4), right.code.subarray(0, 4)) &&
+      same(left.code.subarray(8, skip), right.code.subarray(8, skip)) &&
+      same(left.code.subarray(skip + 4, 4 * x[0].offset), right.code.subarray(skip + 4, 4 * y[0].offset)),
+      "different declarations");
+    function category(op) {
+      check(!op.flags && op.mode === op.name && ["r", "o"].includes(op.args[0]?.bank), "operation flags");
+      for (const a of op.args) {
+        const q = a.relative;
+        check(!a.precision && ["r", "v", "o", "literal", "icb"].includes(a.bank) &&
+          (!a.modifier || (op.name === "mov" && a.modifier === 1)) &&
+          (!q || (a.bank === "icb" && ["r", "v"].includes(q.bank) && !q.precision && !q.modifier)),
+          "unsupported operand");
+      }
+      const n = {mov: op.args[1]?.modifier ? 4 : 19, movc: 20, mul: 4, or: 6, and: 6}[op.name];
+      check(n, "unsupported replacement");
+      return n;
+    }
+    const expected = [...stats[0]];
+    expected[1] = temporaries[1];
+    const blocks = [];
+    for (const i of changed) {
+      --expected[category(x[i])];
+      ++expected[category(y[i])];
+      if (blocks.at(-1)?.end === i) ++blocks.at(-1).end;
+      else blocks.push({start: i, end: i + 1});
+    }
+    check(same(expected, stats[1]), "unexpected STAT change");
+
+    const key = (arg, i) => arg.slot + "." + "xyzw"[i];
+    function access(op) {
+      const reads = new Set(), writes = new Set();
+      function add(arg, dest) {
+        if (arg.bank === "r" || arg.bank === "o") {
+          for (const lane of arg.lanes) dest.add(key(arg, lane));
+        }
+      }
+      op.args.forEach((a, i) => {
+        add(a, i < destCount(op) ? writes : reads);
+        if (a.relative) add(a.relative, reads);
+      });
+      return {reads, writes};
+    }
+    // Trace each changed destination forwards. Any path to a use before
+    // the next write makes the value live. Include indirect addresses.
+    const uses = sides.map(p => p.body.map(access)), edges = flow();
+    function live(lane, start) {
+      if (lane.startsWith("o")) return true;
+      return uses.some(side => {
+        const seen = new Set([start]);
+        for (const i of seen) {
+          if (side[i].reads.has(lane)) return true;
+          if (!side[i].writes.has(lane)) for (const j of edges[i]) seen.add(j);
+        }
+        return false;
+      });
+    }
+
+    // These expressions are also the labels in the case table. Keep MUL
+    // and negation symbolic, with their original operand order and nesting.
+    const all = "0xffffffff", none = "0";
+    function literal(n) {
+      return n === 0 ? none : "0x" + n.toString(16).padStart(8, "0");
+    }
+    function evaluate(p, start, end, inputs, outputs) {
+      const values = new Map(inputs);
+      function source(a, i) {
+        const component = lane(a, i);
+        const name = key(a, component);
+        let value = values.get(name) ?? name;
+        if (a.bank === "literal") value = literal(a.bits[component]);
+        if (a.bank === "icb") {
+          const index = a.indices[0];
+          if (a.relative) {
+            const offset = index ? " + " + index : "";
+            value = "icb[" + source(a.relative, 0) + offset + "]." + "xyzw"[component];
+          } else {
+            check(index * 4 + component < p.constants.length, "immediate address");
+            value = literal(p.constants[index * 4 + component]);
+          }
+        }
+        return a.modifier ? "neg(" + value + ")" : value;
+      }
+      function alu(name, a, b, c) {
+        if (name === "mov") return a;
+        if (name === "mul") return "mul(" + a + ", " + b + ")";
+        if (name === "movc") {
+          check(a === all || a === none, "non-mask selection");
+          return a === all ? b : c;
+        }
+        for (const [mask, other] of [[a, b], [b, a]]) {
+          if (mask === all) return name === "and" ? other : all;
+          if (mask === none) return name === "and" ? none : other;
+        }
+        check(false, "unknown bit mask");
+      }
+      for (const op of p.body.slice(start, end)) {
+        const [dest, ...args] = op.args;
+        check(dest.mask && dest.lanes.length && !dest.modifier, "destination mask");
+        const updates = dest.lanes.map(i => {
+          const value = alu(op.name, ...args.map(a => source(a, i)));
+          check(value.length <= 1024, "expression too long");
+          return [key(dest, i), value];
+        });
+        for (const [k, v] of updates) values.set(k, v);
+      }
+      return outputs.map(k => values.get(k) ?? k);
+    }
+
+    let tests = 0, cases = 0;
+    const edits = blocks.map(({start, end}) => {
+      const touched = uses.flatMap(side => side.slice(start, end));
+      const reads = new Set(touched.flatMap(step => [...step.reads]));
+      const writes = new Set(touched.flatMap(step => [...step.writes]));
+      const outputs = [...writes].filter(k => live(k, end)).sort();
+      check(outputs.length, "no live destinations");
+      const cmp = x[start - 1];
+      let guards = [];
+      if (cmp?.name === "ieq") {
+        check(!cmp.flags && !cmp.args.some(a => a.precision), "comparison flags");
+        guards = [...uses[0][start - 1].writes].filter(k => reads.has(k)).sort();
+      }
+      const conditions = guards.map(guard => {
+        const [dest, source, constant] = cmp.args;
+        if (source.bank !== "v" || constant.bank !== "literal" || cmp.args.some(a => a.modifier)) return null;
+        const i = dest.lanes.find(j => key(dest, j) === guard);
+        return {input: key(source, lane(source, i)), value: constant.bits[lane(constant, i)]};
+      });
+      const rows = [];
+      for (let mask = 0; mask < 2 ** guards.length; ++mask) {
+        const bits = guards.map((_, i) => !!(mask & (1 << i)));
+        const inputs = guards.map((k, i) => [k, bits[i] ? all : none]);
+        const [a, b] = sides.map(p => evaluate(p, start, end, inputs, outputs));
+        check(same(a, b), "different live result at DWORD " + x[start].offset);
+        // Label conflicting equalities only after checking the row. The
+        // identity holds without assuming those combinations are excluded.
+        const conflict = conditions.some((c, i) => c && bits[i] && conditions.some((d, j) =>
+          bits[j] && d?.input === c.input && d.value !== c.value));
+        rows.push({bits, values: a, conflict});
+      }
+      tests += guards.length;
+      if (guards.length) cases += rows.length;
+      return {original: x[start].offset, rebuilt: y[start].offset, length: end - start,
+        outputs, guards, conditions, rows, comparison: guards.length ? cmp.offset : null};
+    });
+    check(tests > 0, "missing comparisons");
+    return finish({kind: "guarded", regions: blocks.length, tests, cases, temporaries}, edits);
+  }
+
   if (claim.kind === "self-copy") {
     check(x.length && y.length === x.length + 1 && left.program === right.program, "instruction count");
     const i = x.findIndex((op, j) => !same(op.words, y[j].words));
@@ -42,24 +238,22 @@ function checkShaderLayout(left, right, programs, claim) {
     check(same(left.code.subarray(0, 4), right.code.subarray(0, 4)) &&
       same(left.code.subarray(8, start), right.code.subarray(8, start)) &&
       same(left.code.subarray(start), right.code.subarray(start + 20)), "additional program changes");
-    const [a, b] = [left, right].map(side => {
-      const bytes = side.chunks.get("STAT");
-      check(bytes?.length === 148, "missing SM5 statistics");
-      return new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-    });
+    const [a, b] = statistics();
     for (let j = 0; j < 37; ++j) {
       const extra = Number(j === 0 || j === 19);
-      check(a.getUint32(4 * j, true) + extra === b.getUint32(4 * j, true), "unexpected STAT change");
+      check(a[j] + extra === b[j], "unexpected STAT change");
     }
     const component = dst.slot + "." + "xyzw"[lane];
     return finish({kind: claim.kind, rebuilt: op.offset, component},
       [{rebuilt: op.offset, name: "mov", reads: [component], writes: [component], producer: y[writer].offset}]);
   }
-  check(x.length && x.length === y.length && left.program === right.program &&
-    same(left.code.subarray(0, 4 * x[0].offset), right.code.subarray(0, 4 * y[0].offset)),
-    "different declarations or instruction count");
+  check(x.length && x.length === y.length && left.program === right.program, "instruction count");
   const changed = x.flatMap((op, i) => same(op.words, y[i].words) ? [] : [i]);
   check(changed.length, "no instruction changes");
+
+  if (claim.kind === "guarded") return guarded(changed);
+  check(same(left.code.subarray(0, 4 * x[0].offset), right.code.subarray(0, 4 * y[0].offset)),
+    "different declarations");
 
   if (claim.kind === "move") {
     const low = changed[0], high = changed.at(-1);
@@ -187,25 +381,7 @@ function checkShaderLayout(left, right, programs, claim) {
 
   // Check in reverse. Each required pair must have a matching producer
   // along every path. A write to only one side invalidates that link.
-  const successors = x.map(() => []), choices = [], loops = [];
-  function edge(from, to) { successors[from].push(to); }
-  x.forEach(({name}, i) => {
-    if (!["else", "endloop", "break", "continue", "ret"].includes(name)) edge(i, i + 1);
-    switch (name) {
-      case "if": choices.push(i); break;
-      case "else": edge(choices.pop(), i + 1); choices.push(i); break;
-      case "endif": edge(choices.pop(), i + 1); break;
-      case "loop": loops.push({start: i + 1, exits: []}); break;
-      case "continue": case "continuec": edge(i, loops.at(-1).start); break;
-      case "break": case "breakc": loops.at(-1).exits.push(i); break;
-      case "endloop": {
-        const loop = loops.pop();
-        edge(i, loop.start);
-        for (const j of loop.exits) edge(j, i + 1);
-        break;
-      }
-    }
-  });
+  const successors = flow();
   // A return or unconditional break can leave dead instructions just
   // before a join. Only propagate needs along paths from the entry.
   const predecessors = x.map(() => []), reachable = new Set([0]);

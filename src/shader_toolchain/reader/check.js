@@ -438,7 +438,8 @@ async function checkShaderSnapshot(snapshot) {
   const programs = exact ? null :
     (node ? require("./binary.js") : readShaderPair)(left, right, record, !!record.layout);
   if ("layout" in record) {
-    const expected = record.layout?.kind === "self-copy" ? [left.program, "STAT"] : [left.program];
+    const stats = ["self-copy", "guarded"].includes(record.layout?.kind);
+    const expected = stats ? [left.program, "STAT"] : [left.program];
     check(record.layout && record.status === "proved" && same(changed, expected), "layout claim");
   }
   if (program) {

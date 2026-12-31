@@ -94,7 +94,7 @@ function readShaderPair(left, right, record, keepTokens = false) {
     const files = {0:"r", 1:"v", 2:"o", 3:"x", 4:"literal", 6:"s", 7:"t", 8:"cb", 9:"icb",
       12:"depth", 13:"null", 30:"u", 31:"g", 32:"thread", 33:"group", 34:"local", 36:"flat",
       38:"depthGE", 39:"depthLE"};
-    const constants = [];
+    const constants = [], temporaries = [];
     let pc = 2, limit = 2;
     function next() {
       check(pc < limit, "short instruction at " + pc);
@@ -152,6 +152,7 @@ function readShaderPair(left, right, record, keepTokens = false) {
           while (pc < limit) constants.push(code[pc++]);
         } else if (opcode === 104) {
           check(size === 2, "temporary count");
+          temporaries.push({offset, count: code[pc]});
         } else if (opcode === 105) {
           const key = "x" + next(), count = next(), width = next();
           check(size === 4 && count > 0 && count <= 4096 && width > 0 && width <= 4 && !arrays.has(key),
@@ -193,7 +194,7 @@ function readShaderPair(left, right, record, keepTokens = false) {
       body.push(inst);
     }
     check(body.at(-1)?.name === "ret", "no final return");
-    return {body, arrays, constants, shapes, declarations: declarations.sort().join(";")};
+    return {body, arrays, constants, shapes, temporaries, declarations: declarations.sort().join(";")};
   }
   const a = readProgram(left.code), b = readProgram(right.code);
   check(a.declarations === b.declarations, "external declarations differ");

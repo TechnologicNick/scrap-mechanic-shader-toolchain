@@ -18,16 +18,21 @@ def op(code, *words):
     return [code | ((1 + len(words)) << 24), *words]
 
 
-def program(*instructions):
-    body = op(104, 2) + sum(instructions, []) + op(62)
+def program(*instructions, temps=2):
+    body = op(104, temps) + sum(instructions, []) + op(62)
     return struct.pack(f"<{len(body) + 2}I", 0x50, len(body) + 2, *body)
 
 
 def stream(code):
     base = Container({"SHEX": code}, "SHEX", {})
     stats = [0] * 37
-    stats[0] = len(list(base.instructions())) - 1
-    stats[19] = sum(inst.opcode == 54 for inst in base.instructions())
+    body = decode(base).body
+    stats[0] = len(body)
+    stats[1] = next(base.instructions()).words[1]
+    stats[4] = sum(i.name == "mul" or (i.name == "mov" and i.args[1].modifier != 0) for i in body)
+    stats[6] = sum(i.name in ("and", "or") for i in body)
+    stats[19] = sum(i.name == "mov" and not i.args[1].modifier for i in body)
+    stats[20] = sum(i.name == "movc" for i in body)
     return Container({"SHEX": code, "STAT": struct.pack("<37I", *stats)}, "SHEX", {})
 
 
@@ -101,6 +106,7 @@ def slide(first, *, overwrite=False, consume=False, touch_output=False):
 LANES = {"kind": "temporary-lanes", "registers": ["r0"]}
 MOV = {"kind": "move", "original": 9, "rebuilt": 16, "crossed": 1}
 COPY = {"kind": "self-copy", "rebuilt": 9, "component": "r0.w"}
+GUARDED = {"kind": "guarded", "regions": 2, "tests": 2, "cases": 4, "temporaries": [2, 3]}
 
 
 def copy_pair(*, source=3, slot=0, flags=0, defined=3, output=3):
@@ -108,6 +114,27 @@ def copy_pair(*, source=3, slot=0, flags=0, defined=3, output=3):
     final = op(54, OUTPUT, 0, src(3), 0)
     extra = op(54 | flags, dest(3), 0, src(source), slot)
     return program(init, final), program(init, extra, op(54, OUTPUT, 0, src(output), 0))
+
+
+def choices(*, priority=1, combine=60, flags=0, compare=32, extra=(), swap=False, precision=0):
+    # Direct output vs a value forwarded through r1.z, then a different
+    # implementation of b ? v1.x : (a ? -v1.x : 0). Only r1.x survives.
+    operands = [INPUT, 0, INPUT, 1]
+    init = op(54, dest(1), 1, INPUT, 0)
+    left = [op(56, OUTPUT, 1, *operands), op(54, 0x102022, 1, src(1), 1)]
+    right = [op(56, dest(2), 1, *(operands[2:] + operands[:2] if swap else operands)),
+             op(54, 0x102032, 1, 0x100066, 1)]  # mov o1.xy, r1.zyxx
+    mask = op(compare, 0x100032, 0, INPUT, 0, 0x4002, 2, 3, 0, 0)
+    negative = op(54, dest(0), 1, INPUT | 0x80000000, 0x41, 1)
+    left += [mask, negative, op(1, dest(0), 1, src(0), 0, src(0), 1),
+             op(54, dest(1), 1, INPUT | 0x80000010, 0x41, 1),
+             op(55, dest(0), 1, src(1), 0, INPUT, 1, src(0), 1)]
+    right += [mask, op(combine, dest(1), 2, src(0), 0, src(1), 0),
+              op(54 | flags, dest(0), 1, INPUT | 0x80000000, 0x41 | precision, 1),
+              op(55, dest(0), 1, src(priority), 0, INPUT, 1, src(0), 1),
+              op(1, dest(0), 1, src(1), 2, src(0), 1)]
+    final = op(54, OUTPUT, 0, src(0), 1)
+    return program(init, *left, *extra, final), program(init, *right, *extra, final, temps=3)
 
 
 def cases():
@@ -132,6 +159,16 @@ def cases():
     yield *copy_pair(), COPY
     for edit in ({"source": 2}, {"slot": 1}, {"flags": 0x2000}, {"defined": 2}, {"output": 1}):
         yield *copy_pair(**edit), None
+    yield *choices(), GUARDED
+    for edit in ({"priority": 0}, {"combine": 1}, {"compare": 30}, {"flags": 0x2000},
+                 {"flags": 0x80000}, {"precision": 0x4000}, {"swap": True}):
+        yield *choices(**edit), None
+    # Reuse an otherwise dead temporary on one branch or as a CB index.
+    branch_use = [op(31, INPUT, 1), op(54, OUTPUT, 2, src(1), 1), op(21)]
+    address_use = [op(54, OUTPUT, 2, 0x420800A, 0, src(1), 1)]
+    yield *choices(extra=branch_use), None
+    yield *choices(extra=address_use), None
+    yield *choices(extra=[op(54, dest(1), 1, INPUT, 1), *branch_use]), GUARDED
 
 
 @pytest.mark.parametrize(("a", "b", "expected"), list(cases()), ids=lambda x: "" if isinstance(x, bytes) else None)
@@ -147,6 +184,15 @@ def test_extra_mov_needs_the_expected_statistics():
     assert classify_layout(left, right, x, y) is None
     del right.chunks["STAT"]
     assert classify_layout(left, right, x, y) is None
+
+
+@pytest.mark.parametrize("index", [1, 4, 6, 9, 19, 20])
+def test_guarded_region_checks_all_statistics(index):
+    a, b = map(stream, choices())
+    stats = list(struct.unpack("<37I", b.chunks["STAT"]))
+    stats[index] += 1
+    b.chunks["STAT"] = struct.pack("<37I", *stats)
+    assert classify_layout(a, b, decode(a), decode(b)) is None
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline checker")
@@ -170,7 +216,24 @@ for (const [a, b, expected, guess] of JSON.parse(require("node:fs").readFileSync
   }
   const result = check(expected);
   assert.deepEqual(result.summary, expected);
-  assert.equal(result.edits.length, expected.instructions || 1);
+  assert.equal(result.edits.length, expected.instructions || expected.regions || 1);
+  if (expected.kind === "guarded") {
+    const [forward, choice] = result.edits;
+    assert.deepEqual(forward.outputs, ["o1.x", "o1.y"]);
+    assert.deepEqual(forward.rows[0].values, ["mul(v0.x, v1.x)", "r1.y"]);
+    assert.deepEqual(choice.guards, ["r0.x", "r0.y"]);
+    assert.deepEqual(choice.conditions, [{input:"v0.x", value:2}, {input:"v0.x", value:3}]);
+    assert.deepEqual(choice.rows.map(r => r.conflict), [false, false, false, true]);
+    assert.deepEqual(choice.outputs, ["r1.x"]);
+    assert.deepEqual(choice.rows.map(r => [r.bits, ...r.values]), [
+      [[false, false], "0"], [[true, false], "neg(v1.x)"],
+      [[false, true], "v1.x"], [[true, true], "v1.x"]
+    ]);
+    assert.throws(() => check({...expected, cases: 3}), /different layout summary/);
+    right.chunks.get("STAT")[16] ^= 1;
+    assert.throws(() => check(expected), /STAT/);
+    continue;
+  }
   const key = expected.kind === "move" ? "crossed" : expected.kind === "self-copy" ? "rebuilt" : "instructions";
   assert.throws(() => check({...expected, [key]: expected[key] + 1}), /different layout summary/);
   if (expected.kind === "self-copy") {
