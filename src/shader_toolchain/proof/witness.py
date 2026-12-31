@@ -1,4 +1,4 @@
-"""Construct small, independently replayable witnesses for difficult SAT queries.
+"""Construct independently replayable witnesses for satisfiable shader queries.
 
 Only negative diagnostics use this restriction. Each free word is assigned
 a concrete value and each uninterpreted function a total word expression.
@@ -59,8 +59,8 @@ def _interpret(name: str, arity: int, index: int) -> str:
     return result
 
 
-def instantiate(
-    query: str, index: int, *, interpret: Callable[[str, int, int], str] = _interpret,
+def _close(
+    query: str, assign: Callable[[str], str], interpret: Callable[[str, int], str],
 ) -> tuple[str, dict[str, str]]:
     """Close every declaration while preserving the original assertions."""
     inputs = {}
@@ -70,7 +70,7 @@ def instantiate(
         name = match[1]
         if name in definitions:
             return f"(define-fun {name} () W {definitions[name]})"
-        word = _parameter(name, index)
+        word = assign(name)
         if name.startswith("$input_"):
             inputs[name[7:]] = "0x" + word[2:]
         return f"(define-fun {name} () W {word})"
@@ -79,7 +79,7 @@ def instantiate(
         name, args = match.groups()
         arity = len(args.split())
         params = " ".join(f"(x{i} W)" for i in range(arity))
-        return f"(define-fun {name} ({params}) W {interpret(name, arity, index)})"
+        return f"(define-fun {name} ({params}) W {interpret(name, arity)})"
 
     text = _FUNCTION.sub(function, _WORD.sub(constant, query))
     if "(declare-" in text:
@@ -89,6 +89,87 @@ def instantiate(
         "; Only declarations differ from the original shader query.\n" + text,
         inputs,
     )
+
+
+def instantiate(
+    query: str, index: int, *, interpret: Callable[[str, int, int], str] = _interpret,
+) -> tuple[str, dict[str, str]]:
+    """Try a deterministic interpretation when no solver model is available."""
+    return _close(
+        query, lambda name: _parameter(name, index),
+        lambda name, arity: interpret(name, arity, index),
+    )
+
+
+def _extension(rows: dict[tuple[int, ...], int]) -> str:
+    """Extend a finite function graph to a total SMT expression.
+
+    Split on an argument that distinguishes keys. Each branch has fewer
+    observed inputs. Unobserved tuples can take either branch's value.
+    """
+    if not rows:
+        return _word(0)
+    if len(set(rows.values())) == 1:
+        return _word(next(iter(rows.values())))
+    axes = range(len(next(iter(rows))))
+    i = max(axes, key=lambda axis: len({args[axis] for args in rows}))
+    values = sorted({args[i] for args in rows})
+    pivot = values[len(values) // 2]
+    left = {k: v for k, v in rows.items() if k[i] < pivot}
+    right = {k: v for k, v in rows.items() if k[i] >= pivot}
+    return f"(ite (bvult x{i} {_word(pivot)}) {_extension(left)} {_extension(right)})"
+
+
+def from_model(query: str, solver: z3.Solver) -> str:
+    """Capture the model on all ground applications in the original assertions.
+
+    Solver-specific function defaults can reference auxiliary symbols. Only
+    the values at calls in this query matter. Evaluate their arguments and
+    results together, then close and recheck the *same* SMT-LIB assertions.
+    """
+    model = solver.model()
+    pending = list(solver.assertions())
+    seen = set()
+    words = {}
+    calls = []
+    while pending:
+        term = pending.pop()
+        if term.get_id() in seen:
+            continue
+        seen.add(term.get_id())
+        args = term.children()
+        pending.extend(args)
+        if term.decl().kind() == z3.Z3_OP_UNINTERPRETED:
+            calls.append((term.decl().name(), term.get_id(), tuple(a.get_id() for a in args)))
+            for value in (term, *args):
+                words[value.get_id()] = value
+
+    # One evaluation per batch lets Z3 reuse shared subexpressions.
+    ids = list(words)
+    numbers = {}
+    for start in range(0, len(ids), 256):
+        block = ids[start:start + 256]
+        terms = [words[i] for i in block]
+        expr = terms[0] if len(block) == 1 else z3.Concat(*terms)
+        packed = model.eval(expr, model_completion=True).as_long()
+        for i in reversed(block):
+            numbers[i] = packed & 0xFFFFFFFF
+            packed >>= 32
+
+    tables: dict[str, dict[tuple[int, ...], int]] = {}
+    for name, result, args in calls:
+        key = tuple(numbers[i] for i in args)
+        table = tables.setdefault(name, {})
+        if table.setdefault(key, numbers[result]) != numbers[result]:
+            raise RuntimeError("inconsistent function values in solver model")
+    closed, _ = _close(
+        query, lambda name: _word(tables.get(name, {}).get((), 0)),
+        lambda name, arity: _extension(tables.get(name, {})),
+    )
+    assertions = z3.parse_smt2_string(closed.removesuffix("(check-sat)\n"), ctx=solver.ctx)
+    if not z3.is_true(z3.simplify(z3.And(*assertions))):
+        raise RuntimeError("saved assignment does not satisfy the shader query")
+    return closed
 
 
 def find_witness(query: str, goals: list[Goal], timeout_ms: int) -> Witness | None:

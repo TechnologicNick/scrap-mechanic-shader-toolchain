@@ -716,9 +716,30 @@ as `cross_check.verified_bindings`. The final refutation must discharge only
 assumptions present in the input. The saved SMT-LIB remains unchanged, so
 each swap premise can still be removed on its own.
 
+### 7. Check a counterexample
+
 For a failed check, a SAT model pinpoints an obligation in the abstraction.
-If a solver times out, a verified closed assignment can still witness SAT.
-An unsuccessful search for a witness never establishes equivalence.
+Use `prove --evidence DIR --proof-tree --cvc5` on an edited shader to save
+the assignment in `witness.smt2`. This file fixes every input, environment
+response and opaque operation. It retains all the assertions of `query.smt2`,
+including any arithmetic hypotheses. This lets a second solver check the
+specific failure even when many different counterexamples exist.
+
+The [witness exporter](../src/shader_toolchain/proof/witness.py) evaluates
+each function call in Z3's model. Calls with equal arguments must give the
+same result. It builds a decision tree that returns those results for all
+observed tuples. The remaining tuples can take arbitrary values because the
+query has no quantifiers. Z3 checks the complete assignment before export.
+If the general solver times out, the tool can also try simple total functions
+and check the same assertions. Failure to find a witness never establishes
+equivalence.
+
+For a saved counterexample, look for `witness_cross_check.solver_result`
+equal to `sat`. The `checked` field concerns refutations and stays false here.
+The comparison remains `inconclusive` and the command exits with status 2.
+This result cannot pass a release check. The `replay` command accepts only
+successful equivalence claims. Interface changes and unsupported comparisons
+stop before the solver and have no witness.
 
 For up to eight failed obligations, `countermodel.differences` follows a
 pair of unequal SSA words back toward their inputs. Each step uses the

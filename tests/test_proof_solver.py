@@ -132,6 +132,67 @@ def test_diagnostic_follows_the_selected_arm_across_multiple_word_batches():
     assert (difference["left"]["op"], difference["right"]["op"]) == ("add", "mul")
 
 
+def test_model_witness_closes_nested_calls_and_preserves_every_assertion():
+    from shader_toolchain.proof.witness import from_model
+
+    # Keep one application shared, two distinguished by the second argument,
+    # and a symmetry equation with a separately declared SSA definition.
+    query = """(set-logic QF_UFBV)
+(define-sort W () (_ BitVec 32))
+(declare-fun f_mul (W W) W)
+(declare-fun f_sample (W W W) W)
+(declare-fun f_unused (W) W)
+(declare-const $input_a W)
+(declare-const $input_b W)
+(declare-const v2 W)
+(assert (= v2 (f_mul $input_a $input_b))) ; symmetry of mul at v2, oriented by v1
+(assert (= v2 (f_mul $input_b $input_a))) ; definition
+(assert (= $input_a #x80000000))
+(assert (= $input_b #x00000000))
+(assert (= (f_sample v2 $input_a v2) #x00000003))
+(assert (= (f_sample v2 $input_b v2) #x00000004))
+(assert (= (f_sample v2 #xffffffff v2) #x00000005))
+(assert (distinct (f_sample v2 $input_a v2) (f_sample v2 $input_b v2)))
+(check-sat)
+"""
+    solver = z3.Solver()
+    solver.from_string(query)
+    assert solver.check() == z3.sat
+    witness = from_model(query, solver)
+    assert "(declare-" not in witness
+    assert "(define-fun v2 () W (f_mul $input_b $input_a))" in witness
+    assert witness.split("(assert", 1)[1] == query.split("(assert", 1)[1]
+    assert z3.is_true(z3.simplify(z3.And(*z3.parse_smt2_string(witness))))
+    with pytest.raises(RuntimeError, match="does not satisfy"):
+        from_model(query.replace("#x00000003", "#x00000004"), solver)
+
+
+@pytest.mark.parametrize("a, b, kind", [
+    ("return 9;", "return 10;", "uint"),
+    ("return v.x + v.z;", "return v.x ^ v.z;", "uint"),
+    ("return v.y*v.x;", "return v.x*v.y;", "float"),
+])
+def test_saved_countermodel_reproduces_the_displayed_words(a, b, kind):
+    failure = pair(a, b, kind, ordered_only=True, keep_proof=True)
+    assert failure.record["status"] == "inconclusive" and not failure.proof
+    assert failure.record["witness_sha256"] == hashlib.sha256(failure.witness.encode()).hexdigest()
+    assert "(declare-" not in failure.witness
+    mismatch, = failure.record["countermodel"]["mismatches"]
+    goals = z3.parse_smt2_string(failure.witness)[-1].children()
+    goal, = [g for g in goals if z3.is_true(z3.simplify(g))]
+    for expr, side in zip(goal.children(), ("original", "rebuilt"), strict=True):
+        assert z3.simplify(expr).as_long() == int(mismatch[side], 16)
+    plain = pair(a, b, kind, ordered_only=True)
+    assert not plain.witness and "witness_sha256" not in plain.record
+    assert failure.smt2 == plain.smt2
+
+
+def test_changed_input_mask_has_no_counterexample_query():
+    different = pair("return v.x;", "return v.z;", keep_proof=True)
+    assert different.record["status"] == "interface-changed"
+    assert not different.smt2 and not different.witness
+
+
 def test_closed_countermodel_after_timeout_replays_every_assertion(monkeypatch):
     from shader_toolchain.proof import solver
 

@@ -222,7 +222,8 @@ def build_parser() -> argparse.ArgumentParser:
     prove.add_argument("-j", "--jobs", type=int, help="compiler and solver processes (default up to 8)")
     prove.add_argument("--timeout-ms", type=int, default=5000, help="per solver check (default 5000)")
     prove.add_argument(
-        "--cvc5", action="store_true", help="also require checked cvc5 proofs for every SMT result",
+        "--cvc5", action="store_true",
+        help="require checked cvc5 refutations and cross-check saved counterexamples",
     )
     prove.add_argument(
         "--ordered-only", action="store_true",
@@ -238,7 +239,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="save the source, both DXBC files, SMT-LIB queries and results in a new directory",
     )
     prove.add_argument(
-        "--proof-tree", action="store_true", help="also save full Z3 refutations under --evidence",
+        "--proof-tree", action="store_true",
+        help="also save Z3 refutations or concrete SMT counterexamples under --evidence",
     )
     replay_parser = commands.add_parser(
         "replay", help="recompile and re-prove a saved evidence directory, library or viewer download",

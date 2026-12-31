@@ -441,6 +441,29 @@ def test_cli_can_refuse_added_assumptions(demo, monkeypatch, capsys):
     assert "countermodel" in result
 
 
+def test_proof_tree_exports_a_checked_assignment_for_a_rejected_edit(demo, tmp_path):
+    pytest.importorskip("cvc5")
+    dest = tmp_path / "rejected"
+    result = prove_corpus(
+        demo, selector="000000000000000B", evidence=dest, jobs=1,
+        keep_proof=True, ordered_only=True, cross_check=True,
+    )
+    row, = result["shaders"]
+    assert row["status"] == "inconclusive"
+    assert result["summary"]["unresolved"] == 1 and not result["summary"]["cross_checked"]
+    assert row["witness_cross_check"]["solver_result"] == "sat"
+    assert "cross_check" not in row
+    folder = dest / "000000000000000B"
+    assert not (folder / "z3.proof").exists()
+    text = (folder / "witness.smt2").read_bytes()
+    assert hashlib.sha256(text).hexdigest() == row["witness_sha256"]
+    solver = z3.Solver()
+    solver.from_string(text.decode())
+    assert solver.check() == z3.sat
+    with pytest.raises(ToolchainError, match="no successful equivalence"):
+        replay(dest, jobs=1)
+
+
 def test_second_solver_checks_the_saved_query_and_rejects_bad_commands(demo, tmp_path):
     pytest.importorskip("cvc5")
     from shader_toolchain.proof.crosscheck import check

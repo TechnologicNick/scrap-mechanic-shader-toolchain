@@ -162,6 +162,7 @@ def _discharge(
     })
     record["solver_result"] = str(result)
     proof = ""
+    witness = ""
     if result == z3.unsat:
         tree = refutation(solver)
         record["proof_rule"] = str(tree.decl())
@@ -174,6 +175,11 @@ def _discharge(
             "reason": "A model of the abstraction violates an obligation.",
             "countermodel": _countermodel(solver, encoding, query),
         })
+        if keep_proof:
+            from .witness import from_model
+
+            witness = from_model(smt2, solver)
+            record["witness_sha256"] = hashlib.sha256(witness.encode()).hexdigest()
     else:
         reason = solver.reason_unknown()
         record.update({"status": "unknown", "reason": reason})
@@ -194,7 +200,7 @@ def _discharge(
                     "reason": "A checked assignment violates an obligation in the abstraction.",
                 })
                 return Evidence(record, smt2, witness=model.smt2)
-    evidence = Evidence(record, smt2, proof)
+    evidence = Evidence(record, smt2, proof, witness)
     if query.inlined:
         previous = prefix + query.inlined + "(check-sat)\n"
         evidence.inlined_sha256 = hashlib.sha256(previous.encode()).hexdigest()
@@ -257,6 +263,13 @@ def verify_bytecodes(
         after = execute(terms, right, "rebuilt", labels)
         problem = relate(terms, before, after, labels)
         evidence = _discharge(problem, record, timeout_ms, ordered_only, keep_proof)
+        if cross_check and keep_proof and evidence.witness:
+            # A second SAT result on a *closed* query checks this particular
+            # assignment. It can never count as a proof of equivalence.
+            try:
+                record["witness_cross_check"] = crosscheck.check(evidence.witness, timeout_ms)
+            except (RuntimeError, ValueError) as error:
+                record["witness_cross_check"] = {"checked": False, "reason": str(error)}
         if cross_check and record["status"] in SUCCESS:
             try:
                 second = crosscheck.check(evidence.smt2, timeout_ms)
