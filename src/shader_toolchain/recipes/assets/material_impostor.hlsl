@@ -5,7 +5,9 @@ struct Impostor
     float4 normalResponse : SV_Target1;
 };
 
-Impostor BakeImpostor(MaterialVaryings input)
+// Decode the surface before baking the atlas tint. The two response
+// components stored beside the normal are specular intensity and gloss.
+float2 ReadImpostor(MaterialVaryings input, out float3 normal, out float4 diffuse)
 {
 #if PS_ASG_TEX
     float4 asg = ReadAsg(input);
@@ -23,16 +25,16 @@ Impostor BakeImpostor(MaterialVaryings input)
     DissolveDistance(input);
 #endif
     float3 view = normalize(-input.viewPosition);
-    float3 normal = MaterialNormal(input);
+    normal = MaterialNormal(input);
 #if PS_MAT_CAP_DIF || PS_MAT_CAP_MASKED_GLOW
     float2 capUv = MaterialCapUv(normal, view);
 #endif
 #if PS_NO_DIF_TEX
-    float4 diffuse = 0.0;
+    diffuse = 0.0;
 #elif PS_MAT_CAP_DIF && !PS_FBDRF_DIF
-    float4 diffuse = SampleDiffuse(input, capUv);
+    diffuse = SampleDiffuse(input, capUv);
 #else
-    float4 diffuse = ReadDiffuse(input, normal, view);
+    diffuse = ReadDiffuse(input, normal, view);
 #endif
 #if PS_ALPHA_CUTOFF && !PS_ASG_TEX
     if (diffuse.a < 0.5)
@@ -48,6 +50,14 @@ Impostor BakeImpostor(MaterialVaryings input)
 #if PS_MATERIAL_METAL && PS_METAL_REMAP_GLOSS_REFLECT
     response = RemapMetalResponse(response);
 #endif
+    return response;
+}
+
+Impostor BakeImpostor(MaterialVaryings input)
+{
+    float3 normal;
+    float4 diffuse;
+    float2 response = ReadImpostor(input, normal, diffuse);
 
     // The atlas can store untinted texels for later recoloring or bake an
     // object color now. Decals keep the blend factor in either case.

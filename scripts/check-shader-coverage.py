@@ -144,6 +144,8 @@ ASSET_PROBES = [
      "distance = length(distance.xxx);", "distance = distance;"),
     ("impostor bake", "SM_SHADER_9309E4C85FA739A0",
      "uBakeColor == 1", "false"),
+    ("impostor reflection channels", "SM_SHADER_2FE9E73ECC09ADDE",
+     "float4(EncodeViewNormal(normal), response)", "float4(EncodeViewNormal(normal), response.yx)"),
     ("hair grain direction", "SM_SHADER_0F3347F45FB888A5",
      "float2(direction.y, -direction.x)", "float2(direction.y, direction.x)"),
     ("metal object tangent", "SM_SHADER_26BA5BAA49BE3C78",

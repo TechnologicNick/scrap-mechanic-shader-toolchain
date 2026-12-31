@@ -15,16 +15,8 @@ float EncodeTangentAngle(float3 normal, float3 direction)
 float2 EncodeViewNormal(float3 normal)
 {
     float3 oct = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
-    // Folding the lower hemisphere before testing Z in cutout impostors
-    // preserves the component order of the preceding normalization dot.
-#if PS_PERM_IMPOSTOR && TRANSFER_CUTOFF
-    float2 signs = oct.xy >= 0.0 ? 1.0 : -1.0;
-    float2 folded = (1.0 - abs(oct.yx)) * signs;
-    bool upper = oct.z >= 0.0;
-#else
     bool upper = oct.z >= 0.0;
     float2 folded = (1.0 - abs(oct.yx)) * (oct.xy >= 0.0 ? 1.0 : -1.0);
-#endif
     return (upper ? oct.xy : folded) * 0.5 + 0.5;
 }
 
