@@ -1,6 +1,7 @@
 """Exercise multi-entry and channel selection on standalone DXBC examples."""
 
 import json
+from collections import Counter
 from pathlib import Path
 
 from shader_toolchain.dxbc import parse
@@ -113,3 +114,36 @@ float4 mainPS(float4 p : SV_Position0, float2 uv : UV0) : SV_Target0 {{
         assert f"Texture2D<{cases[i][1]}>" in bindings
         assert draw["constant_buffers"] == []
         assert draw["samplers"] == [{"slot": 1, "filter": "point", "comparison": False}]
+
+
+def test_depth_filters_share_a_kernel_but_keep_their_sample_footprints(tmp_path: Path) -> None:
+    compiler = D3DCompiler()
+    common = asset("depth_filter.hlsl")
+    projection = asset("projection_abi.hlsl")
+    volume = asset("volumetric_blur.hlsl")
+    for name, count, mip in (
+        ("bloom_upres_depth", 9, 0x3F800000),  # center, four corners and four axial taps at mip 1
+        ("blur_vol_a", 5, 0x40000000),  # center and four corners at mip 2
+        ("blur_vol_b", 5, 0x40000000),
+    ):
+        source = asset(name + "_pixel.hlsl")
+        source = source.replace('#include "include/volumetric_blur.hlsl"', volume)
+        for prefix in ("include/", ""):
+            source = source.replace(f'#include "{prefix}depth_filter.hlsl"', common)
+        source = source.replace('#include "projection_abi.hlsl"', projection)
+        (body, bindings, draw), = _lift_and_export(tmp_path / name, name, [("mainPS", [], source)])
+        assert body.count("float4 DepthWeights(") == 1
+        assert body.count("float3 WeightedColor(") == 1
+        assert ("AxialOffsets(" in body) == (count == 9)
+        assert bindings.count("register(t1)") == 1
+        assert [s["slot"] for s in draw["samplers"]] == [1, 6]
+
+        # Check the emitted operations, including the exact mip words and
+        # which sampler is used for each texture.
+        ops = decode(parse(compiler.compile(source, "mainPS", "ps_5_0"))).body
+        assert all(op.name != "loop" for op in ops)
+        taps = Counter(
+            (op.args[2].slot, op.args[3].slot, op.args[4].bits)
+            for op in ops if op.name == "sample_l"
+        )
+        assert taps == {("t0", "s6", (0,)): count, ("t1", "s1", (mip,)): count}

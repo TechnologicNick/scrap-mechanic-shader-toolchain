@@ -801,6 +801,9 @@ BLOOM_UPRES_PROBES = [
 
 BLOOM_UPRES_DEPTH_PROBES = [
     ("axial depth rejection", "SM_SHADER_33D7BE286F2664A8", "delta > 0.0", "delta < 0.0"),
+    ("axial sample radius", "SM_SHADER_33D7BE286F2664A8", "stepSize * float2(0, 2)",
+     "stepSize * float2(0, 1)"),
+    ("depth mip stride", "SM_SHADER_33D7BE286F2664A8", "depthStep = pixel * 2.0", "depthStep = pixel"),
 ]
 
 BLUR_DOWN_RES_PROBES = [
@@ -817,11 +820,14 @@ BLUR_PUSHMAP_B_PROBES = [
 
 BLUR_VOL_A_PROBES = [
     ("occluding neighbor", "SM_SHADER_0F30396C97594B53", "delta > 0.0", "delta < 0.0"),
+    ("opposite depth tap", "SM_SHADER_0F30396C97594B53",
+     "offsets.uv[3] * depthRadius", "offsets.uv[0] * depthRadius"),
 ]
 
 BLUR_VOL_B_PROBES = [
     ("depth radius", "SM_SHADER_FFB67C3FFA7B3BF8", "14.0, 3.5", "3.0, 3.5"),
     ("half-size limit", "SM_SHADER_FFB67C3FFA7B3BF8", "cb_vRenderScale * 0.5", "cb_vRenderScale"),
+    ("corner weights", "SM_SHADER_FFB67C3FFA7B3BF8", "weights.z;", "weights.y;"),
 ]
 
 COMPILING_SHADERS_PROBES = [
