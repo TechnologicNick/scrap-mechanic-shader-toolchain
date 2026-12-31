@@ -6,13 +6,33 @@ import runpy
 import pytest
 
 from shader_toolchain import coverage_probes as coverage
+from shader_toolchain.features import specialize_features
 from shader_toolchain.recipes import REGISTRY
+from shader_toolchain.recipes.common import asset
 from shader_toolchain.reconstruct import ToolchainError
 
 
 def test_every_recipe_has_a_coverage_command():
     script = Path(__file__).resolve().parents[1] / "scripts/check-shader-coverage.py"
     assert runpy.run_path(str(script))["PROBES"].keys() == REGISTRY.keys()
+
+
+def test_asset_pose_probe_zeroes_the_third_weight_and_preserves_cutoff():
+    script = Path(__file__).resolve().parents[1] / "scripts/check-shader-coverage.py"
+    probes = runpy.run_path(str(script))["vertex_probes"]
+    flags = ["VERTEX_SHADER", "TRANSFER_NORMAL", "VS_POSE_0_ANIM", "VS_POSE_1_ANIM", "VS_POSE_2_ANIM"]
+    records = [{"selector": "animated", "stage": "vertex", "defines": flags}]
+    (label, selector, original, edit), = probes("main_asset", records)
+    assert (label, selector) == ("third pose weight", "animated")
+    bodies = specialize_features(asset("main_asset_vertex.hlsl"), {
+        "plain": flags, "cutoff": [*flags, "TRANSFER_CUTOFF"],
+    })
+    for name, body in bodies.items():
+        assert body.count(original) == 1
+        changed = body.replace(original, edit)
+        poses = changed.split("uint3 poses = ", 1)[1].split(";", 1)[0]
+        assert poses.rstrip().endswith("0u)") and "instance.z" not in poses
+        assert ("result.cutoff = float(vertex.instance.z & 65535u) / 65535.0;" in changed) == (name == "cutoff")
 
 
 def test_markers_are_selected_by_pass_and_skip_vertices():

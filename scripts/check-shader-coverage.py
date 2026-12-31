@@ -1088,8 +1088,10 @@ VERTEX_PROBES = {
          "1.0 - result.occlusion", "result.occlusion"),
     ],
     "main_asset": [
+        # The cutoff also reads the low half of Z. Only change the last
+        # component of the uint3 that feeds the position and normal deltas.
         ({"TRANSFER_NORMAL", "VS_POSE_2_ANIM"}, "third pose weight",
-         "float(vertex.instance.z & 65535u) / 65535.0", "0.0"),
+         "vertex.instance.z & 65535u);", "0u);"),
     ],
 }
 
