@@ -400,14 +400,14 @@ POST_SKY_PROBES = [
      "mul((float3x3)viewToWorld, viewRay)", "mul(viewRay, (float3x3)viewToWorld)"),
     ("dither", "SM_SHADER_7A78793EBACBB8CB", "* 0.05 - 0.025", "* 0.0"),
     ("underwater sky", "SM_SHADER_38D617AF987E1A1A", "cameraSubmerged && raySubmerged", "false"),
-    ("sun disc", "SM_SHADER_7A78793EBACBB8CB", "weight = disc + glow", "weight = glow"),
+    ("sun disc", "SM_SHADER_7A78793EBACBB8CB", "sun.disc + sun.glow", "sun.glow"),
 ]
 
 POST_CLOUDS_PROBES = [
     ("cloud occlusion", "SM_SHADER_E7AA245934D8CD93", "!HasVisibleCloudPixel(uv)", "false"),
     ("history validity", "SM_SHADER_E7AA245934D8CD93", "tCache.GatherGreen", "tCache.GatherRed"),
     ("previous response", "SM_SHADER_E7AA245934D8CD93",
-     "lerp(response, previous.x", "lerp(response, previous.y"),
+     "lerp(lighting.response, previous.x", "lerp(lighting.response, previous.y"),
     ("history confidence", "SM_SHADER_E7AA245934D8CD93",
      "previous.y + (hit.occupied", "previous.y - (hit.occupied"),
     ("detail noise", "SM_SHADER_E7AA245934D8CD93",
@@ -417,7 +417,7 @@ POST_CLOUDS_PROBES = [
     ("shell intersection", "SM_SHADER_D1220AB3911ED6DA",
      "projected - cb_clouds.fC", "projected + cb_clouds.fC"),
     ("cloud scattering", "SM_SHADER_D1220AB3911ED6DA",
-     "float limit = coverage * coverage;", "float limit = 0.0;"),
+     "float coverageSquared = coverage * coverage;", "float coverageSquared = 0.0;"),
 ]
 
 POST_GODRAYS_PROBES = [

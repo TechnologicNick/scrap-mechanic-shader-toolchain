@@ -13,24 +13,27 @@ bool HasVisibleCloudPixel(float2 uv)
 {
     uint2 size = cb_clouds.vuDepthSize;
     int2 center = int2(uv * float2(size));
-    // Scan a 3x3 grid with a four-pixel stride. The original advances
-    // the outer loop past its end on the first visible depth sample.
+    // The first visible depth sample skips the rest of the 3x3 grid.
+    // The unrolled scan increments the row once after setting the sentinel.
+    const int visibleRow = 4;
     int y;
     [unroll] for (y = -1; y <= 1; ++y)
     {
+        bool found = false;
         [unroll] for (int x = -1; x <= 1; ++x)
         {
+            if (found)
+                continue;
+            // The unsigned clamp also maps negative coordinates to size.
             uint2 pixel = min(size, uint2(center + int2(x, y) * 4));
             float depth = tDepth.Load(int3(pixel, 0));
             float distance = cb_xViewToProjection._m23 / (cb_xViewToProjection._m22 + depth);
-            if (distance >= cb_clouds.fDepthCheckDistance)
-            {
-                y = 4;
-                break;
-            }
+            found = distance >= cb_clouds.fDepthCheckDistance;
+            if (found)
+                y = visibleRow;
         }
     }
-    return y == 5;
+    return y == visibleRow + 1;
 }
 #endif
 
@@ -52,9 +55,10 @@ float ShellEntryDistance(float3 worldRay)
 float CloudBoundary(float weather, float height)
 {
     float fraction = cb_clouds.fMaxHeightRcp * height;
-    float envelope = 1.0 - fraction * weather * 1.5;
+    float excess = weather - cb_clouds.fCloudCoveragesInv;
+    float envelope = 1.0 - weather * fraction * 1.5;
     envelope = max(0.01, 1.17 - pow(abs(envelope), 1.2));
-    return 1.0 - min(1.0, (weather - cb_clouds.fCloudCoveragesInv) / envelope);
+    return 1.0 - min(1.0, excess / envelope);
 }
 
 void AccumulateLight(float3 world, float3 volume, float shellBaseZ,
@@ -66,10 +70,10 @@ void AccumulateLight(float3 world, float3 volume, float shellBaseZ,
     {
         float3 lightVolume = volume + cb_clouds.vInvLightDir * distance;
         float noise = tCloudVol.SampleLevel(LinearWrapWrap, lightVolume * VOLUME_SCALE, 0);
+        float boundary = CloudBoundary(weather, lightWorld.z - shellBaseZ);
 #if PS_HIGH_SAMPLE
         noise -= 0.025;
 #endif
-        float boundary = CloudBoundary(weather, lightWorld.z - shellBaseZ);
         if (noise > boundary)
             density += boundary + noise * (1.0 - boundary);
     }
@@ -83,33 +87,36 @@ struct CloudHit
     float density;
 };
 
-CloudHit MarchClouds(float3 worldRay, float noise)
+CloudHit MarchClouds(float3 worldRay, float start, float noise)
 {
-    float start = ShellEntryDistance(worldRay);
 #if PS_TEMPORAL
     float jitter = frac(cb_clouds.fNoiseProgress + noise);
     start += cb_clouds.fStep * (jitter * min(1.0, acos(worldRay.z))) * 0.95;
-    float end = start + cb_clouds.fStep * 20.0;
+    const float steps = 20.0;
 #else
-    float end = start + cb_clouds.fStep * 10.0;
+    const float steps = 10.0;
 #endif
     float3 rotatedRay = mul(cb_clouds.xInvRotation, worldRay);
     float3 origin = cb_clouds.xInvRotation._m02_m12_m22
         * cb_clouds.fPlanetCameraDistanceZ + cb_clouds.vScroll;
-    float shellBaseZ = worldRay.z * start + cb_clouds.vScroll.z;
+    float end = start + cb_clouds.fStep * steps;
 
+    // A miss still reprojects the end of the ray into the history buffer.
     CloudHit hit;
     hit.volume = rotatedRay * end + origin;
-    hit.density = 0.0;
+    float shellBaseZ = worldRay.z * start + cb_clouds.vScroll.z;
+
     hit.occupied = false;
-    [loop] for (hit.distance = start; hit.distance < end; hit.distance += cb_clouds.fStep)
+    float density = 0.0;
+    float travel;
+    [loop] for (travel = start; travel < end; travel += cb_clouds.fStep)
     {
-        float3 world = worldRay * hit.distance + cb_clouds.vScroll;
+        float3 world = worldRay * travel + cb_clouds.vScroll;
         float weather = tCloudMap.SampleLevel(LinearWrapWrap, world.xy * WEATHER_SCALE, 0);
         if (weather < cb_clouds.fCloudCoveragesInv)
             continue;
 
-        float3 volume = rotatedRay * hit.distance + origin;
+        float3 volume = rotatedRay * travel + origin;
         float cloud = tCloudVol.SampleLevel(LinearWrapWrap, volume * VOLUME_SCALE, 0);
         float boundary = CloudBoundary(weather, world.z - shellBaseZ);
 #if PS_HIGH_SAMPLE
@@ -130,24 +137,35 @@ CloudHit MarchClouds(float3 worldRay, float noise)
             // Preserve the final sample's one-ULP offset from 112.
             float distance = (step * (1.0 / 3.0)) * 48.0;
 #endif
-            AccumulateLight(world, volume, shellBaseZ, distance, hit.density);
+            AccumulateLight(world, volume, shellBaseZ, distance, density);
         }
         hit.volume = volume;
         hit.occupied = true;
         break;
     }
+    hit.density = density;
+    hit.distance = travel;
     return hit;
 }
 
-float2 CloudResponse(CloudHit hit, float lightFacing)
+struct CloudLighting
 {
+    float response;
+    float confidence;
+    float lightFacing;
+};
+
+CloudLighting CloudResponse(CloudHit hit, float3 worldRay)
+{
+    CloudLighting lighting;
+    lighting.confidence = hit.occupied ? 1.0 : 0.0;
     float density = hit.density / (hit.occupied ? 8.0 : 0.01);
-    float response = 1.21 - exp(-density);
-    float forward = max(0.01, (lightFacing * -0.45 + 0.55) * response * 4.0);
+    lighting.response = 1.21 - exp(-density);
+    lighting.lightFacing = dot(worldRay, -cb_vDirectionalLightDirectionWorld);
+    float forward = max(0.01, (lighting.lightFacing * -0.45 + 0.55) * lighting.response * 4.0);
     forward *= forward;
     forward *= forward;
-    response += min(0.15, forward * 0.25);
-    float confidence = hit.occupied ? 1.0 : 0.0;
+    lighting.response += min(0.15, forward * 0.25);
 
 #if PS_TEMPORAL
     float3 local = hit.volume - cb_clouds.vPrevScroll;
@@ -160,20 +178,21 @@ float2 CloudResponse(CloudHit hit, float lightFacing)
         if (all(tCache.GatherGreen(LinearClampClamp, uv) != 0.0))
         {
             float2 previous = tCache.SampleLevel(LinearClampClamp, uv, 0);
-            response = lerp(response, previous.x, hit.occupied ? 0.94 : 1.0);
+            lighting.response = lerp(lighting.response, previous.x, hit.occupied ? 0.94 : 1.0);
             float rate = max(MIN_CONFIDENCE, 4.0 * cb_fAvgDeltaTime);
-            confidence = previous.y + (hit.occupied ? rate : -rate);
+            lighting.confidence = previous.y + (hit.occupied ? rate : -rate);
         }
     }
 #endif
-    return float2(response, confidence);
+    return lighting;
 }
 
-float3 ShadeCloud(float3 sky, float lightFacing, float distance, float response, float noise)
+float3 ShadeCloud(float3 sky, CloudLighting lighting, float distance,
+                  float noise, float coverageSquared)
 {
-    float paletteY = max(0.276, cb_clouds.fCloudCoveragesInv);
-    paletteY = paletteY * 0.5 + 0.5 - response * 0.5;
     float paletteX = cb_fTimeOfDay + noise * 0.025 - 0.0125;
+    float paletteY = max(0.276, cb_clouds.fCloudCoveragesInv);
+    paletteY = paletteY * 0.5 + 0.5 - lighting.response * 0.5;
     float3 palette = tLightColorMap.SampleLevel(LinearWrapClamp, float2(paletteX, paletteY), 0);
     float fade = exp(-saturate(distance * (1.0 / 18000.0)));
     palette = lerp(sky, palette, fade);
@@ -181,12 +200,12 @@ float3 ShadeCloud(float3 sky, float lightFacing, float distance, float response,
     float daylight = (1.0 - cb_fTodFactor * cb_fTodFactor) * 1.5 + 1.0;
     float3 directional = saturate(cb_vDirectionalLightColor * daylight);
     float coverage = cb_clouds.fCloudCoveragesInv;
-    float limit = coverage * coverage;
-    limit = mad(limit * cb_fTodFactor, -0.5, limit);
-    float angular = pow(max(0.001, lightFacing * 0.5 + 0.5), cb_fTodFactor * 70.0 + 10.0);
-    angular = max(0.0, min(limit, angular));
+    float exponent = cb_fTodFactor * 70.0 + 10.0;
+    float limit = mad(coverageSquared * cb_fTodFactor, -0.5, coverageSquared);
     float bias = coverage * 0.3 + cb_fTodFactor * coverage * -0.100000009;
-    float opacity = pow(max(0.1, (bias - response) + 1.0), 1.5);
+    float angular = pow(max(0.001, lighting.lightFacing * 0.5 + 0.5), exponent);
+    angular = max(0.0, min(limit, angular));
+    float opacity = pow(max(0.1, (bias - lighting.response) + 1.0), 1.5);
     return palette + directional * min(1.0, angular * opacity);
 }
 
@@ -207,21 +226,23 @@ CloudPixelOutput mainPS(float4 position : SV_Position, float2 uv : UNSCALED_UV0)
         return output;
     }
 
+    float coverage = cb_clouds.fCloudCoveragesInv;
+    float coverageSquared = coverage * coverage;
+    float start = ShellEntryDistance(worldRay);
 #if PS_TEMPORAL
     uint2 noisePixel = uint2(uv * float2(cb_vuViewportSize)) & 63;
     float noise = tScreenNoise.Load(int3(noisePixel, 0));
 #else
     float noise = 0.0;
 #endif
-    CloudHit hit = MarchClouds(worldRay, noise);
-    float facing = dot(worldRay, -cb_vDirectionalLightDirectionWorld);
-    float2 history = CloudResponse(hit, facing);
-    float3 color = ShadeCloud(sky, facing, hit.distance, history.x, noise);
-    output.color = float4(lerp(color, sky, fade), history.y);
+    CloudHit hit = MarchClouds(worldRay, start, noise);
+    CloudLighting lighting = CloudResponse(hit, worldRay);
+    float3 color = ShadeCloud(sky, lighting, hit.distance, noise, coverageSquared);
+    output.color = float4(lerp(color, sky, fade), lighting.confidence);
 #if PS_TEMPORAL
-    output.history = float2(history.x, max(MIN_CONFIDENCE, history.y));
+    output.history = float2(lighting.response, max(MIN_CONFIDENCE, lighting.confidence));
 #else
-    output.history = float2(history.x, hit.occupied ? 1.0 : MIN_CONFIDENCE);
+    output.history = float2(lighting.response, hit.occupied ? 1.0 : MIN_CONFIDENCE);
 #endif
     return output;
 }
