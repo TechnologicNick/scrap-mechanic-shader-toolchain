@@ -126,6 +126,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export_parser.add_argument("-j", "--jobs", type=int, help="compiler and solver processes for --viewer")
     export_parser.add_argument(
+        "--ordered-only", action="store_true", help="publish a viewer only if raw FXC passes without operand swaps",
+    )
+    export_parser.add_argument(
         "--restore-order", action="store_true", help="include separate ordered backend proofs in --viewer",
     )
     export_parser.add_argument(
@@ -190,6 +193,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--strict",
         action="store_true",
         help="deprecated alias for --recompile-all",
+    )
+    build_parser.add_argument(
+        "--ordered-only", action="store_true",
+        help="compile every shader and reject any raw FXC output requiring operand swaps",
     )
     build_parser.add_argument(
         "--restore-order", action="store_true",
@@ -380,7 +387,8 @@ def main() -> int:
                 required_defines=args.define, excluded_defines=args.without, viewer=args.viewer,
                 jobs=args.jobs, cross_check=args.cvc5, fp32=args.fp32, probe_device=args.probe_fp32,
                 glass_device=args.probe_glass, harness=args.harness,
-                restore_order=args.restore_order, verify_shared=args.verify_shared, original_cache=args.original_cache,
+                restore_order=args.restore_order, ordered_only=args.ordered_only, verify_shared=args.verify_shared,
+                original_cache=args.original_cache,
                 rebuilt_cache=args.rebuilt_cache, restored_cache=args.restored_cache,
                 require_all=args.require_all, progress=report_progress,
             )
@@ -425,7 +433,7 @@ def main() -> int:
                 args.corpus,
                 args.output,
                 recompile_all=args.recompile_all or args.strict,
-                restore_order=args.restore_order,
+                restore_order=args.restore_order, ordered_only=args.ordered_only,
                 allow_dxbc_fallback=args.allow_dxbc_fallback,
                 allow_interface_changes=args.allow_interface_changes,
                 library=args.library,

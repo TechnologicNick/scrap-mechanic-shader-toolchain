@@ -101,6 +101,7 @@ fixed seed and displays how many runs were reused.
 
 ```powershell
 uv run sm-shaders check main_part --quick --device both --cases 64
+uv run --extra cvc5 sm-shaders check main_slant --ordered-only --release build/slant-check
 uv run --extra cvc5 sm-shaders check post_fxaa --release build/fxaa-check --cases 256
 uv run --extra cvc5 sm-shaders check post_clouds --restore-order --release build/clouds-check
 ```
@@ -134,16 +135,23 @@ and proofs can still be reused.
 `--release DIR` bypasses the development cache. It requires Node.js, cvc5,
 the harness and both devices. It checks all variants of the named modules,
 or the whole corpus if no modules are given. It runs the viewer's Z3 and
-cvc5 checks, the reference FP32 lemmas, the independent Node checker, and
+cvc5 checks, the independent Node checker, and
 fresh bitwise comparisons on hardware and WARP. Node checks the original
 corpus bytes, displayed HLSL and shared includes. Release checks both ZIP
 trees, compiling each shared entry point directly through FXC and requiring
 its output to match the verified standalone compilation. It publishes
 `library/`, `release.json` and `sources.zip` together to a new directory.
-The report records the shared input and output hashes. Conditional proofs
-retain their labels and reference-model restrictions.
+The report records the shared input and output hashes. By default the
+release also checks the reference FP32 lemmas. Conditional proofs retain
+their labels and reference-model restrictions.
 Use the separate [cache binding checks](TRANSLATION-VALIDATION.md) when
 shipping a rebuilt SBC. Refresh recipe edits into the corpus before release.
+
+With `--ordered-only`, the release requires every raw FXC program to pass
+without any arithmetic swap assumptions. It skips the unused reference
+lemmas, checks the ordered queries independently in Node, and runs both
+devices on the unmodified binaries. The release fails before publication
+if any comparison remains open. This option needs no DXBC writer.
 
 With `--restore-order`, device checks compare raw FXC on every successful
 variant and repeat the comparison for each changed program. The release

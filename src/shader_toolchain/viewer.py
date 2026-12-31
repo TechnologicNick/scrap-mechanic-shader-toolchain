@@ -19,6 +19,7 @@ from .hlsl import FEATURE_MARKER, LOCAL_INCLUDE, SharedModule
 from .progress import Progress
 from .proof.batch import DEFAULT_WORKERS, comparisons, summarize
 from .proof.bindings import Bindings
+from .proof.order import require_ordered_raw
 from .proof.shared import check_shared, snapshot_module
 from .reconstruct import ToolchainError
 from .reflect import ShaderReflector, linkage_mismatch
@@ -229,7 +230,7 @@ def _glass_examples(
 def write_viewer(
     corpus: Path, root: Path, records: list[dict], rows: list[dict], *, jobs: int | None = None,
     cross_check: bool = False, fp32: bool = False,
-    probe_device: str | None = None, restore_order: bool = False,
+    probe_device: str | None = None, restore_order: bool = False, ordered_only: bool = False,
     glass_device: str | None = None, harness: Path | None = None,
     bindings: Bindings | None = None, verify_shared: bool = False,
     progress: Progress | None = None,
@@ -248,9 +249,11 @@ def write_viewer(
         jobs = DEFAULT_WORKERS if len(rows) >= DEFAULT_WORKERS else 1
     with closing(comparisons(
         sources, jobs=min(jobs, len(rows)), cross_check=cross_check, restore_order=restore_order,
+        ordered_only=ordered_only,
     )) as results:
         summary = _publish(corpus, root, originals, groups, results, laws, bindings=bindings,
-                           shared_jobs=jobs if verify_shared else None, progress=progress, glass_sites=glass_sites)
+                           shared_jobs=jobs if verify_shared else None, progress=progress,
+                           glass_sites=glass_sites, ordered_only=ordered_only)
     if glass_device:
         _glass_examples(corpus, root, glass_device, cross_check, harness, glass_sites, progress)
     return summary
@@ -272,7 +275,7 @@ def _bind_shared(
 def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, laws: dict | None,
              cached_diff=None, semantic=None, *, bindings: Bindings | None = None,
              shared_jobs: int | None = None, progress: Progress | None = None,
-             glass_sites: dict[str, str | None] | None = None) -> dict:
+             glass_sites: dict[str, str | None] | None = None, ordered_only: bool = False) -> dict:
     if glass_sites is not None:
         from .glass_probe import is_transparent_glass
         from .proof.glass import alpha_premise, frame_first_max
@@ -301,6 +304,8 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
             proof = item.evidence.record
             if proof["selector"] != selector:
                 raise RuntimeError("DXBC comparisons returned in the wrong order")
+            if ordered_only:
+                require_ordered_raw(selector, proof)
             packing = {}
             if bindings:
                 item.bind(bindings)

@@ -10,6 +10,7 @@ import re
 import struct
 import threading
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from itertools import repeat
 from pathlib import Path
 from typing import Any, Callable
 
@@ -177,10 +178,10 @@ def _pack(
     return first, 1
 
 
-def _ordered_shader(selector: str, original: bytes, fxc: bytes) -> tuple[bytes, dict]:
+def _ordered_shader(selector: str, original: bytes, fxc: bytes, ordered_only: bool = False) -> tuple[bytes, dict]:
     from .proof.order import validated_output
 
-    final, proof = validated_output(selector, original, fxc)
+    final, proof = validated_output(selector, original, fxc, ordered_only=ordered_only)
     if final != fxc:
         # All legacy comparison fields describe the blob passed to the packer.
         comparison, _, _ = compare_bytecodes(original, final, D3DCompiler(), ShaderReflector())
@@ -196,6 +197,7 @@ def build_cache(
     allow_dxbc_fallback: bool = False,
     allow_interface_changes: bool = False,
     restore_order: bool = False,
+    ordered_only: bool = False,
     jobs: int | None = None,
     library: Path | None = None,
     shared: Path | None = None,
@@ -208,9 +210,12 @@ def build_cache(
     for target in (output, report_path, diff_path):
         if target.exists():
             raise ToolchainError(f"output path already exists: {target}")
-    if restore_order:
+    if ordered_only and restore_order:
+        raise ToolchainError("--ordered-only cannot be combined with --restore-order")
+    order_check = "--ordered-only" if ordered_only else "--restore-order" if restore_order else None
+    if order_check:
         if allow_dxbc_fallback or allow_interface_changes:
-            raise ToolchainError("--restore-order requires ABI preservation and forbids DXBC fallback")
+            raise ToolchainError(f"{order_check} requires ABI preservation and forbids DXBC fallback")
         recompile_all = True
     if allow_dxbc_fallback and not recompile_all:
         raise ToolchainError("--allow-dxbc-fallback requires --recompile-all")
@@ -406,15 +411,15 @@ def build_cache(
     if len(completed_records) != len(shaders):
         raise ToolchainError("one or more shader build records are missing")
 
-    if restore_order:
+    if order_check:
         if len(compile_tasks) != len(shaders) or not all(r["compiled"] for r in completed_records):
-            raise ToolchainError("--restore-order requires a fresh compilation of every shader")
+            raise ToolchainError(f"{order_check} requires a fresh compilation of every shader")
         # Isolate native solvers from FXC worker threads. Keep both hashes in
         # the report and fail before writing anything if any check is open.
         with ProcessPoolExecutor(max_workers=min(8, worker_count)) as pool:
             results = pool.map(
                 _ordered_shader, (s["selector"] for s in shaders),
-                (task[3] for task in compile_tasks), compiled_bytecodes, chunksize=4,
+                (task[3] for task in compile_tasks), compiled_bytecodes, repeat(ordered_only), chunksize=4,
             )
             for index, (final, proof) in enumerate(results):
                 compiled_bytecodes[index] = final
@@ -463,10 +468,12 @@ def build_cache(
         "jobs": worker_count,
         "output_sha256": hashlib.sha256(cache_data).hexdigest(),
     }
-    if restore_order:
+    if order_check:
         from .proof.batch import summarize_restored
 
-        summary["restored"] = summarize_restored([r["validation"] for r in completed_records])
+        summary["ordered" if ordered_only else "restored"] = summarize_restored(
+            [r["validation"] for r in completed_records]
+        )
     report = {"summary": summary, "shaders": completed_records}
     report_path.write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n",

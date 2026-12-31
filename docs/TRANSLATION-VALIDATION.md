@@ -61,6 +61,21 @@ The `chunks_exact` field separately compares named chunk contents independent
 of packaging. Rounded Microsoft assembly text is useful for reading. A literal
 can change by one bit with no visible change in decimal text.
 
+### Require ordered proofs for publication
+
+`build --ordered-only` recompiles every entry, refuses DXBC fallback and
+interface changes, and checks the raw compiler bytes before packing. Inspect
+`summary.ordered` and each shader's `validation` in the build report.
+`export --viewer --ordered-only` applies the same condition to the selected
+entries. Add `--verify-shared` to compile the shared tree as well and require
+the same bytes. An open comparison stops publication. Use `prove` or
+`check --preview` for diagnostics on a failing edit.
+
+`check --release DIR --ordered-only` also requires the second solver, the
+independent reader check and both D3D11 devices. These commands accept
+different instruction streams when their ordered SSA proofs succeed.
+Choose either `--ordered-only` or `--restore-order` for a run.
+
 ## Inspect a proof in the offline library
 
 ```powershell
@@ -580,7 +595,8 @@ word and requires a stable repeat of each difference. The command exits
 measurements, so their presence alone does not fail this test.
 
 For an offline demonstration add `--probe-glass both` to an
-`export --viewer --restore-order`. The export follows both alpha outputs
+`export --viewer --ordered-only` or an `export --viewer --restore-order`.
+The export follows both alpha outputs
 through SSA copies to the same `max` with the frame sample first in the
 game and the saturated opacity second. It needs at least one such shader.
 In both caches this selects ten shaders across

@@ -378,3 +378,20 @@ def test_release_is_fresh_and_requires_both_devices(demo, tmp_path, monkeypatch,
     assert report["summary"]["independent"]["checkedDisplay"] == 2
     assert (target / "sources.zip").is_file()
     assert (target / "library/index.html").is_file()
+
+    args.ordered_only = True
+    args.release = tmp_path / "ordered"
+    with pytest.raises(ToolchainError, match="ordered-only rejected raw FXC"):
+        release.release(args)
+    assert not args.release.exists()
+    shader = demo / "semantic/demo.hlsl"
+    shader.write_text(shader.read_text().replace("p.y * p.x", "p.x * p.y"))
+    assert release.release(args) == 0
+    summary = json.loads((args.release / "release.json").read_bytes())["summary"]
+    assert summary["ordered_only"] and not summary["restore_order"]
+    assert summary["statuses"] == {"dxbc-exact": 2}
+    assert not summary["changed"] and not summary["independent"]["conditional"]
+    assert summary["devices"]["executed"] == 4
+    proofs = json.loads((args.release / "library/proofs.json").read_bytes())
+    assert "fp32" not in proofs["summary"]
+    assert all(r["ordered_only"] and not r["assumptions"] for r in proofs["shaders"])

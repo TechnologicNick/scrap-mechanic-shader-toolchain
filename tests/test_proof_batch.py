@@ -59,6 +59,27 @@ float shade(nointerpolation float2 p : TEXCOORD) : SV_Target {
     return root
 
 
+def test_ordered_only_viewer_refuses_to_publish_an_unproven_variant(demo, tmp_path, capsys, monkeypatch):
+    dest = tmp_path / "strict"
+    with pytest.raises(ToolchainError, match="requires --viewer"):
+        export_library(demo, dest, ordered_only=True)
+    with pytest.raises(ToolchainError, match="ordered-only"):
+        export_library(demo, dest, viewer=True, ordered_only=True, restore_order=True)
+    args = ["sm-shaders", "export", str(demo), str(dest), "--viewer", "--ordered-only", "-j", "1"]
+    monkeypatch.setattr(sys, "argv", args)
+    assert main() == 1
+    assert "SM_SHADER_000000000000000B: --ordered-only rejected raw FXC" in capsys.readouterr().err
+    assert not dest.exists()
+    monkeypatch.setattr(sys, "argv", [*args, "--without", "SWAP", "--verify-shared"])
+    assert main() == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["ordered_only"] and result["statuses"] == {"dxbc-exact": 1}
+    assert result["matched_shared"] == 1
+    proof, = json.loads((dest / "proofs.json").read_bytes())["shaders"]
+    assert proof["ordered_only"] and not proof["assumptions"] and "restored" not in proof
+    assert replay(dest, jobs=1, corpus=demo)["summary"]["statuses"] == result["statuses"]
+
+
 def test_recompile_both_variants_and_replay_saved_evidence(demo, tmp_path):
     dest = tmp_path / "evidence"
     report = tmp_path / "report.json"

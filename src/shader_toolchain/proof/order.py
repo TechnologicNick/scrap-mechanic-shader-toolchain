@@ -14,6 +14,7 @@ from .. import dxbc, operand_order
 from ..reconstruct import ToolchainError
 from ..reflect import ShaderReflector
 from .control import execute
+from .diagnostic import difference_hint
 from .relation import relate, swap
 from .smt import Encoding
 from .solver import Evidence, verify_bytecodes
@@ -130,11 +131,28 @@ def restore(
     return Restoration(emitted.bytecode, proof, emitted.locations(locations))
 
 
-def validated_output(selector: str, original: bytes, fxc: bytes) -> tuple[bytes, dict]:
+def require_ordered_raw(selector: str, record: dict) -> None:
+    """Only unmodified FXC with an assumption-free ordered check can be published."""
+    if (record.get("ordered_only") is True
+            and record.get("status") in {"dxbc-exact", "program-exact", "proved"}
+            and record.get("assumptions") == []
+            and "restored" not in record and "operand_order" not in record):
+        return
+    detail = difference_hint(record) or record.get("reason", "ordered equivalence not established")
+    raise ToolchainError(f"{selector}: --ordered-only rejected raw FXC ({record.get('status')}): {detail}")
+
+
+def validated_output(
+    selector: str, original: bytes, fxc: bytes, *, ordered_only: bool = False,
+) -> tuple[bytes, dict]:
     """Strict build/device path. Never substitute reference bytes on failure."""
     reflector = ShaderReflector()
-    raw = verify_bytecodes(original, fxc, reflector=reflector).record
-    if raw["status"] in {"dxbc-exact", "program-exact", "proved"}:
+    raw = verify_bytecodes(original, fxc, reflector=reflector, ordered_only=ordered_only).record
+    if ordered_only:
+        raw["ordered_only"] = True
+        require_ordered_raw(selector, raw)
+        return fxc, {"validation": raw}
+    if raw["status"] in {"dxbc-exact", "program-exact", "proved"} and not raw["assumptions"]:
         return fxc, {"validation": raw}
     if raw["status"] != "conditional":
         raise ToolchainError(

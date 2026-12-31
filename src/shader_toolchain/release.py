@@ -13,6 +13,7 @@ from .artifacts import digest
 from .export import archive_sources, export_library
 from .iteration_devices import test_devices
 from .progress import report_progress
+from .proof.order import require_ordered_raw
 from .publish import publish_new
 from .reconstruct import ToolchainError, output_digest
 
@@ -20,8 +21,10 @@ from .reconstruct import ToolchainError, output_digest
 def release(args):
     """Package only the exact, complete module selection checked in this run."""
     if any((args.quick is not None, args.selector, args.preview, args.watch, args.shared,
-            args.assets_ref, args.ordered_only, args.report, args.device)):
+            args.assets_ref, args.report, args.device)):
         raise ToolchainError("--release takes complete corpus modules and runs both devices")
+    if args.ordered_only and args.restore_order:
+        raise ToolchainError("--ordered-only cannot be combined with --restore-order")
     if args.timeout_ms != 5000:
         raise ToolchainError("--release uses the viewer's standard solver timeout")
     if args.jobs < 1 or args.cases < 1:
@@ -43,15 +46,19 @@ def release(args):
         viewer = root / "library"
         print("Compiling and checking the exported HLSL with both solvers", file=sys.stderr, flush=True)
         export_library(corpus, viewer, modules=args.modules, viewer=True,
-                       jobs=args.jobs, cross_check=True, fp32=True, restore_order=args.restore_order,
+                       jobs=args.jobs, cross_check=True, fp32=not args.ordered_only,
+                       ordered_only=args.ordered_only, restore_order=args.restore_order,
                        verify_shared=True, progress=report_progress)
         report = json.loads((viewer / "proofs.json").read_bytes())
         rows = report["shaders"]
         if (len(rows) != len(selected)
                 or {s["selector"] for s in selected} != {s["selector"] for s in rows}
-                or report["summary"]["fp32"]["conditional_remaining"]
+                or (not args.ordered_only and report["summary"]["fp32"]["conditional_remaining"])
                 or report["summary"]["unresolved"]):
             raise ToolchainError("missing or unresolved shaders in release")
+        if args.ordered_only:
+            for row in rows:
+                require_ordered_raw(row["selector"], row)
         changed = sum("restored" in row for row in rows)
         if args.restore_order and changed != report["summary"]["statuses"].get("conditional", 0):
             raise ToolchainError("some shaders still depend on operand swaps")
@@ -60,6 +67,7 @@ def release(args):
             [node, str(viewer / "_reader/check-library.js"),
              "--corpus", str(corpus), "--shared", str(corpus / "semantic"),
              *([] if args.modules else ["--require-all"]),
+             *(["--ordered-only"] if args.ordered_only else []),
              *(["--restored"] if args.restore_order else []), str(viewer)],
             capture_output=True, text=True, check=False,
         )
@@ -68,7 +76,8 @@ def release(args):
         checked = json.loads(independent.stdout)
         if (checked["open"] or checked["snapshots"] != len(rows)
                 or checked["matchedCorpus"] != len(rows) or checked["checkedDisplay"] != len(rows)
-                or args.restore_order and (checked["conditional"] or checked["restored"] != changed)):
+                or (args.ordered_only or args.restore_order) and checked["conditional"]
+                or args.restore_order and checked["restored"] != changed):
             raise ToolchainError("independent checker left open obligations")
         print("Checking both archived source trees against the verified FXC output", file=sys.stderr, flush=True)
         shared = report["shared"]
@@ -97,7 +106,7 @@ def release(args):
         summary = {
             "variants": len(rows), "statuses": report["summary"]["statuses"],
             "matched_shared": len(shared),
-            "restore_order": args.restore_order, "changed": changed,
+            "restore_order": args.restore_order, "ordered_only": args.ordered_only, "changed": changed,
             "independent": checked, "devices": devices, "sources_sha256": archive["sha256"],
             "proofs_sha256": digest((viewer / "proofs.json").read_bytes()),
         }

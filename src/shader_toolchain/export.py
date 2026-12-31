@@ -137,7 +137,7 @@ def export_library(
     jobs: int | None = None,
     cross_check: bool = False,
     fp32: bool = False,
-    probe_device: str | None = None, restore_order: bool = False,
+    probe_device: str | None = None, restore_order: bool = False, ordered_only: bool = False,
     glass_device: str | None = None, harness: Path | None = None,
     original_cache: Path | None = None, rebuilt_cache: Path | None = None,
     restored_cache: Path | None = None, require_all: bool = False, verify_shared: bool = False,
@@ -150,8 +150,12 @@ def export_library(
         raise ToolchainError("--fp32 requires --viewer when exporting")
     if probe_device and not viewer:
         raise ToolchainError("--probe-fp32 requires --viewer when exporting")
-    if glass_device and not (viewer and restore_order):
-        raise ToolchainError("--probe-glass requires --viewer and --restore-order")
+    if ordered_only and restore_order:
+        raise ToolchainError("--ordered-only cannot be combined with --restore-order")
+    if ordered_only and not viewer:
+        raise ToolchainError("--ordered-only requires --viewer when exporting")
+    if glass_device and not (viewer and (restore_order or ordered_only)):
+        raise ToolchainError("--probe-glass requires --viewer and either --ordered-only or --restore-order")
     if harness and not (probe_device or glass_device):
         raise ToolchainError("--harness requires --probe-fp32 or --probe-glass")
     if restore_order and not viewer:
@@ -214,7 +218,8 @@ def export_library(
                 )
             proofs = write_viewer(
                 corpus, root, shaders, rows, jobs=jobs, cross_check=cross_check, fp32=fp32,
-                probe_device=probe_device, restore_order=restore_order, bindings=bindings, verify_shared=verify_shared,
+                probe_device=probe_device, restore_order=restore_order, ordered_only=ordered_only,
+                bindings=bindings, verify_shared=verify_shared,
                 progress=progress, glass_device=glass_device, harness=harness,
             )
         publish_new(root, output)
@@ -227,6 +232,7 @@ def export_library(
             "report": str(output / "proofs.json"),
             "statuses": proofs["statuses"],
             "cross_checked": proofs["cross_checked"],
+            **({"ordered_only": True} if ordered_only else {}),
             **({"matched_shared": proofs["matched_shared"]} if verify_shared else {}),
             **{k: v for k, v in proofs.items() if "packed_" in k or k.endswith("_cache_sha256")},
             **({"restored": proofs["restored"]} if "restored" in proofs else {}),

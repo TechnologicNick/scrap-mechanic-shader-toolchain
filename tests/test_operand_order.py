@@ -138,3 +138,23 @@ def test_ordered_build_refuses_fallback_or_changed_programs(tmp_path):
     for unsafe in ("allow_dxbc_fallback", "allow_interface_changes"):
         with pytest.raises(ToolchainError, match="restore-order"):
             build_cache(tmp_path, tmp_path / "out.sbc", restore_order=True, **{unsafe: True})
+
+
+def test_ordered_only_build_cannot_restore_or_fall_back(tmp_path, monkeypatch):
+    a = pixel("v.x * v.y")
+    monkeypatch.setattr(order, "restore", lambda *_a, **_kw: pytest.fail("unexpected restoration"))
+    final, report = _ordered_shader("example", a, a, ordered_only=True)
+    assert final == a and report["validation"]["ordered_only"]
+    assert report["validation"]["status"] == "dxbc-exact"
+    for edit in ("v.y * v.x", "v.x + v.y"):
+        with pytest.raises(ToolchainError, match=r"example: --ordered-only rejected raw FXC \(inconclusive\)"):
+            _ordered_shader("example", a, pixel(edit), ordered_only=True)
+    with pytest.raises(ToolchainError, match="interface-changed"):
+        _ordered_shader("example", a, pixel("v.x * v.w"), ordered_only=True)
+    for unsafe in ("allow_dxbc_fallback", "allow_interface_changes", "restore_order"):
+        with pytest.raises(ToolchainError, match="ordered-only"):
+            build_cache(tmp_path, tmp_path / "out.sbc", ordered_only=True, **{unsafe: True})
+    for change in ({"ordered_only": False}, {"restored": {}}, {"assumptions": ["symmetric-mul"]},
+                   {"operand_order": {}}, {"status": "unconfirmed"}):
+        with pytest.raises(ToolchainError, match="ordered-only"):
+            order.require_ordered_raw("example", {**report["validation"], **change})

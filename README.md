@@ -196,6 +196,17 @@ extra assumptions. Read the [validation guide](docs/TRANSLATION-VALIDATION.md)
 before interpreting the results as claims about a particular driver. GPU
 testing remains a separate check.
 
+Use `--ordered-only` to enforce the current result on fresh compiler output.
+The build checks every shader, and the export checks the selected standalone
+and shared sources. Both refuse to publish if an ordered comparison fails.
+
+```powershell
+uv run sm-shaders build output build\checked.sbc --ordered-only -j 8
+uv run --extra cvc5 sm-shaders export output build\checked-library `
+  --viewer --ordered-only --verify-shared --cvc5 -j 8
+uv run --extra cvc5 sm-shaders check main_slant --ordered-only --release build\slant-check
+```
+
 ### Restore operand order when it matters
 
 The optional `--restore-order` backend preserves the HLSL and adds a second
@@ -213,7 +224,8 @@ uv run --extra cvc5 sm-shaders export output build\ordered-library `
 node src/shader_toolchain/reader/check-library.js --restored build/ordered-library
 ```
 
-In **DXBC diff**, switch between **Raw FXC** and **Restored order**.
+When the backend changes a shader, switch between **Raw FXC** and
+**Restored order** in **DXBC diff**.
 Open **Evidence** to see the individual edits and verify them locally.
 Read [how the backend works](docs/TRANSLATION-VALIDATION.md#restoring-operand-order)
 for dependencies, replay and checks on the packed cache.
