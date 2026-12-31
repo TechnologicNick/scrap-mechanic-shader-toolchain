@@ -365,8 +365,8 @@ inputs and separate arbitrary values for uninitialized lanes.
   a common symmetric equality predicate and its complement. Ordered `ge`
   and `lt` may both be false on NaNs.
 * For bit fields the first query asks whether the result holds for every
-  common interpretation of `ubfe`, `ibfe` and `bfi`. If a countermodel uses these
-  operations, the checker retries with the exact 32-bit rules from
+  common interpretation of `ubfe`, `ibfe` and `bfi`. If that query admits a
+  countermodel or times out, the checker retries with the exact 32-bit rules from
   [Direct3D 11.3, section 22.11](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm).
   Widths and offsets use their low five bits. Extraction clips at bit 31
   and sign-extends only for `ibfe`. A zero width extracts zero or leaves

@@ -224,6 +224,49 @@ def test_closed_countermodel_after_timeout_replays_every_assertion(monkeypatch):
     assert not identical.witness and not identical.proof
 
 
+def test_timeout_refines_bitfields_before_accepting_a_witness(monkeypatch):
+    from shader_toolchain.proof import solver
+
+    compiler = D3DCompiler()
+
+    def fields(expr):
+        return compiler.compile(
+            "uint3 main(nointerpolation uint v:TEXCOORD0): SV_Target { return " + expr + "; }",
+            "main", "ps_5_0",
+        )
+
+    original = fields("(v >> uint3(8,16,24)) & 255")
+    identical = fields("uint3((v >> 8) & 255, (v >> 16) & 255, v >> 24)")
+    changed = fields("uint3((v >> 8) & 255, (v >> 16) & 255, v >> 23)")
+    baseline = verify_bytecodes(original, changed)
+    assert baseline.record["status"] == "inconclusive" and baseline.record["exact_bitfields"]
+
+    class Timeout:
+        def check(self):
+            return z3.unknown
+
+        def reason_unknown(self):
+            return "timeout"
+
+    real = solver._solver
+    queries = []
+
+    def timeout_first(query, timeout_ms):
+        queries.append(query)
+        return Timeout() if "ubfe" in query.functions else real(query, timeout_ms)
+
+    monkeypatch.setattr(solver, "_solver", timeout_first)
+    result = verify_bytecodes(original, identical)
+    assert len(queries) == 2 and result.record["status"] == "proved"
+    assert result.record["exact_bitfields"] and not result.witness
+
+    monkeypatch.setattr(solver, "_solver", lambda *args: Timeout())
+    failure = verify_bytecodes(original, changed)
+    assert failure.record["status"] == "inconclusive" and failure.record["exact_bitfields"]
+    assert failure.smt2 == baseline.smt2
+    assert failure.witness and "f_ubfe" not in failure.witness
+
+
 def test_closed_witness_must_respect_all_symmetry_premises():
     from shader_toolchain.proof.witness import find_witness
     from shader_toolchain.proof.relation import Goal

@@ -125,8 +125,9 @@ def _discharge(
     problem: Problem, record: dict, timeout_ms: int, ordered_only: bool, keep_proof: bool,
 ) -> Evidence:
     # Congruence is often enough even for bit fields, keeping large loop
-    # proofs small. A model may assign an impossible value to an extract.
-    # In that case reissue the entire obligation with exact word operations.
+    # proofs small. If the coarse query cannot prove equivalence, refine
+    # before looking for a counterexample, including after a timeout.
+    # Otherwise a timeout witness can assign impossible values to extracts.
     for exact_bitfields in (False, True):
         encoding = Encoding(problem, exact_bitfields=exact_bitfields)
         ordered = encoding.query()
@@ -135,7 +136,7 @@ def _discharge(
         counts = check_premises(ordered, query, len(problem.goals))
         solver = _solver(query, timeout_ms)
         result = solver.check()
-        if result != z3.sat or BITFIELDS.isdisjoint(query.functions):
+        if result == z3.unsat or BITFIELDS.isdisjoint(query.functions):
             break
     if exact_bitfields:
         record["exact_bitfields"] = True
