@@ -22,8 +22,8 @@ Impostor BakeImpostor(MaterialVaryings input)
 #if TRANSFER_CUTOFF
     DissolveDistance(input);
 #endif
-    float3 normal = MaterialNormal(input);
     float3 view = normalize(-input.viewPosition);
+    float3 normal = MaterialNormal(input);
 #if PS_MAT_CAP_DIF || PS_MAT_CAP_MASKED_GLOW
     float2 capUv = MaterialCapUv(normal, view);
 #endif

@@ -19,6 +19,7 @@ PIXEL_PASSES = (
     "material_features",
     "material_fog",
     "material_coverage",
+    "material_ground_normal",
     "material_normals",
     "material_waves",
     "material_visualization",

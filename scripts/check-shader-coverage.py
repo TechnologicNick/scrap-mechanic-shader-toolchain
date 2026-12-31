@@ -30,6 +30,10 @@ PART_PROBES = [
      "UnpackPaint(input.accentColor)", "UnpackPaint(0u)"),
     ("oriented detail", "SM_SHADER_A663DDD6F4F67D43",
      "rotated : detail", "detail : detail"),
+    ("mesh decal handedness", "SM_SHADER_D0FC9B5C115FAD81",
+     "sign(dot(reference, axis))", "-sign(dot(reference, axis))"),
+    ("mesh decal albedo boost", "SM_SHADER_D0FC9B5C115FAD81",
+     "1.0 + ags.r", "1.0 - ags.r"),
     ("laser refraction", "SM_SHADER_2808F11190796790",
      "uv += LaserRefraction(", "uv += 0.0 * LaserRefraction("),
     ("laser scan lines", "SM_SHADER_32B22E02282B52A3",
@@ -88,6 +92,10 @@ CHARACTER_PROBES = [
 
 TERRAIN_WATER = "SM_SHADER_3DD78D9327193683"
 ASSET_PROBES = [
+    ("material cap vertical axis", "SM_SHADER_04D0669A5E254DFC",
+     "float3(xy, diagonal.y, -view.y)", "float3(-xy, diagonal.y, -view.y)"),
+    ("mesh decal blend", "SM_SHADER_4D51CC097859C804",
+     "surface.coverage = diffuse.a;", "surface.coverage = diffuse.r;"),
     ("translucent incidence", "SM_SHADER_63D6F0AFB425FACE",
      "float2(abs(dot(view, normal)), thickness)", "float2(0.0, thickness)"),
     ("translucent thickness", "SM_SHADER_C2B12351421371D6",

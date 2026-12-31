@@ -168,6 +168,49 @@ float4 ApplyLightCap(MaterialVaryings input, float2 capUv, float4 color)
 }
 #endif
 
+#if !PS_SET_PARAMS
+float3 MaterialAlbedo(MaterialVaryings input, float4 diffuse)
+{
+#if PS_GRADIENT_MAP
+    return lerp(vGradientBegin.rgb, vGradientEnd.rgb, diffuse.r);
+#elif PS_NO_COLOR_BLEND
+    return diffuse.rgb;
+#else
+    return lerp(MaterialTint(input).rgb, diffuse.rgb, diffuse.a);
+#endif
+}
+#endif
+
+#if PS_AGS_TEX
+// Mesh decals take coverage from the diffuse texture. AGS contains an
+// albedo boost, gloss, specular intensity and glow, in that order.
+MaterialSurface ReadAgsDecal(MaterialVaryings input)
+{
+    MaterialSurface surface;
+    float4 ags = tAgs.SampleBias(LinearWrapWrap, input.uv.xy, cb_fMipBias);
+    float albedoGain = 1.0 + ags.r;
+    surface.specular = ags.b;
+    surface.gloss = ags.g;
+
+    // Cutout decals evaluate the normal map only after the coverage test.
+#if !PS_ALPHA_CUTOFF
+    surface.normal = MaterialNormal(input);
+#endif
+    float4 diffuse = SampleDiffuse(input, input.uv.xy);
+    surface.coverage = diffuse.a;
+#if PS_ALPHA_CUTOFF
+    if (surface.coverage < 0.5)
+        discard;
+#endif
+    surface.albedo = MaterialAlbedo(input, diffuse) * albedoGain;
+    surface.glow = ags.a * MaterialTint(input).a;
+#if PS_ALPHA_CUTOFF
+    surface.normal = MaterialNormal(input);
+#endif
+    return surface;
+}
+#endif
+
 MaterialSurface ReadSurface(MaterialVaryings input)
 {
     MaterialSurface surface;
@@ -178,6 +221,8 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     surface.specular = cb_offset.fSpecular;
     surface.glow = cb_offset.fGlow;
     surface.coverage = cb_offset.fAlpha;
+#elif PS_AGS_TEX
+    surface = ReadAgsDecal(input);
 #else
     float3 view = normalize(-input.viewPosition);
 #if PS_ASG_TEX
@@ -190,12 +235,6 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     if (surface.coverage < 0.5)
         discard;
 #endif
-#elif PS_AGS_TEX
-    float4 ags = tAgs.SampleBias(LinearWrapWrap, input.uv.xy, cb_fMipBias);
-    float albedoGain = 1.0 + ags.r;
-    surface.specular = ags.b;
-    surface.gloss = ags.g;
-    surface.glow = ags.a * MaterialTint(input).a;
 #else
     surface.specular = 0.0;
     surface.gloss = 0.0;
@@ -245,22 +284,13 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     surface.glow = 0.0;
 #endif
 #endif
-#if PS_GRADIENT_MAP
-    surface.albedo = lerp(vGradientBegin.rgb, vGradientEnd.rgb, diffuse.r);
-#elif PS_NO_COLOR_BLEND
-    surface.albedo = diffuse.rgb;
-#else
-    surface.albedo = lerp(MaterialTint(input).rgb, diffuse.rgb, diffuse.a);
-#endif
+    surface.albedo = MaterialAlbedo(input, diffuse);
 #if PS_MATERIAL_SKIN
     surface.albedo *= cb_profiles.arrSkin[vPaletteIndices.x].vSkinColor.rgb;
 #if PS_SHADER_QUALITY_LOW && PS_PERM_GBUFFER
     float thickness = tThickness.Sample(LinearWrapWrap, input.uv.xy).r;
     surface.albedo += (cb_profiles.arrSkin[vPaletteIndices.x].vSubdermalColor.rgb * thickness) * 1.2;
 #endif
-#endif
-#if PS_AGS_TEX
-    surface.albedo *= albedoGain;
 #endif
 #if PS_AO_TEX && !(PS_NO_COLOR_BLEND && PS_NO_DIF_TEX)
     surface.albedo *= tAo.SampleBias(LinearWrapWrap, input.detailUv, cb_fMipBias).r;

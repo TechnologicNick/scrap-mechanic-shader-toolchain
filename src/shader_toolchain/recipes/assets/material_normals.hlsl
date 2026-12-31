@@ -88,20 +88,25 @@ float3 TangentNormal(MaterialVaryings input)
 }
 #endif
 
+#if PS_BEND_GBUFFER_NORMAL && !PS_PERM_CHARACTER_ICON
+// Keep the projected axis in the same hemisphere as its mesh direction.
+float3 AlignDecalAxis(float3 underlying, float3 across, float3 reference)
+{
+    float3 axis = cross(underlying, across);
+    return axis * sign(dot(reference, axis));
+}
+#endif
+
 float3 MaterialNormal(MaterialVaryings input)
 {
 #if PS_NOR_TEX
+    float3 mapped = TangentNormal(input);
 #if PS_BEND_GBUFFER_NORMAL && !PS_PERM_CHARACTER_ICON
     // Rebuild the decal basis from the normal already in the G-buffer.
-    float2 xy = tGbufferNormal.Sample(PointClampClamp, input.screen.xy).xy * 2.0 - 1.0;
-    float z = 1.0 - abs(xy.x) - abs(xy.y);
-    float fold = saturate(-z);
-    xy += xy >= 0.0 ? -fold : fold;
-    float3 underlying = normalize(float3(z, xy)).yzx;
-    float3 tangent = cross(underlying, input.bitangent);
-    float3 bitangent = cross(underlying, input.tangent);
-    tangent *= sign(dot(input.tangent.zxy, tangent.zxy));
-    bitangent *= sign(dot(input.bitangent.zxy, bitangent.zxy));
+    float2 encoded = tGbufferNormal.Sample(PointClampClamp, input.screen.xy).xy;
+    float3 underlying = DecodeOctNormal(encoded);
+    float3 tangent = AlignDecalAxis(underlying, input.bitangent, input.tangent);
+    float3 bitangent = AlignDecalAxis(underlying, input.tangent, input.bitangent);
     float3x3 basis = float3x3(tangent, bitangent, underlying);
 #elif SM_CLUTTER
     float3x3 basis = float3x3(normalize(input.tangent), normalize(input.bitangent), normalize(input.normal));
@@ -109,7 +114,7 @@ float3 MaterialNormal(MaterialVaryings input)
     float3x3 basis = float3x3(input.tangent, input.bitangent, input.normal);
 #endif
     // The constructor fills rows. Each column of the transform is one basis vector.
-    float3 normal = mul(transpose(basis), TangentNormal(input));
+    float3 normal = mul(transpose(basis), mapped);
 #if PS_FLIP_BACKFACE_NORMALS
     // Two-sided materials normalize both before and after the face selection.
     normal = normalize(normal);
@@ -133,18 +138,13 @@ float2 MaterialCapUv(float3 normal, float3 view)
     float diameter = 2.0 * length(float3(direction.xy, 1.0 + direction.z));
     return direction.xy / diameter + 0.5;
 #else
-    // Build the two cap axes in view space. The G-buffer shares the zxy
-    // order with the octahedral projection.
+    // Project the normal onto the two view-space axes of the material cap.
     float inv = rcp(1.0 + view.z);
     float xy = (view.x * view.y) * inv;
     float2 diagonal = 1.0 - (view.xy * view.xy) * inv;
-    float3 right = float3(-view.x, diagonal.x, xy);
-    float3 up = float3(-view.y, xy, diagonal.y);
-#if PS_PERM_GBUFFER || PS_PERM_IMPOSTOR
-    float2 uv = float2(dot(right, normal.zxy), dot(up, normal.zxy));
-#else
-    float2 uv = float2(dot(right.yzx, normal), dot(up.yzx, normal));
-#endif
+    float3 right = float3(diagonal.x, xy, -view.x);
+    float3 up = float3(xy, diagonal.y, -view.y);
+    float2 uv = float2(dot(right, normal), dot(up, normal));
     return uv * 0.494 + 0.5;
 #endif
 }

@@ -22,6 +22,10 @@ def material_pixel(*flags: str) -> bytes:
 cbuffer Frame : register(b12) { float cb_fMipBias; }
 Texture2D<float4> tDif : register(t0);
 Texture2D<float4> tAsg : register(t1);
+Texture2D<float4> tAgs : register(t2);
+Texture2D<float4> tNor : register(t3);
+Texture2D<float4> tGbufferNormal : register(t4);
+SamplerState PointClampClamp : register(s0);
 SamplerState PointWrapWrap : register(s1);
 SamplerState LinearWrapWrap : register(s2);
 """
@@ -276,6 +280,43 @@ def test_gbuffer_material_response_preserves_the_asg_channel_order() -> None:
     gloss = graph.format(trace.outputs["SV_TARGET2.y"], 8)
     assert specular.startswith(".w(sample_b:t1(")
     assert gloss.startswith(".y(sample_b:t1(")
+
+
+@pytest.mark.parametrize("cutout", [True, False])
+def test_mesh_decal_uses_diffuse_coverage_and_projects_onto_the_existing_normal(cutout: bool) -> None:
+    code = material_pixel(
+        "PS_PERM_GBUFFER", "PS_MESH_DECAL", "PS_AGS_TEX", "PS_NOR_TEX",
+        "PS_BEND_GBUFFER_NORMAL", "PS_ALPHA_CUTOFF" if cutout else "PS_GBUFFER_BLEND",
+        "TRANSFER_COLOR", "TRANSFER_SCREEN_UV", "TRANSFER_UV0", "TRANSFER_NORMAL",
+        "TRANSFER_TANGENTS", "TRANSFER_VIEW_POSITION",
+    )
+    graph = ValueGraph()
+    trace = graph.trace(D3DCompiler().to_assembly(code, hex_literals=True).decode())
+
+    def expression(name: str) -> str:
+        return graph.format(trace.outputs[name], 10)
+
+    assert ".x(sample_b:t2(" in expression("SV_TARGET0.x")
+    assert expression("SV_TARGET2.x").startswith(".z(sample_b:t2(")
+    assert expression("SV_TARGET2.y").startswith(".y(sample_b:t2(")
+    if cutout:
+        assert ".w(sample_b:t0(" in expression("discard0")
+        assert ".w(sample_b:t2(" in expression("SV_TARGET0.w")
+    else:
+        assert "discard0" not in trace.outputs
+        assert trace.outputs["SV_TARGET0.w"] == trace.outputs["SV_TARGET2.w"]
+        assert expression("SV_TARGET2.w").startswith(".w(sample_b:t0(")
+
+    pending = [trace.outputs[f"SV_TARGET1.{lane}"] for lane in "xy"]
+    visited = set()
+    while pending:
+        index = pending.pop()
+        if index not in visited:
+            visited.add(index)
+            pending.extend(graph.values[index].operands)
+    operations = {graph.values[i].operation for i in visited}
+    assert any(op.startswith("sample_b:t3(") for op in operations)
+    assert any(op.startswith("sample:t4(") for op in operations)
 
 
 def test_diffuse_and_light_caps_share_the_view_space_lookup() -> None:

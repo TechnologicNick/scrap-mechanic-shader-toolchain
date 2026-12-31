@@ -32,12 +32,13 @@ GBuffer commonPS(MaterialVaryings input)
 #else
     float3 diffuse = ClutterDiffuse(input.uv).rgb;
 #endif
+    diffuse *= input.color;
 #if PS_ASG_TEX
     float4 asg = tAsg.SampleBias(LinearClampClamp, input.uv, cb_fMipBias);
 #else
     float4 asg = float4(1, 0.28, 0, 0.07);
 #endif
-    float4 color = float4(input.color * diffuse, asg.b);
+    float4 color = float4(diffuse, asg.b);
 #if PS_LIGHT_CAP || PS_LIGHT_CAP_MASKED
     float4 cap = tLightCap.SampleBias(LinearClampClamp, capUv, cb_fMipBias);
     // Keep the original glow as an additive term in both cap variants.
@@ -51,12 +52,12 @@ GBuffer commonPS(MaterialVaryings input)
 
     GBuffer output;
     output.albedoGlow = color;
-    output.viewNormal = EncodeViewNormal(normal);
 #if PS_MATERIAL_FOILAGED
     output.material = float4(asg.ag, saturate(input.occlusion), EncodeMaterialTag(MODEL_CLUTTER, 0u));
 #else
     output.material = float4(asg.ag, 0, EncodeMaterialTag(MODEL_DEFAULT, 0u));
 #endif
+    output.viewNormal = EncodeViewNormal(normal);
     return output;
 }
 #endif
