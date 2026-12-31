@@ -325,7 +325,9 @@ BILLBOARD_PROBES = [
     ("alpha mask", "SM_SHADER_97D4DC58FEFEF011", "alphaMask < 0.5", "alphaMask < 0.9"),
     ("tinted background", "SM_SHADER_5B638E4AD05F9101",
      "background *= color.rgb;", "background *= 0.0;"),
-    ("solid cutoff", "SM_SHADER_046790B359B44E1F", "127.499992", "192.0"),
+    ("solid cutoff", "SM_SHADER_046790B359B44E1F", "color.a < 0.5", "color.a < 0.75"),
+    ("billboard tint", "SM_SHADER_5B638E4AD05F9101",
+     "DecodeTint(input.packedColor)", "DecodeTint(input.packedColor).wzyx"),
 ]
 
 DEBUG_DRAWER_PROBES = [

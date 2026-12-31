@@ -10,7 +10,7 @@ from .material import MeshPipeline, apply_material_recipe
 BILLBOARD = MeshPipeline(
     "main_billboard_varyings",
     ("main_billboard_vertex",),
-    ("material_overlay", "main_billboard_pixel",),
+    ("material_overlay", "material_tint", "main_billboard_pixel"),
     "commonPS",
 )
 

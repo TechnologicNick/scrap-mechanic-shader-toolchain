@@ -31,9 +31,8 @@ SamplerState LinearWrapWrap : register(s2);
     return D3DCompiler().compile(body, "commonPS", "ps_5_0")
 
 
-def test_decal_tint_reverses_the_byte_order_of_material_paint() -> None:
-    source = asset("main_decals_pixel.hlsl")
-    tint = source[:source.index("#if PS_DIFFUSE_OUTPUT")]
+def test_billboard_and_decal_tint_reverse_the_byte_order_of_material_paint() -> None:
+    tint = asset("material_tint.hlsl")
     paint = asset("material_paint.hlsl")
     entry = """
 float4 main(nointerpolation uint color : COLOR0) : SV_Target {

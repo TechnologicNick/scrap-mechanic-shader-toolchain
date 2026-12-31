@@ -1,14 +1,3 @@
-// Decal tint stores red in the low byte and alpha in the high byte.
-float4 DecodeTint(uint rgba)
-{
-    float4 result;
-    result.r = (rgba & 255) / 255.0;
-    result.g = ((rgba >> 8) & 255) / 255.0;
-    result.b = ((rgba >> 16) & 255) / 255.0;
-    result.a = (rgba >> 24) / 255.0;
-    return result;
-}
-
 #if PS_DIFFUSE_OUTPUT || PS_NORMAL_OUTPUT || PS_MATERIAL_OUTPUT
 #define SM_DECAL_COLOR 1
 struct DecalOutput
