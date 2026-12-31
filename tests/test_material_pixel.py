@@ -31,6 +31,25 @@ SamplerState LinearWrapWrap : register(s2);
     return D3DCompiler().compile(body, "commonPS", "ps_5_0")
 
 
+def test_decal_tint_reverses_the_byte_order_of_material_paint() -> None:
+    source = asset("main_decals_pixel.hlsl")
+    tint = source[:source.index("#if PS_DIFFUSE_OUTPUT")]
+    paint = asset("material_paint.hlsl")
+    entry = """
+float4 main(nointerpolation uint color : COLOR0) : SV_Target {
+    return DecodeTint(color);
+}
+"""
+    compiler = D3DCompiler()
+    decal = compiler.compile(tint + entry, "main", "ps_5_0")
+    reversed_paint = entry.replace("DecodeTint(color)", "UnpackPaint(color).wzyx")
+    correct = compiler.compile(paint + reversed_paint, "main", "ps_5_0")
+    wrong = compiler.compile(paint + reversed_paint.replace(".wzyx", ""), "main", "ps_5_0")
+    record = verify_bytecodes(correct, decal, ordered_only=True).record
+    assert record["status"] in {"proved", "program-exact", "dxbc-exact"}
+    assert verify_bytecodes(wrong, decal, ordered_only=True).record["status"] == "inconclusive"
+
+
 def test_depth_coverage_uses_only_asg_on_second_uv_set() -> None:
     code = material_pixel(
         "PS_PERM_DEPTH", "PS_ALPHA_CUTOFF", "PS_ASG_TEX", "PS_ASG_UV1",

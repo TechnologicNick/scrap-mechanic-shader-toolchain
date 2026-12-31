@@ -1,3 +1,14 @@
+// Decal tint stores red in the low byte and alpha in the high byte.
+float4 DecodeTint(uint rgba)
+{
+    float4 result;
+    result.r = (rgba & 255) / 255.0;
+    result.g = ((rgba >> 8) & 255) / 255.0;
+    result.b = ((rgba >> 16) & 255) / 255.0;
+    result.a = (rgba >> 24) / 255.0;
+    return result;
+}
+
 #if PS_DIFFUSE_OUTPUT || PS_NORMAL_OUTPUT || PS_MATERIAL_OUTPUT
 #define SM_DECAL_COLOR 1
 struct DecalOutput
@@ -63,9 +74,9 @@ float2 ApplyDecalNormal(float3 position, float2 uv, float2 detail, float2 packed
     float3 tangent = acrossY * duvX.x + acrossX * duvY.x;
     float3 bitangent = acrossY * duvX.y + acrossX * duvY.y;
     float scale = rsqrt(max(dot(tangent, tangent), dot(bitangent, bitangent)));
-    float3 slope = (tangent * scale) * detail.x + (bitangent * scale) * detail.y;
+    float3 slope = detail.x * (tangent * scale) + detail.y * (bitangent * scale);
     float z = sqrt(max(0.0, 1.0 - dot(detail, detail)));
-    return EncodeViewNormal(normalize(slope + normal * z));
+    return EncodeViewNormal(normalize(slope + z * normal));
 }
 #endif
 
@@ -88,13 +99,20 @@ void mainPS(DecalVaryings input)
     float2 atlasUv = AtlasUv(local.xy, input.decalIndex);
     float mip = AtlasMip(input, distance, atlasUv);
     uint4 layers = cb_arrDecals[input.decalIndex].vArrayIndicesColor;
+
 #if PS_DIFFUSE_OUTPUT || PS_MATERIAL_OUTPUT
-    float4 tint = UnpackPaint(layers.w).wzyx;
-    float4 diffuse = tint * tDif.SampleLevel(LinearClampClamp, float3(atlasUv, layers.x), mip);
+    float4 tint = DecodeTint(layers.w);
+    float4 diffuse = tDif.SampleLevel(LinearClampClamp, float3(atlasUv, layers.x), mip) * tint;
+#endif
+#if PS_NORMAL_OUTPUT
+    float2 detail = tNor.SampleLevel(LinearClampClamp, float3(atlasUv, layers.y), mip);
+    detail = detail * (254.0 / 255.0 * 2.0) - 1.0;
+    float2 base = tGbufferNormal.Load(int3(pixel, 0));
 #endif
 #if PS_SAMPLE_AGS || PS_MATERIAL_OUTPUT
     float3 ags = tAgs.SampleLevel(LinearClampClamp, float3(atlasUv, layers.z), mip);
 #endif
+
 #if PS_DIFFUSE_OUTPUT
     output.diffuse = diffuse;
 #if PS_SAMPLE_AGS || PS_MATERIAL_OUTPUT
@@ -105,9 +123,7 @@ void mainPS(DecalVaryings input)
     output.material = float4(ags.zy * ags.x, 0.0, diffuse.a);
 #endif
 #if PS_NORMAL_OUTPUT
-    float2 detail = tNor.SampleLevel(LinearClampClamp, float3(atlasUv, layers.y), mip);
-    float2 base = tGbufferNormal.Load(int3(pixel, 0));
-    output.normal = ApplyDecalNormal(viewPosition, atlasUv, detail * (254.0 / 255.0 * 2.0) - 1.0, base);
+    output.normal = ApplyDecalNormal(viewPosition, atlasUv, detail, base);
 #endif
     return output;
 #endif

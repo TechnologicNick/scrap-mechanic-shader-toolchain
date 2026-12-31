@@ -345,6 +345,7 @@ DECALS_PROBES = [
      "corner + cb_vViewTranslate", "corner * distance"),
     ("atlas gradient", "SM_SHADER_5454FC9CDB594133", "* 2048.0", "* 16.0"),
     ("atlas layer", "SM_SHADER_5454FC9CDB594133", "float3(atlasUv, layers.x)", "float3(atlasUv, 0)"),
+    ("tint byte order", "SM_SHADER_5454FC9CDB594133", "DecodeTint(layers.w)", "DecodeTint(layers.w).wzyx"),
     ("normal frame", "SM_SHADER_D120B3A627A7FCF0", "cross(dy, normal)", "cross(normal, dy)"),
     ("sparse material lanes", "SM_SHADER_1527231A78F79531", "ags.zy * ags.x", "ags.yz * ags.x"),
     ("diffuse occlusion", "SM_SHADER_F7848A360D00246D",

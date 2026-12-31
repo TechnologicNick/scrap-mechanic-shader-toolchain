@@ -10,7 +10,7 @@ from .material import MeshPipeline, apply_material_recipe
 DECALS = MeshPipeline(
     "main_decals_varyings",
     ("main_decals_vertex",),
-    ("material_targets", "material_ground_normal", "material_paint", "main_decals_pixel"),
+    ("material_targets", "material_ground_normal", "main_decals_pixel"),
 )
 
 
