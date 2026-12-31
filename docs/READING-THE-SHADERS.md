@@ -1,44 +1,25 @@
 # Reading the recovered shaders
 
-After generating the [offline library and standings](../README.md#read-and-compare-the-hlsl),
-open `build/standings/index.html`. Paste `9DDDCDCF5761B059` into the search
-box, click the `main_part` count and follow **HLSL**. The first tab shows
-the painted pixel shader with its active features. The **Shared** tab
-shows the implementation used across permutations. **Bindings** has the
-resource slots and constant buffer layouts. **DXBC diff** compares the
-original and recompiled binaries.
+You can follow this tour directly in the repository. Open
+[MaterialAlbedo](../src/shader_toolchain/recipes/assets/material_surface.hlsl)
+and look for the blend with `diffuse.a`. At zero, a painted part gets
+its color from the incoming tint. At one, it gets the texture color.
+Other branches of this same function cover different materials.
 
-## Where the readable code comes from
-
-The cache preserves stage, entry point, feature definitions and compiled
-instructions. It lacks many of the names and boundaries a programmer uses
-to read a shader. A single physical register can successively hold a UV, a
-light contribution and a branch condition. Following that register across
-an entire function gives the wrong picture of the data flow.
-
-The tool keeps three useful views of that information.
+To see only the branches active for this part, [generate a preview](../README.md#read-your-own-cache)
+or open the [shader library](SHADER-LIBRARY.md) and search for
+`9DDDCDCF5761B059`. The library gives you three views.
 
 | View | Where to look | What you can learn |
 | --- | --- | --- |
-| Original program | `output/dxbc/` and the viewer's **DXBC** tab | Exact operations, constants and binding declarations |
-| Whole family | `output/semantic/<module>.hlsl` and its includes | Which algorithms are shared and which features change them |
-| One variant | **HLSL** or `sm-shaders materialize` | The entry point, active helpers and data types for one key |
+| One variant | **HLSL** or `sm-shaders materialize` | Which functions and values reach this entry point |
+| Whole family | **Shared** in a verified export, or `output/semantic/` | How the same code handles different features |
+| Compiled program | **DXBC** and **DXBC diff** | Which instructions FXC emitted and whether they match the original |
 
-The earlier mechanical decompilation remains in `output/hlsl/`. The
-readable implementation comes from maintained [recipes](../src/shader_toolchain/recipes)
-and [HLSL sources](../src/shader_toolchain/recipes/assets). It is specific
-to the recognized shader families. Recovering a new family can still need
-human interpretation. Equality of compiled programs cannot establish the
-original author's variable names or intent.
-
-Each recipe combines the material or pass code with reflected bindings
-and the recovered feature set. [Feature selection](../src/shader_toolchain/features.py)
-resolves the active branches. [Entry-point slicing](../src/shader_toolchain/slice_hlsl.py)
-keeps the reachable declarations, including the complete layout of a
-referenced constant buffer. [Helper specialization](../src/shader_toolchain/specialize_calls.py)
-can then remove parameters and locals that the selected variant no longer
-uses. The shared and standalone forms are compiled separately and compared
-byte for byte with `export --viewer --verify-shared`.
+The *vertex shader* moves points on a mesh into position and sends values
+such as color and texture coordinates to the *pixel shader*. The GPU
+interpolates these values across each triangle. A *G-buffer* stores the
+surface properties at each pixel so lighting can use them in a later pass.
 
 ## Follow a painted part
 
@@ -69,7 +50,7 @@ to the pixel shader. In the painted G-buffer example, follow these values.
 For the glass path, start with [ShadeGlass](../src/shader_toolchain/recipes/assets/material_glass.hlsl).
 Follow the two operands of the final `max` from the frame texture and
 computed opacity. FXC can choose an operand order that differs from the
-source spelling. This is why the [glass test](TRANSLATION-VALIDATION.md#a-counterexample-on-a-game-shader)
+source spelling. This is why the [glass test](GPU-TESTING.md#a-counterexample-on-a-game-shader)
 looks at actual instruction operands and checks signed-zero results.
 
 ## Follow indirect lighting into the upscaler
@@ -111,6 +92,7 @@ the FXC column to jump to the corresponding HLSL.
 | `F58063BE2BA112C2` | Look for the two face masks in `SlantUv` and the direct stretch multiply. |
 | `6572AB2328561F6E` | In a cache-bound viewer, open **Packing changes** to see empty signatures added to the FSR shader. |
 
-The [validation guide](TRANSLATION-VALIDATION.md) explains how the
+The [architecture guide](ARCHITECTURE.md) shows how the tool generates
+these views. The [validation guide](TRANSLATION-VALIDATION.md) explains how the
 ordered SSA checks work. See the [coverage report](SEMANTIC-COVERAGE.md)
 for totals, the proof boundary and the device tests.
