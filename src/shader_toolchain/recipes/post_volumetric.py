@@ -26,5 +26,6 @@ def apply_post_volumetric_recipe(
 ) -> dict[str, Any] | None:
     return apply_fullscreen_recipe(
         staging, records, blobs, compiler, name="post_volumetric",
+        includes=("cluster_bits", "hdr_decode"),
         draw=VOLUMETRIC,
     )

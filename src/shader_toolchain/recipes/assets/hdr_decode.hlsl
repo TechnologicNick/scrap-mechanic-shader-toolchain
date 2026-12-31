@@ -1,4 +1,4 @@
-// Undo the exposure curve before applying bloom in linear space.
+// Undo the exposure curve. Bloom also converts the result to linear light.
 float3 ExpandHdrRange(float3 encoded)
 {
     float3 color = pow(saturate(encoded), cb_hdr.fPow);

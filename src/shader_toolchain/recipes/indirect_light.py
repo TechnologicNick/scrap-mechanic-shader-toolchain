@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .fullscreen import FullscreenPass, apply_fullscreen_recipe
+from .material import CLUSTER_HELPERS
 
 INDIRECT_PASSES = (
     "material_ground_normal",
@@ -14,7 +15,7 @@ INDIRECT_PASSES = (
     "indirect_common",
     "indirect_features",
     "material_tags",
-    "material_cluster",
+    *CLUSTER_HELPERS,
     "indirect_surface",
     "indirect_screen_shadows",
     "probe_uv",

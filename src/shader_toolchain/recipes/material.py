@@ -12,6 +12,7 @@ from .common import asset, emit_validated_module, ensure_asset_include
 from .material_bindings import feature_header
 
 GBUFFER_HELPERS = ("material_tags", "material_targets")
+CLUSTER_HELPERS = ("cluster_bits", "material_cluster")
 
 PIXEL_PASSES = (
     "material_paint",
@@ -34,7 +35,7 @@ PIXEL_PASSES = (
     "material_forward",
     "material_laser",
     "material_effects",
-    "material_cluster",
+    *CLUSTER_HELPERS,
     "material_probes",
     "material_local_lights",
     "material_water",

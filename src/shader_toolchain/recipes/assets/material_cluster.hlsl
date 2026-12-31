@@ -40,20 +40,7 @@ MaterialCluster FindMaterialCluster(MaterialVaryings input, float depth)
 // whole voxel. Each light or probe list owns eight words (256 indices).
 uint TakeClusterWord(MaterialCluster cluster, inout uint words, out uint firstId)
 {
-    uint word = firstbitlow(words);
-    uint address = cluster.firstWord + word;
-    words ^= 1u << word;
-    uint bits = sbVoxelLightIds[address];
-    firstId = word * 32;
-    return bits;
-}
-
-uint TakeClusterId(uint firstId, inout uint bits)
-{
-    uint bit = firstbitlow(bits);
-    uint id = firstId + bit;
-    bits ^= 1u << bit;
-    return id;
+    return TakeClusterBits(sbVoxelLightIds, cluster.firstWord, words, firstId);
 }
 
 #if (SM_CLUSTERED && PS_WATER) || VS_CLUSTER_LIGHT

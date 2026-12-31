@@ -8,11 +8,12 @@ from typing import Any
 from ..reflect import ShaderReflector
 from .abi_names import ReflectedNames
 from .common import asset, emit_validated_module, ensure_asset_include
+from .material import CLUSTER_HELPERS
 from .material_bindings import feature_header
 
 LIGHT_PASSES = (
     "material_tags",
-    "material_cluster",
+    *CLUSTER_HELPERS,
     "shadow_filter", "material_shadows",
     "main_light_surface",
     "main_light_brdf",

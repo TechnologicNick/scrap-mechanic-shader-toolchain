@@ -222,6 +222,7 @@ float MaxDepth(uint2 cell, uint stride)
 }
 
 #if SHADOW_FEEDBACK
+#include "include/cluster_bits.hlsl"
 #include "include/material_cluster.hlsl"
 #include "include/view_position.hlsl"
 #include "include/cmp_hzb_shadow.hlsl"

@@ -8,6 +8,7 @@ from shader_toolchain.hlsl import resolve_local_includes
 from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.main_light import _execution, light_source
+from shader_toolchain.recipes.material import CLUSTER_HELPERS
 from shader_toolchain.sbc import D3DCompiler
 
 
@@ -99,7 +100,8 @@ uint main(nointerpolation uint2 voxel : TEXCOORD) : SV_Target {
     return sum;
 }
 """
-    cluster = specialize_features(asset("material_cluster.hlsl"), {"test": ["SHADOW_FEEDBACK"]})["test"]
+    helpers = "\n".join(asset(name + ".hlsl") for name in CLUSTER_HELPERS)
+    cluster = specialize_features(helpers, {"test": ["SHADOW_FEEDBACK"]})["test"]
     compiler = D3DCompiler()
     before = compiler.compile(declarations + header + reference, "main", "ps_5_0")
     after = compiler.compile(declarations + cluster + header + entry, "main", "ps_5_0")

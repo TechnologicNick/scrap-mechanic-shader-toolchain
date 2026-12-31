@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .compute import ComputePass, apply_compute_recipe
+from .material import CLUSTER_HELPERS
 
 
 def _tiles(defines: list[str], group: list[int]) -> ComputePass:
@@ -28,7 +29,7 @@ def apply_cmp_hzb_hdr_recipe(
         staging, records, blobs, compiler, name="cmp_hzb_hdr",
         includes=(
             "projection_abi", "compute_tile", "compute_feedback_abi", "cluster_abi",
-            "material_cluster", "view_position", "cmp_hzb_shadow", "ao_depth",
+            *CLUSTER_HELPERS, "view_position", "cmp_hzb_shadow", "ao_depth",
         ),
         dispatch=_tiles,
     )

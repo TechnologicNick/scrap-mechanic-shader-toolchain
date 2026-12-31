@@ -27,8 +27,11 @@ struct MarchInterval
 
 float3 DecodeVolumetricLightColor(uint packed)
 {
-    uint3 rgb = uint3(packed >> 24, (packed >> 16) & 255, (packed >> 8) & 255);
-    return float3(rgb) / 255.0;
+    float3 color;
+    color.r = float(packed >> 24) / 255.0;
+    color.g = float((packed >> 16) & 255) / 255.0;
+    color.b = float((packed >> 8) & 255) / 255.0;
+    return color;
 }
 
 float SampleVolumetricDensity(float3 worldPosition)
@@ -37,12 +40,6 @@ float SampleVolumetricDensity(float3 worldPosition)
     float noise = tNoise.SampleLevel(LinearWrapWrap, uv, 0).x;
     float density = frac(cb_fVolFogLoop + noise) - 0.5;
     return cb_fVolFogMaxMul + dot(abs(density.xx), cb_fVolFogMin);
-}
-
-float3 EncodeVolumetricHdr(float3 radiance)
-{
-    float3 encoded = pow(saturate(radiance), cb_hdr.fPow);
-    return saturate(cb_hdr.fRangeRcp * (encoded - cb_hdr.fBase));
 }
 
 TemporalHistory ReprojectTemporalHistory(float2 uv, float2 ndc, float depth)
@@ -62,11 +59,13 @@ TemporalHistory ReprojectTemporalHistory(float2 uv, float2 ndc, float depth)
         float3 cameraDelta = viewToWorld._m03_m13_m23 - cb_xPrevViewToWorld._m03_m13_m23;
         float cameraWeight = 1.0 - min(1.0, length(cameraDelta));
         float depthWeight = saturate((depth - 1.0) * 0.2);
+        float separation = length(previousWorld - world);
         float tolerance = clamp(depth * depth * 0.0025, 0.00001, 2.0);
-        float error = min(1.0, length(previousWorld - world) / tolerance);
+        float error = min(1.0, separation / tolerance);
+        float confidence = min(1.0, (cameraWeight * depthWeight - error) + 1.0);
         float volatility = abs(tVolatile.SampleLevel(LinearClampClamp, uv, 0).x);
-        history.weight = min(1.0, (cameraWeight * depthWeight - error) + 1.0) * (1.0 - volatility);
-        if (history.weight != 0.0)
+        history.weight = confidence * (1.0 - volatility);
+        if (bool(history.weight))
             history.radiance = tTemporal.SampleLevel(LinearClampClamp, previousUv, 0).xyz;
     }
     return history;
@@ -114,12 +113,20 @@ MarchInterval MarchBounds(VolumetricRay ray, float entry, float span, float near
     return march;
 }
 
-float DistanceFalloff(float lightDistance, float inverseRadius, float innerFade, float exponent)
+// The inner and outer ramps are applied in opposite orders for spheres and cones.
+struct VolumeFalloff
+{
+    float outer;
+    float inner;
+};
+
+VolumeFalloff DistanceFalloff(float lightDistance, float inverseRadius, float innerFade, float exponent)
 {
     float outerFade = saturate(lightDistance * inverseRadius);
-    float outer = 1.0 - pow(max(0.01, outerFade), exponent);
-    float inner = pow(max(0.01, 1.0 - innerFade), exponent);
-    return outer * inner;
+    VolumeFalloff result;
+    result.outer = 1.0 - pow(max(0.01, outerFade), exponent);
+    result.inner = pow(max(0.01, 1.0 - innerFade), exponent);
+    return result;
 }
 
 float NearFade(float depth)
@@ -145,9 +152,11 @@ float MarchSphere(uint id, VolumetricRay ray, MarchInterval march)
             continue;
 
         float3 world = ray.worldRay * depth + viewToWorld._m03_m13_m23;
-        float falloff = DistanceFalloff(distance, cb_arrSphere[id].fRcpMaxRadius,
-                                        innerFade, cb_arrSphere[id].fFalloffFactor);
-        float sample = intensity * falloff * SampleVolumetricDensity(world);
+        VolumeFalloff fades = DistanceFalloff(
+            distance, cb_arrSphere[id].fRcpMaxRadius, innerFade, cb_arrSphere[id].fFalloffFactor);
+        float density = SampleVolumetricDensity(world);
+        float falloff = fades.outer * fades.inner;
+        float sample = falloff * intensity * density;
         peak = max(peak, min(cb_arrSphere[id].fMaxIntensity, sample));
     }
     return peak;
@@ -165,17 +174,17 @@ float3 IntegrateSphereVolume(uint id, VolumetricRay ray, float3 radiance)
         return radiance;
 
     float root = sqrt(discriminant);
-    float entry = (-projected - root) * -ray.viewDirection.z;
-    float exit = (-projected + root) * -ray.viewDirection.z;
-    if (!(ray.sceneDepth >= entry))
+    float2 distances = float2(-projected - root, -projected + root);
+    float2 hits = distances * -ray.viewDirection.z;
+    if (!(ray.sceneDepth >= hits.x))
         return radiance;
 
-    float span = exit - entry;
+    float span = hits.y - hits.x;
     if (!(span > SEGMENT_EPSILON))
         return radiance;
 
     float3 color = DecodeVolumetricLightColor(flags);
-    MarchInterval march = MarchBounds(ray, entry, span, 0.5);
+    MarchInterval march = MarchBounds(ray, hits.x, span, 0.5);
     float peak = MarchSphere(id, ray, march);
     return max(radiance, color * peak);
 }
@@ -193,11 +202,14 @@ float2 IntersectConeVolume(uint id, float3 direction, float rayForward,
 {
     float root = sqrt(discriminant);
     float denominator = a + a;
+    float first = (-root - halfB * 2.0) / denominator;
+    float second = (root - halfB * 2.0) / denominator;
     float cap = max(0.0, cb_arrCone[id].fNegProjectedEnd / rayForward);
-    float first = ClipConeRoot(id, direction, (-root - halfB * 2.0) / denominator, cap);
-    float second = ClipConeRoot(id, direction, (root - halfB * 2.0) / denominator, cap);
-    float2 depths = float2(first, second) * -direction.z;
-    return float2(min(depths.x, depths.y), max(depths.x, depths.y));
+    first = ClipConeRoot(id, direction, first, cap);
+    second = ClipConeRoot(id, direction, second, cap);
+    float firstDepth = first * -direction.z;
+    float secondDepth = second * -direction.z;
+    return float2(min(firstDepth, secondDepth), max(firstDepth, secondDepth));
 }
 
 float ProjectConeAttenuation(uint id, float3 lightOffset, float distance, float3 world)
@@ -216,7 +228,7 @@ float ProjectConeAttenuation(uint id, float3 lightOffset, float distance, float3
         uint cookie = ((flags >> 4) & 15) - 1;
         attenuation *= taCookies.SampleLevel(PointClampClamp, float3(uv, cookie), 5).x;
     }
-    if (cb_arrCone[id].shadowProps.fScale != 0.0)
+    if (bool(cb_arrCone[id].shadowProps.fScale))
     {
         // SM_COVERAGE_CANARY: cone_shadow
         float2 scale = cb_arrCone[id].shadowProps.fScale * float2(cb_cluster.fShadowAtlasAspect, 1.0);
@@ -228,18 +240,18 @@ float ProjectConeAttenuation(uint id, float3 lightOffset, float distance, float3
     return attenuation;
 }
 
-float3 MarchCone(uint id, VolumetricRay ray, MarchInterval march)
+float MarchCone(uint id, VolumetricRay ray, MarchInterval march)
 {
-    float3 color = DecodeVolumetricLightColor(cb_arrCone[id].uColorAndFlags);
     float peak = 0.0;
     for (float t = march.first; t > march.lower; t -= march.stepSize)
     {
         // SM_COVERAGE_CANARY: cone_march
         float depth = min(t, ray.sceneDepth);
         float3 offset = cb_arrCone[id].vPosition - ray.viewRay * depth;
+        float nearFade = NearFade(depth);
         float along = dot(-offset, cb_arrCone[id].vForward);
         float fade = saturate((along - cb_arrCone[id].fFadeInStart) * cb_arrCone[id].fFadeInRangeRcp);
-        float intensity = NearFade(depth) * fade * cb_arrCone[id].fIntensity;
+        float intensity = nearFade * fade * cb_arrCone[id].fIntensity;
         if (intensity < INTERSECTION_EPSILON)
             continue;
 
@@ -253,12 +265,14 @@ float3 MarchCone(uint id, VolumetricRay ray, MarchInterval march)
         if (intensity <= INTERSECTION_EPSILON)
             continue;
 
-        float falloff = DistanceFalloff(distance, cb_arrCone[id].fRcpMaxRange,
-                                        innerFade, cb_arrCone[id].fFalloffFactor);
-        float sample = intensity * (SampleVolumetricDensity(world) * falloff);
+        float density = SampleVolumetricDensity(world);
+        VolumeFalloff fades = DistanceFalloff(
+            distance, cb_arrCone[id].fRcpMaxRange, innerFade, cb_arrCone[id].fFalloffFactor);
+        float falloff = fades.inner * fades.outer;
+        float sample = (density * falloff) * intensity;
         peak = max(peak, min(cb_arrCone[id].fMaxIntensity, sample));
     }
-    return color * peak;
+    return peak;
 }
 
 float3 IntegrateConeVolume(uint id, VolumetricRay ray, float3 radiance)
@@ -272,8 +286,8 @@ float3 IntegrateConeVolume(uint id, VolumetricRay ray, float3 radiance)
     float cosSquared = cb_arrCone[id].fCutoffCosSqr;
     float a = forward * forward - cosSquared;
     float halfB = forward * projected - cosSquared * dot(ray.viewDirection, origin);
-    float c = projected * projected - cosSquared * dot(origin, origin);
     float b = halfB + halfB;
+    float c = projected * projected - cosSquared * dot(origin, origin);
     float discriminant = b * b - (a * c) * 4.0;
     if (!(discriminant >= SEGMENT_EPSILON))
         return radiance;
@@ -287,15 +301,10 @@ float3 IntegrateConeVolume(uint id, VolumetricRay ray, float3 radiance)
         return radiance;
 
     // SM_COVERAGE_CANARY: cone_intersection
+    float3 color = DecodeVolumetricLightColor(cb_arrCone[id].uColorAndFlags);
     MarchInterval march = MarchBounds(ray, hits.x, span, ray.stepSize);
-    return max(radiance, MarchCone(id, ray, march));
-}
-
-uint TakeBit(inout uint mask)
-{
-    uint bit = firstbitlow(mask);
-    mask ^= 1u << bit;
-    return bit;
+    float peak = MarchCone(id, ray, march);
+    return max(radiance, color * peak);
 }
 
 // Each tile contains a header followed by eight sphere words and eight cone words.
@@ -306,11 +315,11 @@ float3 IntegrateClusteredVolumes(uint header, uint firstWord, VolumetricRay ray)
     uint groups = header & 0xff;
     while (groups)
     {
-        uint group = TakeBit(groups);
-        uint bits = sbVolumetricIds[firstWord + group];
+        uint firstId;
+        uint bits = TakeClusterBits(sbVolumetricIds, firstWord, groups, firstId);
         while (bits)
         {
-            uint id = group * 32 + TakeBit(bits);
+            uint id = TakeClusterId(firstId, bits);
             radiance = IntegrateSphereVolume(id, ray, radiance);
         }
     }
@@ -318,12 +327,12 @@ float3 IntegrateClusteredVolumes(uint header, uint firstWord, VolumetricRay ray)
     groups = header & 0xff00;
     while (groups)
     {
-        uint group = TakeBit(groups);
-        uint bits = sbVolumetricIds[firstWord + group];
+        uint firstId;
+        uint bits = TakeClusterBits(sbVolumetricIds, firstWord, groups, firstId);
         while (bits)
         {
             // SM_COVERAGE_CANARY: cone_mask
-            uint id = group * 32 + TakeBit(bits) - 256;
+            uint id = TakeClusterId(firstId, bits) - 256;
             radiance = IntegrateConeVolume(id, ray, radiance);
         }
     }
@@ -350,6 +359,6 @@ void mainPS(float4 position : SV_Position0, float2 uv : UV0, float2 screenUv : U
 
     float blend = lerp(0.8, 0.94, cb_fFrameRateScale) * history.weight;
     float3 resolved = lerp(radiance, history.radiance, blend);
-    displayTarget = cb_fVolFogIntensity * float4(EncodeVolumetricHdr(resolved), 1.0);
+    displayTarget = cb_fVolFogIntensity * float4(ExpandHdrRange(resolved), 1.0);
     historyTarget = float4(resolved, 1.0);
 }

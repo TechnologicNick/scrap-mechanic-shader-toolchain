@@ -5,12 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .material import MeshPipeline, apply_material_recipe
+from .material import CLUSTER_HELPERS, MeshPipeline, apply_material_recipe
 
 PARTICLES = MeshPipeline(
     "main_particles_varyings",
     (
-        "material_fog", "shadow_filter", "material_shadows", "material_cluster",
+        "material_fog", "shadow_filter", "material_shadows", *CLUSTER_HELPERS,
         "main_particles_lights", "main_particles_vertex",
     ),
     ("main_particles_pixel",),
