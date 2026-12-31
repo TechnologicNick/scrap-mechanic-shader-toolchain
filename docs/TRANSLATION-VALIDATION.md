@@ -141,11 +141,20 @@ SSA proof. The counts split those proofs into disjoint groups.
   The checker requires a direct, unmodified read and write, the same
   bytes for every other instruction, and only the expected changes to
   the program length and the two statistics counters.
+* **Mask cases** shows short instruction sequences that select the same
+  values in different ways. Open `#F58063BE2BA112C2/diff/layout/cases`
+  or choose **Show cases**. The first block forwards a product through
+  a temporary. In the second, `main_slant` tests the face index against
+  2 and 3. The original applies a mask and then selects a value. FXC
+  combines two masks and applies the result after selection. Each table
+  row gives the output words computed by both programs, even for the
+  impossible case in which both tests succeed. Click **Test** to see
+  the comparison or **FXC** to inspect the rebuilt block.
 * **Other proofs** opens the ordinary diff for changes outside these
   patterns. The SSA trace still shows how each output was computed.
 
-In the three register views **Evidence → Register changes** downloads the
-program offsets, register pairs and binary hashes. A link ending in
+In each register view **Evidence → Register changes** downloads the
+program offsets, inspected values and binary hashes. A link ending in
 `/diff/layout/rebuilt/118` reopens a specific instruction.
 
 The [exporter](../src/shader_toolchain/proof/layout.py) checks temporary
@@ -156,6 +165,15 @@ new pairs. It intersects incoming pairs at joins and loop headers. The
 from each use through every reachable predecessor. Both require the same
 operations, operand modifiers, bindings and externally visible components.
 The approach draws on [Rideau and Leroy's register allocation validator](https://xavierleroy.org/publi/validation-regalloc.pdf).
+
+For mask cases, the exporter finds live components by propagating reads
+backward to a fixed point. The reader follows each changed destination
+forward to its next use or overwrite on every path. Both include relative
+addresses and compare every output write that survives the block. Each
+`ieq` result is either zero or all ones. The two checkers independently
+enumerate those possibilities, keeping the other inputs arbitrary and
+preserving the order of every multiplication. They also check the
+declarations, temporary counts and changes to the `STAT` chunk.
 These checks explain an existing proof. They cannot change its verdict.
 
 ### Find bindings by name

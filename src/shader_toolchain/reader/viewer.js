@@ -474,6 +474,8 @@ function hashState() {
     row: shaders.get(source[1].toUpperCase()), tab: DIFF, mode: "asm",
     source: {file: Number(source[2]), line: Number(source[3])},
   };
+  const cases = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/layout\/cases$/i);
+  if (cases) return {row: shaders.get(cases[1].toUpperCase()), tab: DIFF, mode: "layout", cases: true};
   const view = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(names|layout|ssa|hex|words|container|packing|reflection)(?:\/(e\d+))?$/i);
   if (view) return {
     row: shaders.get(view[1].toUpperCase()), tab: DIFF,

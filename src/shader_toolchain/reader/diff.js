@@ -117,7 +117,24 @@ function displayRows(left, right, mode, chunk) {
 function registerRows(a, b, detail) {
   const {summary, edits} = detail;
   const left = instructionRows(a, "asm"), right = instructionRows(b, "asm");
-  if (summary.kind === "self-copy") {
+  if (summary.kind === "guarded") {
+    // Both fragments have the same number of instructions but their
+    // encoded lengths can differ. The plain view includes the size word.
+    left.shift();
+    right.shift();
+    for (const [index, lines] of [left, right].entries()) {
+      const side = index ? "rebuilt" : "original";
+      if (summary.temporaries[0] !== summary.temporaries[1]) {
+        lines.find(row => row.op === 104).annotation = summary.temporaries[index] + " temporary registers";
+      }
+      for (const edit of edits) {
+        const row = lines.find(line => line.offset === edit[side]);
+        const mask = edit.guards.length ? " for all " + edit.rows.length + " mask combinations" : "";
+        row.annotation = "Same " + edit.outputs.join(", ") + mask + " after " + edit.length +
+          (edit.length === 1 ? " instruction" : " instructions");
+      }
+    }
+  } else if (summary.kind === "self-copy") {
     // The program header records the increased length. Keep it in the
     // instruction view and show only the executable change in this view.
     left.shift();
@@ -156,6 +173,11 @@ function registerRows(a, b, detail) {
 }
 
 function registerSummary({summary, edits}) {
+  if (summary.kind === "guarded") {
+    const [a, b] = summary.temporaries;
+    return "Same results for all " + summary.cases + " mask combinations" +
+      (a === b ? "" : " · Temporary registers " + a + " → " + b);
+  }
   if (summary.kind === "self-copy") return "One extra MOV copies " + summary.component + " to itself";
   if (summary.kind === "move") {
     const {original, rebuilt, crossed} = summary;
@@ -385,7 +407,7 @@ function showDiff() {
   $("diffBar").hidden = $("diffHead").hidden = false;
   $("trace").hidden = !diffData.query;
   prepareSource();
-  const {word, mode, expression, source, premise, glass, model} = hashState();
+  const {word, mode, expression, source, premise, glass, model, cases} = hashState();
   if (mode) $("diffMode").value = mode;
   if (!packedView && $("diffMode").value === "packing") $("diffMode").value = "container";
   $("ssaMode").disabled = !diffGraph?.sites.size;
@@ -401,6 +423,7 @@ function showDiff() {
     openGlass();
   }
   else if (word) jumpToWord(word.side, word.offset, false);
+  else if (cases && diffLayout?.summary.kind === "guarded") showMaskCases();
   else if (model !== undefined) {
     const rows = modelDifferences(diffGraph, record);
     if (rows.some(row => !model || row.pair.index + 1 === model)) {
@@ -438,7 +461,9 @@ function renderDiff(keepFocus = false) {
   $("layoutText").textContent = diffLayout ? registerSummary(diffLayout) : "";
   if (!$("layoutNotice").hidden) {
     $("copyProducer").hidden = !layout || diffLayout.summary.kind !== "self-copy";
+    $("showCases").hidden = diffLayout.summary.kind !== "guarded";
     $("layoutToggle").textContent = layout ? "Instructions" :
+      diffLayout.summary.kind === "guarded" ? "Compare blocks" :
       diffLayout.summary.kind === "self-copy" ? "Inspect copy" :
       diffLayout.summary.kind === "move" ? "Inspect move" : "Compare lanes";
   }
@@ -777,6 +802,69 @@ function sharedEvidence(add) {
     "-shared-evidence.json --cvc5 --corpus output", box);
 }
 
+function maskEvidence(add) {
+  const root = add("section", "");
+  root.id = "maskCases";
+  add("h4", "Values computed by both programs", root);
+  add("p", "Each block starts with the same arbitrary input words. The reader checks every output " +
+    "and every temporary that a later instruction could read before overwriting it.", root);
+  for (const edit of diffLayout.edits) {
+    const {guards, conditions, outputs, rows} = edit;
+    const box = add("article", "", root);
+    if (guards.length) {
+      const labels = guards.map((k, i) => conditions[i] ?
+        k + " = (" + conditions[i].input + " == " + conditions[i].value + ")" : k);
+      const comparisons = add("div", "", box);
+      comparisons.className = "maskTests";
+      for (const label of labels) add("code", label, comparisons);
+      add("p", "IEQ produces a full 32-bit mask. True sets every bit and false clears every bit.", box);
+      const table = add("table", "", box);
+      table.setAttribute("aria-label", "Input masks and matching output words");
+      const header = table.createTHead().insertRow();
+      for (const [names, role] of [[guards, "in"], [outputs, "out"]]) {
+        for (const k of names) {
+          const th = add("th", k + " " + role, header);
+          th.scope = "col";
+          th.className = role;
+        }
+      }
+      const body = table.createTBody();
+      for (const {bits, values, conflict} of rows) {
+        const tr = body.insertRow();
+        if (conflict) tr.className = "conflict";
+        for (const bit of bits) add("td", bit ? "true" : "false", tr).className = "in";
+        for (const v of values) {
+          const label = v.replace(/^neg\(([rvo]\d+\.[xyzw])\)$/, "−$1");
+          add("td", label, tr).className = "out";
+        }
+      }
+      if (rows.some(row => row.conflict)) {
+        add("p", "Dimmed rows would require the same input to equal two different constants. " +
+          "The checker includes them anyway.", box);
+      }
+    } else {
+      add("p", "No mask needed. Both instruction sequences compute the same words.", box);
+      add("pre", outputs.map((k, i) => k + " = " + rows[0].values[i]).join("\n"), box);
+    }
+    const links = add("div", "", box);
+    links.className = "packingLinks";
+    function link(name, side, at) {
+      const b = add("button", name + " · DWORD " + at + " ↗", links);
+      b.className = "inspect";
+      b.onclick = () => jumpToWord(side, at);
+    }
+    if (guards.length) link("Test", "original", edit.comparison);
+    link("Original", "original", edit.original);
+    link("FXC", "rebuilt", edit.rebuilt);
+  }
+  add("p", "The table keeps multiplication and negation symbolic. The SSA proof below checks the whole shader.", root);
+}
+
+function showMaskCases() {
+  showEvidence();
+  $("maskCases").scrollIntoView({block: "start"});
+}
+
 function showEvidence() {
   const {record: r, original, rebuilt, query, input} = diffData;
   const panel = $("proofInfo");
@@ -822,7 +910,9 @@ function showEvidence() {
   if (r.changed_chunks?.length) add("p", "Changed chunks · " + r.changed_chunks.join(", "));
   if (diffLayout) {
     add("h3", registerSummary(diffLayout));
-    if (diffLayout.summary.kind === "self-copy") {
+    if (diffLayout.summary.kind === "guarded") {
+      maskEvidence(add);
+    } else if (diffLayout.summary.kind === "self-copy") {
       add("p", "Every other instruction matches byte for byte. The MOV has no modifiers. The program length, " +
         "instruction count and MOV count account for the extra copy. Show writer jumps to its source value.");
     } else if (diffLayout.summary.kind === "move") {
@@ -982,7 +1072,12 @@ function initDiff() {
   $("evidence").onclose = () => {
     // The close event is queued. A hash change can already have opened
     // another evidence dialog with its own set of downloads.
-    if (!$("evidence").open) clearDownloads();
+    if (!$("evidence").open) {
+      clearDownloads();
+      if (/\/layout\/cases$/i.test(location.hash)) {
+        history.replaceState(null, "", location.hash.replace(/\/cases$/i, ""));
+      }
+    }
   };
   $("closeEvidence").onclick = () => $("evidence").close();
   $("verdict").onclick = showEvidence;
@@ -1011,6 +1106,15 @@ function initDiff() {
     $("diffMode").onchange();
   };
   $("copyProducer").onclick = () => jumpToWord("rebuilt", diffLayout.edits[0].producer);
+  $("showCases").onclick = () => {
+    if ($("diffMode").value !== "layout") {
+      $("diffMode").value = "layout";
+      renderDiff();
+    }
+    const hash = "#" + current.id + diffPath() + "/cases";
+    if (location.hash !== hash) history.pushState(null, "", hash);
+    showMaskCases();
+  };
   $("chunk").onchange = () => renderDiff();
   $("findDiff").onclick = () => setSearch($("diffSearch").hidden);
   $("needle").oninput = $("searchSide").onchange = refreshMatches;

@@ -89,6 +89,7 @@ em.compute { color: #ccaff7; background: #352c46 }
 [data-result=proved], [data-result=temporary-lanes] { color: var(--blue) }
 [data-result=move] { color: var(--green) }
 [data-result=self-copy] { color: #c4b8ff }
+[data-result=guarded] { color: #81d8da }
 [data-result=other-proof] { color: var(--soft) }
 [data-result=conditional] { color: var(--gold) }
 .more, .empty { color: var(--soft); width: 100%; padding: 16px; font-size: 13px; line-height: 1.6 }
@@ -208,11 +209,11 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 }
 #layoutNotice { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
 #layoutText { flex: 1 1 145px }
-#layoutToggle, #copyProducer {
+#layoutNotice button {
   color: var(--blue); border: 1px solid #415674; border-radius: 4px; padding: 3px 8px;
   line-height: 1.35; flex-shrink: 0; max-width: 43%;
 }
-#layoutToggle:hover, #copyProducer:hover { background: #27394f }
+#layoutNotice button:hover { background: #27394f }
 .diffRow > .hit { outline: 1px solid #ac8556; outline-offset: -1px; background-color: #efb25c22 }
 #diffHead { background: #15191f; border-bottom: 1px solid var(--edge); font-size: 12px }
 #diffHead > div { flex: 1; padding: 7px 18px; font-weight: 550 }
@@ -455,6 +456,22 @@ dialog::backdrop { background: #000a }
 #proofInfo .inspect { color: var(--blue); font-size: 12px; white-space: nowrap }
 #proofInfo li .inspect { margin-left: .55em }
 #proofInfo .inspect:hover { text-decoration: underline }
+#maskCases { padding-top: 10px }
+#maskCases h4 { margin: 0 0 6px; font-size: 13px; color: var(--text) }
+#maskCases article {
+  margin: 8px 0; padding: 10px; background: var(--bg); border: 1px solid var(--edge); border-radius: 6px;
+}
+#maskCases .packingLinks { margin-bottom: 0 }
+#maskCases .maskTests { display: flex; flex-wrap: wrap; column-gap: 16px }
+#maskCases code { color: var(--text); font: 12px/1.5 var(--mono) }
+#maskCases table { margin-top: 6px; border-collapse: collapse; width: 100%; table-layout: fixed }
+#maskCases :is(th,td) {
+  padding: 5px 2px; border-bottom: 1px solid var(--edge); text-align: center; font: 12px/1.35 var(--mono);
+}
+#maskCases th { color: var(--text); font-weight: 600 }
+#maskCases .in { color: #81d8da }
+#maskCases .out { color: var(--green) }
+#maskCases tr.conflict > td { color: var(--faint) }
 .checkHere { margin-left: 12px; padding: 4px 10px; border: 1px solid #3b5068 }
 .localCount { display: block; margin-top: 16px }
 .openCheck { color: var(--gold) }

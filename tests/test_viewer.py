@@ -354,6 +354,8 @@ const assert = require("node:assert/strict");
 const elements = {}, revoked = [];
 const $ = id => elements[id] ??= {};
 const URL = {revokeObjectURL: href => revoked.push(href)};
+const location = {hash:"#F58063BE2BA112C2/diff/layout/cases"};
+const history = {replaceState: (_, title, url) => { location.hash = url; }};
 const initSource = () => {};
 let href = "first";
 $("downloads").querySelectorAll = () => [{href}];
@@ -365,8 +367,10 @@ href = "second";
 $("evidence").open = true;
 $("evidence").onclose();
 assert.equal(href, "second");
+assert.equal(location.hash, "#F58063BE2BA112C2/diff/layout/cases");
 $("evidence").open = false;
 $("evidence").onclose();
+assert.equal(location.hash, "#F58063BE2BA112C2/diff/layout");
 assert.deepEqual(revoked, ["first", "second"]);
 assert.equal(href, null);
 """
@@ -531,6 +535,15 @@ assert.equal(compared[2][0], undefined);
 assert.match(compared[2][1].annotation, /Read and write r0.z.*DWORD 1/);
 assert.match(compared[0][1].annotation, /Last write of r0.z/);
 assert.match(registerSummary(copy), /copies r0.z to itself/);
+const masks = {summary:{kind:"guarded", temporaries:[8,9], cases:4},
+  edits:[{original:2, rebuilt:2, outputs:["r0.x","r0.y"], length:2,
+          guards:["r4.x","r4.y"], rows:[{},{},{},{}]}]};
+const maskRows = registerRows(side([104,54,1,62]), side([104,60,54,62]), masks);
+assert.equal(maskRows[0][0].annotation, "8 temporary registers");
+assert.equal(maskRows[0][1].annotation, "9 temporary registers");
+assert.equal(maskRows[1][0].annotation, maskRows[1][1].annotation);
+assert.match(maskRows[1][0].annotation, /r0.x, r0.y.*4 mask combinations.*2 instructions/);
+assert.match(registerSummary(masks), /4 mask combinations.*8 → 9/);
 """
     subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
 
@@ -557,6 +570,7 @@ assert.equal(changeCategory(rows[1]), "");
 assert.equal(changeCategory({validation:"dxbc-exact"}), "");
 assert.equal(changeCategory({validation:"proved",layout:"temporary-lanes"}), "temporary-lanes");
 assert.equal(changeFilter(changeCategory({validation:"proved",layout:"move"})), "independent-move");
+assert.equal(changeFilter(changeCategory({validation:"proved",layout:"guarded"})), "guarded");
 assert.equal(summaryHash("layout", "main_part", "", ""), "#summary/layout?q=main_part");
 assert.equal(summaryScope(rows, "main_part", "", false).length, 2);
 assert.equal(summaryScope(rows, "main_part", "", true).length, 2);

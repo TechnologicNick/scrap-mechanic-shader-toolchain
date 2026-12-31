@@ -99,6 +99,10 @@ function checkShaderLayout(left, right, programs, claim) {
     check(same(expected, stats[1]), "unexpected STAT change");
 
     const key = (arg, i) => arg.slot + "." + "xyzw"[i];
+    function registerOrder(a, b) {
+      return a[0].localeCompare(b[0]) || Number(a.slice(1, -2)) - Number(b.slice(1, -2)) ||
+        "xyzw".indexOf(a.at(-1)) - "xyzw".indexOf(b.at(-1));
+    }
     function access(op) {
       const reads = new Set(), writes = new Set();
       function add(arg, dest) {
@@ -183,13 +187,13 @@ function checkShaderLayout(left, right, programs, claim) {
       const touched = uses.flatMap(side => side.slice(start, end));
       const reads = new Set(touched.flatMap(step => [...step.reads]));
       const writes = new Set(touched.flatMap(step => [...step.writes]));
-      const outputs = [...writes].filter(k => live(k, end)).sort();
+      const outputs = [...writes].filter(k => live(k, end)).sort(registerOrder);
       check(outputs.length, "no live destinations");
       const cmp = x[start - 1];
       let guards = [];
       if (cmp?.name === "ieq") {
         check(!cmp.flags && !cmp.args.some(a => a.precision), "comparison flags");
-        guards = [...uses[0][start - 1].writes].filter(k => reads.has(k)).sort();
+        guards = [...uses[0][start - 1].writes].filter(k => reads.has(k)).sort(registerOrder);
       }
       const conditions = guards.map(guard => {
         const [dest, source, constant] = cmp.args;
