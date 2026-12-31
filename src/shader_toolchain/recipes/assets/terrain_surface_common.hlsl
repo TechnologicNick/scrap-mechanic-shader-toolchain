@@ -1,22 +1,21 @@
-struct PaintedLayer
+struct PaintedLayers
 {
-    float weight;
-    uint index;
+    float3 weight;
+    uint3 index;
 };
 
-void OrderByLayer(inout PaintedLayer a, inout PaintedLayer b)
+void OrderByLayer(inout float2 weight, inout uint2 index)
 {
-    if (b.index < a.index)
+    if (index.y < index.x)
     {
-        PaintedLayer temp = a;
-        a = b;
-        b = temp;
+        weight = weight.yx;
+        index = index.yx;
     }
 }
 
 // Select the strongest three of eight paint weights. Composite in layer
 // order so changing the relative weights never swaps which material is on top.
-void SelectPaintedLayers(TerrainSurface input, out PaintedLayer layers[3])
+void SelectPaintedLayers(TerrainSurface input, out PaintedLayers layers)
 {
 #if SM_EDITOR_TERRAIN_SURFACE
     float4 a = tMatA.Sample(LinearClampClamp, input.weightUv);
@@ -26,26 +25,34 @@ void SelectPaintedLayers(TerrainSurface input, out PaintedLayer layers[3])
     float4 a = taMatA.Sample(LinearClampClamp, uv);
     float4 b = taMatB.Sample(LinearClampClamp, uv);
 #endif
-    float weights[8] = {a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w};
+    float weights[8];
+    [unroll]
+    for (uint channel = 0; channel < 4; ++channel)
+    {
+        weights[channel] = a[channel];
+        weights[channel + 4] = b[channel];
+    }
+
+    layers = (PaintedLayers)0;
+    // The strict comparison breaks ties in favor of the lower layer.
     uint selected = 0;
     [unroll]
     for (uint rank = 0; rank < 3; ++rank)
     {
-        PaintedLayer winner = {0, 0};
         [unroll]
         for (uint i = 0; i < 8; ++i)
         {
-            if (winner.weight < weights[i])
+            if (layers.weight[rank] < weights[i])
             {
-                winner.weight = weights[i];
-                winner.index = i;
+                layers.weight[rank] = weights[i];
+                layers.index[rank] = i;
                 selected = i;
             }
         }
-        layers[rank] = winner;
+        // With no positive weight left, this clears an already empty slot.
         weights[selected] = 0;
     }
-    OrderByLayer(layers[0], layers[1]);
-    OrderByLayer(layers[0], layers[2]);
-    OrderByLayer(layers[1], layers[2]);
+    OrderByLayer(layers.weight.xy, layers.index.xy);
+    OrderByLayer(layers.weight.xz, layers.index.xz);
+    OrderByLayer(layers.weight.yz, layers.index.yz);
 }

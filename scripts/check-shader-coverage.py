@@ -324,8 +324,10 @@ SURFACE_PROBES = [
     ("edge slope", SURFACE_VS, "edge ? slopes.zw : slopes.xy", "slopes.xy"),
     ("stitched height", "SM_SHADER_CB51223160E99D5F", "edge ? heights.y : heights.x", "heights.x"),
     ("unpainted ground", SURFACE_PS, "ReadLayer(input.worldUv, 8)", "ReadLayer(input.worldUv, 0)"),
-    ("eighth paint", SURFACE_PS, "b.x, b.y, b.z, b.w", "b.x, b.y, b.z, 0"),
-    ("paint order", SURFACE_PS, "OrderByLayer(layers[1], layers[2]);", ""),
+    ("eighth paint", SURFACE_PS, "weights[channel + 4] = b[channel];",
+     "weights[channel + 4] = channel == 3 ? 0.0 : b[channel];"),
+    ("paint order", SURFACE_PS, "OrderByLayer(layers.weight.yz, layers.index.yz);", ""),
+    ("paint weight association", SURFACE_PS, "weight = weight.yx;", "weight = weight.xy;"),
     ("paint coverage", SURFACE_PS, "(weight * paint.diffuse.a) * 2.0", "weight"),
 ]
 

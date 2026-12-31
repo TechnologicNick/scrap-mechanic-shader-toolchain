@@ -1,6 +1,7 @@
 from shader_toolchain.dataflow import compare_traces
 from shader_toolchain.hlsl import FEATURE_MARKER, render_shared_module, semantic_module_variants
 from shader_toolchain.material_fixture import material_execution, material_vertex
+from shader_toolchain.proof.solver import verify_bytecodes
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.recipes.main_clutter_impostor import CLUTTER_IMPOSTOR
 from shader_toolchain.recipes.main_impostor import IMPOSTOR
@@ -112,6 +113,40 @@ SamplerState LinearClampClamp : register(s6);
         assert vs.count("float2x3(") == 36
 
 
+def test_paint_comparator_moves_the_weight_with_its_index() -> None:
+    source = asset("terrain_surface_common.hlsl").split("void SelectPaintedLayers(")[0]
+    source += """
+cbuffer Paint {
+    float2 weights;
+    uint2 indices;
+};
+struct Pair {
+    float2 weight : SV_Target0;
+    uint2 index : SV_Target1;
+};
+
+Pair Actual() {
+    Pair result = {weights, indices};
+    OrderByLayer(result.weight, result.index);
+    return result;
+}
+
+Pair Reference() {
+    Pair result;
+    result.index = uint2(min(indices.x, indices.y), max(indices.x, indices.y));
+    result.weight = indices.x <= indices.y ? weights : weights.yx;
+    return result;
+}
+"""
+    compiler = D3DCompiler()
+    expected = compiler.compile(source, "Reference", "ps_5_0")
+    actual = compiler.compile(source, "Actual", "ps_5_0")
+    swapped_ties = compiler.compile(source.replace(" <= ", " < "), "Reference", "ps_5_0")
+    record = verify_bytecodes(expected, actual, ordered_only=True).record
+    assert record["status"] in {"proved", "program-exact", "dxbc-exact"}
+    assert verify_bytecodes(swapped_ties, actual, ordered_only=True).record["status"] == "inconclusive"
+
+
 def test_terrain_surfaces_share_the_brush_stack_but_have_distinct_weight_maps() -> None:
     declarations = """
 cbuffer CB_PROJECTION : register(b5) {
@@ -145,6 +180,6 @@ SamplerState LinearClampClamp : register(s6);
         )
         assert execution["texture_slices"] == [9, 9, 9, maps, maps]
         assert execution["texture_mips"] == [4, 4, 4, 1, 1]
-        edited = ps.replace("OrderByLayer(layers[1], layers[2]);", "")
+        edited = ps.replace("OrderByLayer(layers.weight.yz, layers.index.yz);", "")
         changed = compiler.compile(edited, "mainPS", "ps_5_0")
         assert "SV_TARGET0.x" in compare_traces(pixel, changed, compiler).changed
