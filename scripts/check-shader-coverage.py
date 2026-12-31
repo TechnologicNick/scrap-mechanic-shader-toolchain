@@ -40,6 +40,10 @@ PART_PROBES = [
      "intensity += lines;", "intensity += 0.0;"),
     ("laser fog", "SM_SHADER_32B22E02282B52A3",
      "LaserFog(input.viewPosition) * cb_laser.fFogOpacity", "0.0"),
+    ("light cone edge", "SM_SHADER_4607B3FFE1B327B0",
+     "1.0 - edge * edge", "1.0 + edge * edge"),
+    ("hologram base glow", "SM_SHADER_13E4FF37C41243F7",
+     "saturate(pattern.b)", "saturate(pattern.b) + 0.4"),
     ("ambient lights", WATER,
      "float3 color = (intensity * facing)", "float3 color = 16.0 + (intensity * facing)"),
     ("second light bit", WATER,
@@ -75,6 +79,8 @@ PART_PROBES = [
 
 ICON = "SM_SHADER_AF4DBB990F9F4BC9"
 CHARACTER_PROBES = [
+    ("hologram scan speed", "SM_SHADER_4497F17459FD03FF",
+     "frac(cb_fTime * 0.25)", "frac(cb_fTime * 0.5)"),
     ("skinned pose", "SM_SHADER_504CC0271B230977",
      "float blend = cb_vInstancePoseWeights.x;", "float blend = 0.0;"),
     ("icon diffuse", ICON, "return float4(surface.albedo, alpha);", "return 0.0;"),
@@ -92,6 +98,10 @@ CHARACTER_PROBES = [
 
 TERRAIN_WATER = "SM_SHADER_3DD78D9327193683"
 ASSET_PROBES = [
+    ("editor fine grid", "SM_SHADER_F3F9811B8D853D25",
+     "GridLines(world, 0.95, 0.98)", "GridLines(world, 0.1, 0.2)"),
+    ("editor coarse grid", "SM_SHADER_F3F9811B8D853D25",
+     "0.99, 0.994", "0.01, 0.02"),
     ("material cap vertical axis", "SM_SHADER_04D0669A5E254DFC",
      "float3(xy, diagonal.y, -view.y)", "float3(-xy, diagonal.y, -view.y)"),
     ("mesh decal blend", "SM_SHADER_4D51CC097859C804",

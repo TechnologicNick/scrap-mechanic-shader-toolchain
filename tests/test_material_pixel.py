@@ -381,6 +381,39 @@ def test_mesh_decal_uses_diffuse_coverage_and_projects_onto_the_existing_normal(
     assert any(op.startswith("sample:t4(") for op in operations)
 
 
+def test_editor_grid_preserves_the_two_binary32_ramp_widths() -> None:
+    declarations = """
+cbuffer Camera { float4x4 viewToWorld; }
+"""
+    flags = [
+        "PIXEL_SHADER", "PS_PERM_FORWARD", "PS_EDITOR_VISUALIZATION",
+        "TRANSFER_NORMAL", "TRANSFER_COLOR", "TRANSFER_VIEW_POSITION",
+    ]
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
+    )
+    body = specialize_features(source, {"test": flags})["test"]
+    reference = """
+float3 GridLines(float3 position, float start, float end)
+{
+    float3 cell = frac(position) - 0.5;
+    float inverseWidth = start == 0.95 ? 33.3332977 : 249.999496;
+    float3 t = saturate((abs(cell + cell) - start) * inverseWidth);
+    float3 slope = 3.0 + -2.0 * t;
+    return slope * (t * t);
+}
+"""
+    compiler = D3DCompiler()
+    begin = body.index("float3 GridLines(")
+    end = body.index("ForwardOutput EditorGrid(")
+    actual = compiler.compile(body, "commonPS", "ps_5_0")
+    expected = compiler.compile(body[:begin] + reference + body[end:], "commonPS", "ps_5_0")
+    wrong = compiler.compile(body.replace("0.994", "0.995"), "commonPS", "ps_5_0")
+    record = verify_bytecodes(expected, actual, ordered_only=True).record
+    assert record["status"] in {"proved", "program-exact", "dxbc-exact"}
+    assert verify_bytecodes(wrong, actual, ordered_only=True).record["status"] == "inconclusive"
+
+
 def test_diffuse_and_light_caps_share_the_view_space_lookup() -> None:
     declarations = """
 cbuffer Frame : register(b5) { float cb_fMipBias; }
