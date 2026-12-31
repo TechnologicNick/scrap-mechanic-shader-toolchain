@@ -182,6 +182,31 @@ def test_closed_witness_must_respect_all_symmetry_premises():
     assert not find_witness(query.replace("(assert (=", "(assert (distinct"), goals, 1000)
 
 
+def test_closed_witness_can_reach_late_cases_within_its_deadline(monkeypatch):
+    from types import SimpleNamespace
+
+    from shader_toolchain.proof import witness
+    from shader_toolchain.proof.relation import Goal
+
+    # Only the 18th assignment reaches the differing output, as in the
+    # cascade upscaler depth-range mutation.
+    word = witness._parameter("$input_a", 17)
+    query = f"""(set-logic QF_UFBV)
+(define-sort W () (_ BitVec 32))
+(declare-const $input_a W)
+(assert (or (distinct (ite (= $input_a {word}) #x00000001 #x00000000) #x00000000)
+            (distinct $input_a $input_a)))
+(check-sat)
+"""
+    goals = [Goal("range", 0, 0), Goal("unchanged", 0, 0)]
+    clock = iter(i / 1000 for i in range(100))
+    monkeypatch.setattr(witness, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    assert witness.find_witness(query, goals, 15) is None
+    result = witness.find_witness(query, goals, 25)
+    assert result and result.details["inputs"] == {"a": "0x" + word[2:]}
+    assert [row["goal"] for row in result.details["mismatches"]] == ["range"]
+
+
 def test_closed_witness_assigns_an_ordered_definition_instead_of_a_free_word():
     from shader_toolchain.proof.witness import find_witness
     from shader_toolchain.proof.relation import Goal

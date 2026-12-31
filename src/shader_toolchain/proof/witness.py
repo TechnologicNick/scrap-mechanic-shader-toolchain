@@ -13,6 +13,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import count
 
 import z3
 
@@ -98,7 +99,9 @@ def find_witness(query: str, goals: list[Goal], timeout_ms: int) -> Witness | No
     """
     deadline = time.monotonic() + min(timeout_ms, 2000) / 1000
     ctx = z3.Context()
-    for index in range(16):
+    # Range checks in _interpret sample a different bit at each step. Even
+    # one sweep takes 32 assignments. Let the time budget bound the search.
+    for index in count():
         if time.monotonic() >= deadline:
             break
         closed, inputs = instantiate(query, index)
