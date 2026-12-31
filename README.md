@@ -115,8 +115,10 @@ Start-Process .\build\library\index.html
 ```
 
 Open **Proof summary** to filter by module, result, stage or arithmetic rule.
-Choose **Operand swaps** to trace the most frequent arithmetic assumptions
-from their HLSL lines to the equations that require them.
+Choose **Code changes** to see why a proved shader differs from its original.
+Open `#F58063BE2BA112C2/diff/layout/cases` for a worked example with the
+two face comparisons in `main_slant`. If a build needs operand symmetries,
+**Operand swaps** links each affected HLSL line to its proof equations.
 **DXBC diff** shows original and recompiled instructions, exact literal bits,
 token words, SSA expressions, reflection and bytes. Choose **Named operands**
 to see which inputs, outputs, resources and constant-buffer fields occupy
@@ -130,6 +132,21 @@ matches the formula to their behavior and checks the proof with the selected
 arithmetic rules. Run `node src/shader_toolchain/reader/check-library.js build/library`
 to check a whole export without FXC. You can limit the export with
 `-m main_part` or `--stage pixel`.
+
+For a stable **standings page**, run this once after exporting the viewer.
+Append `--library Installed build\installed-library` to include an existing
+second export. Select a count, then a shader ID to open that comparison.
+
+```powershell
+uv run sm-shaders standings build\standings --library Project build\library
+Start-Process .\build\standings\index.html
+```
+
+The page reads the selected viewer's catalog each time you open it. Its
+links are relative when the directories share a drive. After replacing a
+viewer at the same path, reload the page to see the new results. Bookmark
+`build/standings/index.html#q=main_part&stage=pixel` for a specific selection.
+The page shows the exported results without rerunning the proof checker.
 
 `--verify-shared` puts a readable `shared/` tree beside the standalone
 files and requires both forms to compile to the same DXBC. In **Evidence**

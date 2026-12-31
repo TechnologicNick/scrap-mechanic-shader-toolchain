@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shader standings · Scrap Mechanic</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #101419; --panel: #171e26; --line: #2a3642; --muted: #a4b3c4; --ink: #e7eef6;
+  --green: #6edcbe; --blue: #8bc4ff; --mono: ui-monospace, Consolas, monospace;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0; color: var(--ink); background: var(--bg);
+  font: 14px/1.5 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+}
+main { margin: auto; max-width: 1280px; padding: 28px clamp(14px, 4vw, 55px) 36px }
+header, nav, .row, .controls, .links, .tags { display: flex; align-items: center; flex-wrap: wrap; gap: 10px }
+header, .row { justify-content: space-between }
+header { margin-bottom: 16px }
+header nav { min-width: 0; max-width: 100% }
+h1 { margin: 0; font-size: clamp(26px, 3.5vw, 36px); letter-spacing: -.04em }
+h2 { margin: 0; font-size: 19px; overflow-wrap: anywhere }
+small, .muted, p { color: var(--muted) }
+small { font-size: 12px }
+p { margin: 6px 0 12px }
+code { font: 13px/1.6 var(--mono) }
+a { color: var(--blue); text-underline-offset: 3px }
+a:hover { color: var(--ink) }
+a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible {
+  outline: 2px solid var(--blue); outline-offset: 2px;
+}
+button, select, input {
+  font: inherit; color: inherit; border: 1px solid #394756; padding: 7px 12px; border-radius: 6px;
+  min-width: 0; max-width: 100%; background: #1a232e;
+}
+button, select { cursor: pointer }
+button:hover { background-color: #222f3e }
+#library { color: var(--green); font-weight: 600; text-overflow: ellipsis }
+#error { overflow-wrap: anywhere }
+.links { gap: 6px 18px }
+.links a { white-space: nowrap }
+.controls { margin-top: 20px; gap: 8px }
+#filter { flex: 1 1 210px }
+#status, #stage { flex: 0 1 auto }
+#cards { margin: 15px 0 10px; display: grid; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column; gap: 10px }
+#cards button {
+  display: flex; flex-direction: column; align-items: flex-start;
+  text-align: left; padding: 12px 15px; background: var(--panel); line-height: 1.4; font-weight: 600;
+  position: relative; border-color: var(--line); border-radius: 9px;
+}
+#cards button[aria-pressed=true], #cards button:hover { border-color: currentColor }
+#cards button[aria-pressed=true] { box-shadow: inset 0 -3px currentColor }
+#cards strong { display: block; font-size: clamp(24px, 3vw, 35px); letter-spacing: -.04em; font-weight: 650 }
+#cards small { display: block; font-weight: 400 }
+.exact { color: var(--green) }
+.program { color: #c1affe }
+.proved { color: var(--blue) }
+.conditional { color: #f0bf78 }
+.open, #error { color: #ff9a94 }
+.meter { display: flex; height: 7px; border-radius: 2px; overflow: hidden; background: var(--line) }
+.meter i { display: block; background: currentColor }
+#info { margin-top: 12px; color: var(--ink); font-size: 14px }
+#note { font-size: 13px; max-width: 100ch }
+#count { font-weight: 600; margin: 12px 0 }
+.tablebox { border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 68vh }
+table { width: 100%; border-spacing: 0; text-align: right }
+th, td { padding: 0 12px; white-space: nowrap; border-bottom: 1px solid var(--line) }
+th { position: sticky; top: 0; background: #202a35; font-weight: 600; z-index: 1 }
+th:first-child, td:first-child { position: sticky; left: 0; text-align: left }
+td:first-child { font: 13px/1.5 var(--mono); background: #141a21 }
+th:first-child { z-index: 2 }
+th:last-child, td:last-child { min-width: 120px }
+tr:hover td { background: #1b2530 }
+tr:last-child td { border-bottom: 0 }
+table button { padding: 10px 0; width: 100%; text-align: inherit; border: none; background: none }
+table button:hover { text-decoration: underline; background: none }
+#empty { padding: 18px; text-align: center }
+footer { margin-top: 18px; font-size: 13px }
+dialog {
+  border-radius: 10px; border: 1px solid #43505c; background: var(--panel); color: inherit;
+  width: min(810px, 96vw); max-height: 88dvh; padding: 18px;
+}
+dialog::backdrop { background: #000a }
+#detail { max-height: 60dvh; overflow: auto }
+article { padding: 12px 0; border-top: 1px solid #354354 }
+article small { display: block; overflow-wrap: anywhere; margin: 4px 0 0 }
+.tags { gap: 5px 14px }
+.tags code a { color: var(--ink) }
+@media (max-width: 800px) {
+  main { padding-top: 16px }
+  header { gap: 8px }
+  #cards { grid-template-columns: repeat(2, minmax(0,1fr)); grid-auto-flow: row; gap: 7px }
+  #cards button { padding: 10px }
+  #cards button:last-child:nth-child(odd) { grid-column: span 2 }
+  th, td { padding: 0 7px }
+  td:first-child { white-space: normal; overflow-wrap: anywhere; max-width: 37vw }
+  #filter { flex-basis: 100% }
+  #stage, #status { flex: 1 1 0 }
+  select, input, button { padding: 7px }
+  nav, .links { gap: 6px 12px }
+  .row { gap: 0 8px }
+  #count { margin-bottom: 4px }
+  .tablebox { margin-top: 10px }
+}
+@media (max-width: 570px) {
+  table, thead, tbody { display: block }
+  thead { position: sticky; top: 0; z-index: 2 }
+  tr { display: grid; grid-template-columns: repeat(var(--columns), minmax(0,1fr)) }
+  th:first-child, td:first-child { grid-column: 1 / -2; max-width: none }
+  tr > :nth-child(2) { grid-column: -2 / -1 }
+  tr > :nth-child(-n+2) { padding: 0 9px; border-bottom: 0; background: var(--panel) }
+  th, td { text-align: center; position: static; padding: 0; font-size: 13px }
+  tr > :nth-child(n+3) { display: grid; place-items: center; min-height: 30px }
+  tr > :last-child { display: none }
+  th:first-child, td:first-child { position: static }
+  th button, td button { white-space: normal; padding: 7px 1px }
+  th button[data-short] { font-size: 0 }
+  th button[data-short]::after { content: attr(data-short); font-size: 12px }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><small>SCRAP MECHANIC &nbsp; / &nbsp; SHADER LIBRARY</small><h1>Shader standings</h1></div>
+  <nav aria-label="Library and binary"><select id="library" aria-label="Shader library"></select>
+    <select id="view" aria-label="Compare original DXBC to"></select></nav>
+</header>
+<nav class="links" aria-label="Open library"><a id="browse">Browse HLSL and DXBC ↗</a>
+  <a id="summary">Proof summary ↗</a><a id="changes">Code changes ↗</a><a id="report">Proof report ↗</a></nav>
+<p id="error" role="alert" hidden></p>
+<div id="results" hidden>
+  <section id="cards" aria-label="Library totals"></section>
+  <div id="meter" aria-hidden="true"></div>
+  <p id="info"></p><p id="note"></p>
+  <div class="controls">
+    <input id="filter" type="search" aria-label="Filter shaders" placeholder="Find module, shader ID or feature">
+    <select id="stage" aria-label="Shader stage">
+      <option value="">All stages</option><option>vertex</option><option>pixel</option><option>compute</option>
+    </select>
+    <select id="status" aria-label="Validation result"></select>
+    <button id="reset">Reset</button>
+  </div>
+  <div class="row"><span id="count" aria-live="polite"></span><small>Select a count to see variants.</small></div>
+  <div class="tablebox">
+    <table aria-label="Results by module"><thead id="head"></thead><tbody id="list"></tbody></table>
+    <p id="empty" hidden>No shaders match these filters.</p>
+  </div>
+  <footer class="muted">Each shader appears once in its library. The counts come from the exported catalog.
+    Proofs cover the compiled bytes under the stated shader model. Re-export after editing HLSL.</footer>
+</div>
+<noscript>Enable JavaScript to load the local shader catalog.</noscript>
+</main>
+<dialog id="dialog" aria-labelledby="title">
+  <div class="row"><h2 id="title"></h2><button id="close">Close</button></div>
+  <p id="desc"></p><div id="detail"></div>
+</dialog>
+<script>
+"use strict";
+const libraries = /*LIBRARIES*/[];
+const $ = id => document.getElementById(id);
+const count = n => n.toLocaleString("en-US");
+const kinds = [
+  ["exact", "DXBC exact", "Exact", "Every byte matches"],
+  ["program", "Program exact", "Code", "Code and interface match"],
+  ["proved", "SSA proof", "SSA", "Ordered operations"],
+  ["conditional", "Conditional", "Cond.", "Needs additional assumptions"],
+  ["open", "Unresolved", "Open", "Needs investigation"],
+];
+const explanations = {
+  "temporary-lanes": "Temporary lanes", move: "Independent move", "self-copy": "Self-copy", guarded: "Mask cases",
+};
+const modes = [
+  ["fxc", "Raw FXC", "/diff", ""],
+  ["packed", "Packed FXC", "/diff/packed", "/packed"],
+  ["restored", "Restored order", "/diff/restored", "/restored"],
+  ["packed-restored", "Packed restored", "/diff/restored/packed", "/packed-restored"],
+];
+const params = new URLSearchParams(location.hash.slice(1) || location.search);
+let selected, variants, currentLoad, view, keys, descending = true, sortColumn = 1;
+
+function element(tag, text, parent, style) {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  if (style) item.className = style;
+  parent.append(item);
+  return item;
+}
+
+function category(row, mode) {
+  const restored = mode.includes("restored");
+  const status = (restored && row.restored ? row.restored.status : row.validation);
+  const index = ["dxbc-exact", "program-exact", "proved", "conditional"].indexOf(status);
+  if (index < 0) return 4;
+  if (index < 2 && mode.includes("packed")) return row.packed[restored ? "restored" : "fxc"] ? 0 : 1;
+  return index;
+}
+
+function totals(rows) {
+  const results = kinds.map(() => 0);
+  for (const row of rows) ++results[row.category];
+  return results;
+}
+
+function meter(parent, sizes, total) {
+  const bar = element("div", "", parent, "meter");
+  bar.setAttribute("aria-hidden", "true");
+  for (const [i, size] of sizes.entries()) {
+    if (size) element("i", "", bar, kinds[i][0]).style.width = size / total * 100 + "%";
+  }
+}
+
+function showVariants(name, rows, result) {
+  const list = $("detail");
+  list.replaceChildren();
+  $("title").textContent = name;
+  $("desc").textContent = count(rows.length) + " variants · " + view[1] +
+    (result === undefined ? "" : " · " + kinds[result][1]);
+  for (const row of rows) {
+    const article = element("article", "", list);
+    const line = element("div", "", article, "tags");
+    const id = row.selector.slice(10);
+    const url = selected.url + "/index.html#" + id;
+    const link = element("a", id, element("code", "", line));
+    link.href = url + view[2];
+    element("span", row.stage, line);
+    const [style, label] = kinds[row.category];
+    element("span", row.category === 4 ? row.validation : label, line, style);
+    if (Object.hasOwn(explanations, row.layout)) {
+      element("a", explanations[row.layout] + " ↗", line).href = link.href + "/layout";
+    }
+    element("a", "HLSL ↗", line).href = url;
+    element("small", row.defines.join(" "), article);
+  }
+  list.scrollTop = 0;
+  $("dialog").showModal();
+}
+
+function remember() {
+  const state = new URLSearchParams();
+  if (selected !== libraries[0]) state.set("cache", selected.label);
+  if (view[0] !== "fxc") state.set("view", view[0]);
+  for (const key of ["filter", "stage", "status"]) {
+    if ($(key).value) state.set(key === "filter" ? "q" : key, $(key).value);
+  }
+  const hash = state.size ? "#" + state : "";
+  if (location.hash !== hash) history.replaceState(null, "", location.pathname + hash);
+}
+
+function renderTable() {
+  const filter = $("filter").value.trim().toLowerCase(), stage = $("stage").value, result = $("status").value;
+  const exact = variants.some(r => r.source_name.toLowerCase() === filter);
+  const query = new URLSearchParams();
+  if (exact) query.set("q", filter);
+  if (stage) query.set("stage", stage);
+  const link = selected.url + "/index.html#summary", suffix = query.size ? "?" + query : "";
+  $("summary").href = link + view[3] + suffix;
+  $("changes").href = link + "/layout" + suffix;
+  const rows = variants.filter(r => (!stage || r.stage === stage) &&
+    (!result || kinds[r.category][0] === result) &&
+    (exact ? r.source_name.toLowerCase() === filter : r.search.includes(filter)));
+  const groups = new Map();
+  for (const row of rows) {
+    if (!groups.has(row.source_name)) groups.set(row.source_name, []);
+    groups.get(row.source_name).push(row);
+  }
+  $("count").textContent = count(rows.length) + (rows.length === 1 ? " shader" : " shaders") +
+    " · " + groups.size + (groups.size === 1 ? " module" : " modules");
+  $("empty").hidden = !!rows.length;
+  const columns = [["Module"], ["Total"], ...keys.map(i => kinds[i].slice(1))];
+  if (sortColumn >= columns.length) sortColumn = 1;
+  const table = $("list").closest("table");
+  table.style.setProperty("--columns", keys.length);
+  const header = document.createElement("tr");
+  $("head").replaceChildren(header);
+  for (const [i, [title, short]] of columns.entries()) {
+    const th = element("th", "", header);
+    th.scope = "col";
+    const active = sortColumn === i;
+    const arrow = !active ? "" : descending ? " ↓" : " ↑";
+    if (active) th.setAttribute("aria-sort", descending ? "descending" : "ascending");
+    const button = element("button", title + arrow, th);
+    if (short) button.dataset.short = short + arrow;
+    button.setAttribute("aria-label", "Sort by " + title);
+    button.onclick = () => {
+      descending = active ? !descending : i !== 0;
+      sortColumn = i;
+      renderTable();
+      $("head").querySelector("th[aria-sort] button").focus({preventScroll: true});
+    };
+  }
+  element("th", "Distribution", header).scope = "col";
+  const list = $("list");
+  list.replaceChildren();
+  const data = [...groups].map(([name, members]) => {
+    const sizes = totals(members);
+    return {name, members, sizes, fields: [name, members.length, ...keys.map(i => sizes[i])]};
+  });
+  data.sort((a, b) => (descending ? -1 : 1) * (sortColumn ?
+    a.fields[sortColumn] - b.fields[sortColumn] : a.name.localeCompare(b.name)) || a.name.localeCompare(b.name));
+  for (const {name, members, sizes, fields} of data) {
+    const tr = element("tr", "", list);
+    for (const [i, value] of fields.entries()) {
+      const col = keys[i - 2];
+      const td = element("td", "", tr, i < 2 ? "" : kinds[col][0]);
+      if (!value) {
+        element("span", "–", td, "muted");
+        continue;
+      }
+      const button = element("button", i === 0 ? value : count(value), td);
+      button.setAttribute("aria-label", name + " · " + columns[i][0] + " · " + (i ? value : members.length));
+      button.onclick = () => showVariants(name, i < 2 ? members : members.filter(r => r.category === col), col);
+    }
+    meter(element("td", "", tr), sizes, members.length);
+  }
+  table.parentElement.scrollTop = 0;
+  for (const button of $("cards").children) {
+    button.setAttribute("aria-pressed", String(button.dataset.kind === result));
+  }
+  remember();
+}
+
+function render() {
+  view = modes.find(item => item[0] === $("view").value);
+  const ordered = view[0].includes("restored"), packed = view[0].includes("packed");
+  for (const row of variants) row.category = category(row, view[0]);
+  const sizes = totals(variants);
+  keys = sizes.flatMap((n, i) => i < 4 || n ? [i] : []);
+  $("cards").replaceChildren();
+  $("meter").replaceChildren();
+  meter($("meter"), sizes, variants.length);
+  const old = $("status").value;
+  $("status").replaceChildren(new Option("All results", ""));
+  for (const i of keys) {
+    const [key, title, , note] = kinds[i];
+    const button = element("button", title, $("cards"), key);
+    button.dataset.kind = key;
+    element("strong", count(sizes[i]), button);
+    element("small", note, button);
+    $("status").add(new Option(title, key));
+    button.onclick = () => {
+      $("status").value = $("status").value === key ? "" : key;
+      renderTable();
+    };
+  }
+  if (keys.some(i => kinds[i][0] === old)) $("status").value = old;
+  const proved = variants.filter(r => r.category === 2 || r.category === 3);
+  const proof = r => ordered && r.restored ? r.restored : r;
+  const goals = proved.reduce((n, r) => n + (proof(r).obligations || 0), 0);
+  const second = proved.filter(r => proof(r).crossChecked).length;
+  const stats = [count(variants.length) + " shaders", count(goals) + " proof obligations"];
+  if (second) stats.push(count(second) + " programs cross-checked by cvc5");
+  $("info").textContent = stats.join("  ·  ");
+  const notes = [];
+  if (packed) notes.push("These results compare the decompressed bytes in the rebuilt cache to the original shader.");
+  else if (ordered) notes.push("This view includes any changes made by the optional operand-order pass.");
+  else if (sizes[3] + sizes[4] === 0) notes.push("Raw FXC passes every listed comparison without operand swaps.");
+  else if (sizes[3]) notes.push("Conditional proofs depend on the arithmetic assumptions shown in the library.");
+  if (sizes[4]) notes.push("Open an unresolved shader to inspect its validation result.");
+  if (sizes[1]) notes.push("Program matches have identical instructions and compatible interfaces in different DXBC containers.");
+  $("note").textContent = notes.join(" ");
+  renderTable();
+}
+
+// Viewer exports provide the catalog as a local script so the page works under file://.
+// The selected path is bound when this page is generated. URL filters cannot load scripts.
+function failed(message) {
+  $("error").textContent = message;
+  $("error").hidden = false;
+  $("results").hidden = true;
+  $("view").disabled = true;
+  $("changes").hidden = true;
+  $("summary").hidden = true;
+}
+
+function loadShaderCatalog(data) {
+  if (currentLoad !== document.currentScript) return;
+  const seen = new Set();
+  if (!Array.isArray(data) || !data.length || data.some(r => {
+    if (!r || typeof r.source_name !== "string" || typeof r.validation !== "string" ||
+        !/^SM_SHADER_[0-9A-F]{16}$/.test(r.selector) || seen.has(r.selector) ||
+        !["vertex", "pixel", "compute"].includes(r.stage) || !Array.isArray(r.defines)) return true;
+    seen.add(r.selector);
+    return false;
+  })) {
+    failed("The selected library does not contain a valid shader catalog.");
+    return;
+  }
+  variants = data;
+  for (const row of variants) {
+    row.search = [row.source_name, row.selector, row.entry_point, ...row.defines].join(" ").toLowerCase();
+  }
+  const old = $("view").value || params.get("view");
+  $("view").replaceChildren();
+  for (const [mode, label] of modes) {
+    const ordered = mode.includes("restored");
+    if (ordered && !variants.some(r => r.restored)) continue;
+    if (mode.includes("packed") &&
+        !variants.every(r => typeof r.packed?.[ordered ? "restored" : "fxc"] === "boolean")) continue;
+    $("view").add(new Option(label, mode));
+  }
+  if ([...$("view").options].some(o => o.value === old)) $("view").value = old;
+  $("view").disabled = $("view").options.length === 1;
+  $("summary").hidden = false;
+  $("changes").hidden = !variants.some(r => r.layout);
+  $("results").hidden = false;
+  $("error").hidden = true;
+  render();
+  if (params.get("status")) {
+    $("status").value = params.get("status");
+    params.delete("status");
+    renderTable();
+  }
+}
+
+function openLibrary() {
+  selected = libraries[$("library").selectedIndex];
+  $("dialog").close();
+  $("results").hidden = true;
+  $("view").disabled = true;
+  $("changes").hidden = $("summary").hidden = true;
+  $("browse").href = selected.url + "/index.html";
+  $("report").href = selected.url + "/proofs.json";
+  $("error").hidden = true;
+  variants = null;
+  const script = document.createElement("script");
+  currentLoad = script;
+  script.src = selected.url + "/_reader/catalog.js";
+  script.onload = script.onerror = () => {
+    if (currentLoad === script && !variants && $("error").hidden) {
+      failed("Could not read the catalog for " + selected.label + ". Check that the library is still at " +
+        decodeURIComponent(selected.url) + " and reload.");
+    }
+    script.remove();
+  };
+  document.head.append(script);
+}
+
+for (const {label} of libraries) $("library").add(new Option(label, label));
+const initial = libraries.find(l => l.label.toLowerCase() === params.get("cache")?.toLowerCase());
+if (initial) $("library").value = initial.label;
+$("library").onchange = openLibrary;
+$("view").onchange = render;
+$("filter").value = params.get("q") || "";
+$("stage").value = params.get("stage") || "";
+$("filter").oninput = $("stage").onchange = $("status").onchange = renderTable;
+$("reset").onclick = () => {
+  $("filter").value = $("stage").value = $("status").value = "";
+  sortColumn = 1;
+  descending = true;
+  renderTable();
+};
+$("close").onclick = () => $("dialog").close();
+openLibrary();
+</script>
+</body>
+</html>

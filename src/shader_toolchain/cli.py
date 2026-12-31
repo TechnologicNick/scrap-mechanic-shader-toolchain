@@ -76,6 +76,14 @@ def build_parser() -> argparse.ArgumentParser:
         "verify", help="validate and hash a reconstructed HLSL corpus"
     )
     verify_parser.add_argument("output", type=Path)
+    standings = commands.add_parser(
+        "standings", help="make an offline index that follows one or more local viewer exports",
+    )
+    standings.add_argument("output", type=Path, help="new directory for the standings index")
+    standings.add_argument(
+        "--library", action="append", nargs=2, metavar=("NAME", "DIR"), required=True,
+        help="label and directory of an export made with --viewer (repeatable)",
+    )
     materialize_parser = commands.add_parser(
         "materialize",
         help="write one semantic permutation without generated selector dispatch",
@@ -360,6 +368,11 @@ def main() -> int:
             return 0
         if args.command == "verify":
             print(json.dumps(verify_output(args.output), indent=2, sort_keys=True))
+            return 0
+        if args.command == "standings":
+            from .standings import write_standings
+
+            print(write_standings(args.output, [(name, Path(path)) for name, path in args.library]))
             return 0
         if args.command == "export":
             result = export_library(
