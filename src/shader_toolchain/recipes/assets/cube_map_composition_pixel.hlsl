@@ -58,8 +58,9 @@ CubeFaces mainPS(float4 position : SV_Position, float2 uv : UV0)
     output.positiveX = ComposeSkyFace(uv, 0.0);
     output.negativeX = ComposeSkyFace(uv, 1.0);
     output.positiveY = ComposeSkyFace(uv, 2.0);
-    output.negativeY = ComposeGroundFace(uv);
     output.positiveZ = ComposeSkyFace(uv, 4.0);
     output.negativeZ = ComposeSkyFace(uv, 5.0);
+
+    output.negativeY = ComposeGroundFace(uv);
     return output;
 }
