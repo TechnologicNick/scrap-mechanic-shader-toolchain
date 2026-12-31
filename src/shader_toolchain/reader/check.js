@@ -20,6 +20,12 @@ function checkShaderQuery(query, disabled = new Set(), inspect = null) {
     return nodes.get(key);
   }
   const zero = intern("#x00000000"), ones = intern("#xffffffff");
+  function literal(value) {
+    return intern("#x" + (value >>> 0).toString(16).padStart(8, "0"));
+  }
+  function unsigned(term) {
+    return parseInt(term.op.slice(2), 16);
+  }
   function rule(name, result) {
     rules.set(name, (rules.get(name) || 0) + 1);
     return result;
@@ -91,6 +97,9 @@ function checkShaderQuery(query, disabled = new Set(), inspect = null) {
     }
     if (op === "bvnot" || op === "bvneg") {
       type("W");
+      if (!inspect && x.op.startsWith("#")) {
+        return rule("Word constant", literal(op === "bvnot" ? ~unsigned(x) : -unsigned(x)));
+      }
       return intern(op, args);
     }
     type("W", "W");
@@ -101,6 +110,24 @@ function checkShaderQuery(query, disabled = new Set(), inspect = null) {
     if (op === "bvuge") return rule("Unsigned comparison", negate(intern("bvult", args, "Bool")));
     if (/^bv[su](lt|gt|ge)$/.test(op)) return intern(op, args, "Bool");
     requireThat(/^bv(and|or|xor|add|mul|udiv|urem|shl|ashr|lshr)$/.test(op), op);
+    if (!inspect && x.op.startsWith("#") && y.op.startsWith("#")) {
+      const a = unsigned(x), b = unsigned(y);
+      // SMT-LIB shifts saturate at the word width. JavaScript wraps the
+      // amount modulo 32, so handle out-of-range amounts explicitly.
+      if (op === "bvand") return rule("Word constant", literal(a & b));
+      if (op === "bvshl") return rule("Word constant", literal(b < 32 ? a << b : 0));
+      if (op === "bvlshr") return rule("Word constant", literal(b < 32 ? a >>> b : 0));
+      if (op === "bvashr") return rule("Word constant", literal(a >> Math.min(31, b)));
+    }
+    if (!inspect && op === "bvand") {
+      for (const [shift, mask] of [[x, y], [y, x]]) {
+        if (shift.op !== "bvlshr" || !shift.args[1].op.startsWith("#") ||
+            !mask.op.startsWith("#")) continue;
+        const n = unsigned(shift.args[1]);
+        const possible = n < 32 ? 0xffffffff >>> n : 0;
+        if ((possible & ~unsigned(mask)) === 0) return rule("High field", shift);
+      }
+    }
     if (op === "bvadd" && !inspect) {
       // BV32 addition is associative, including across wraparound. Sort a
       // multiset, never a set. Keep a large sum opaque to bound expansion
@@ -113,7 +140,7 @@ function checkShaderQuery(query, disabled = new Set(), inspect = null) {
           if (v.op.startsWith("#")) offset = (offset + parseInt(v.op.slice(2), 16)) >>> 0;
           else terms.push(v);
         }
-        if (offset || !terms.length) terms.push(intern("#x" + offset.toString(16).padStart(8, "0")));
+        if (offset || !terms.length) terms.push(literal(offset));
         const sum = terms.length === 1 ? terms[0] : intern("sum32", terms.sort((a, b) => a.id - b.id));
         return rule("Modular word sum", sum);
       }

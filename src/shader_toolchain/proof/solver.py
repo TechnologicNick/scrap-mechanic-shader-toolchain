@@ -15,7 +15,7 @@ from .control import execute
 from .diagnostic import diagnose
 from .premises import check_premises
 from .relation import Problem, relate
-from .smt import Encoding, Query
+from .smt import BITFIELDS, Encoding, Query
 from .terms import Terms, output_lanes
 from .tokens import Unsupported, decode
 
@@ -123,11 +123,21 @@ def _countermodel(solver: z3.Solver, encoding: Encoding, query: Query) -> dict:
 def _discharge(
     problem: Problem, record: dict, timeout_ms: int, ordered_only: bool, keep_proof: bool,
 ) -> Evidence:
-    encoding = Encoding(problem)
-    ordered = encoding.query()
-    initial = ordered if ordered_only else _choose_query(encoding, ordered)
-    query = _prune(encoding, initial)
-    counts = check_premises(ordered, query, len(problem.goals))
+    # Congruence is often enough even for bit fields, keeping large loop
+    # proofs small. A model may assign an impossible value to an extract.
+    # In that case reissue the entire obligation with exact word operations.
+    for exact_bitfields in (False, True):
+        encoding = Encoding(problem, exact_bitfields=exact_bitfields)
+        ordered = encoding.query()
+        initial = ordered if ordered_only else _choose_query(encoding, ordered)
+        query = _prune(encoding, initial)
+        counts = check_premises(ordered, query, len(problem.goals))
+        solver = _solver(query, timeout_ms)
+        result = solver.check()
+        if result != z3.sat or BITFIELDS.isdisjoint(query.functions):
+            break
+    if exact_bitfields:
+        record["exact_bitfields"] = True
     if counts:
         record["symmetry_instances"] = counts
     assumptions = [f"symmetric-{law}" for law in query.laws]
@@ -149,8 +159,6 @@ def _discharge(
         "quad_calls": problem.quad_calls,
         "memory_events": problem.memory_events,
     })
-    solver = _solver(query, timeout_ms)
-    result = solver.check()
     record["solver_result"] = str(result)
     proof = ""
     if result == z3.unsat:

@@ -30,6 +30,26 @@ _SYMMETRIC = {
 }
 _ZERO = "#x00000000"
 _ONES = "#xffffffff"
+BITFIELDS = frozenset({"ubfe", "ibfe", "bfi"})
+
+
+def _bitfield(op: str, a: tuple[str, ...]) -> str:
+    """SM5 bit fields, including zero width and fields crossing the MSB."""
+    width = f"(bvand {a[0]} #x0000001f)"
+    offset = f"(bvand {a[1]} #x0000001f)"
+    if op == "ibfe":
+        # Moving the sign bit down first covers a field that runs past
+        # bit 31. Then extend the requested field. SMT shifts by 32 are
+        # defined, so width zero clears the word before sign extension.
+        pad = f"(bvadd #x00000020 (bvneg {width}))"
+        signed = f"(bvashr {a[2]} {offset})"
+        return f"(bvashr (bvshl {signed} {pad}) {pad})"
+    low = f"(bvadd (bvshl #x00000001 {width}) {_ONES})"
+    if op == "ubfe":
+        return f"(bvand (bvlshr {a[2]} {offset}) {low})"
+    mask = f"(bvshl {low} {offset})"
+    inserted = f"(bvand (bvshl {a[2]} {offset}) {mask})"
+    return f"(bvor {inserted} (bvand {a[3]} (bvnot {mask})))"
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,8 +174,9 @@ class Query:
 
 
 class Encoding:
-    def __init__(self, problem: Problem):
+    def __init__(self, problem: Problem, *, exact_bitfields: bool = False):
         self.problem = problem
+        self.exact_bitfields = exact_bitfields
         self.live = dependencies(
             problem.terms, problem.goals,
             {key: (value,) for key, value in problem.substitutions.items()},
@@ -197,7 +218,10 @@ class Encoding:
                 if op in _SYMMETRIC and self.ranks[operands[0]] > self.ranks[operands[1]]:
                     operands = (operands[1], operands[0], *operands[2:])
                 args = tuple(names[a] for a in operands)
-                raw = masks.expression(f"v{i}", op, args, functions)
+                if self.exact_bitfields and op in BITFIELDS:
+                    raw = _bitfield(op, args)
+                else:
+                    raw = masks.expression(f"v{i}", op, args, functions)
                 names[i] = f"v{i}"
                 if (
                     symmetry and op not in exclude and op.partition("_mp")[0] not in exclude

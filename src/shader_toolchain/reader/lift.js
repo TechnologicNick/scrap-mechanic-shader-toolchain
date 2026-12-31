@@ -5,7 +5,7 @@
 // pair. Never accept a substitution without reconstructing its obligations.
 function checkShaderLift(programs, query, record, goals) {
   const node = typeof module !== "undefined" && module.exports;
-  const w = (node ? require("./words.js") : shaderWords)();
+  const w = (node ? require("./words.js") : shaderWords)(record.exact_bitfields === true);
   const execute = node ? require("./execute.js") : runShader;
   function check(condition, message) {
     if (!condition) throw new Error("DXBC translation · " + message);

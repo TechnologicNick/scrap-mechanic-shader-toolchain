@@ -288,6 +288,16 @@ inputs and separate arbitrary values for uninitialized lanes.
   tested by `movc` need not be a mask. Floating equality and inequality use
   a common symmetric equality predicate and its complement. Ordered `ge`
   and `lt` may both be false on NaNs.
+* For bit fields the first query asks whether the result holds for every
+  common interpretation of `ubfe`, `ibfe` and `bfi`. If a countermodel uses these
+  operations, the checker retries with the exact 32-bit rules from
+  [Direct3D 11.3, section 22.11](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm).
+  Widths and offsets use their low five bits. Extraction clips at bit 31
+  and sign-extends only for `ibfe`. A zero width extracts zero or leaves
+  the insertion target intact. For example, extracting eight bits at offset
+  24 always agrees with an unsigned right shift by 24. A refined record
+  sets `exact_bitfields`, and the offline checker rebuilds those operations
+  independently from the DXBC.
 * Arithmetic, conversions, sampling and other pure operations without an
   exact reduction use **uninterpreted functions**. The two sides can apply
   the same arbitrary deterministic function to the same ordered arguments.

@@ -11,7 +11,7 @@ import pytest
 import z3
 
 from shader_toolchain.proof.relation import Goal, Problem
-from shader_toolchain.proof.smt import Encoding
+from shader_toolchain.proof.smt import Encoding, _bitfield
 from shader_toolchain.proof.terms import Terms
 
 
@@ -79,6 +79,49 @@ const result = checkShaderQuery(data);
 assert.equal(result.goals.length, 16);
 assert.deepEqual(result.goals.filter(x => !x.proved), []);
 assert.equal(result.rules.size, 13);
+""")
+
+
+def test_bitfields_replay_from_symbolic_operands_and_fold_only_safe_masks():
+    operators = ["ubfe", "ibfe", "bfi"]
+    inputs = ("$x", "$y", "$z", "#x2468ace0")
+    definitions = query([(_bitfield(op, inputs), "$z") for op in operators])
+    node([str(CHECKER.with_name("words.js")), operators, definitions], r"""
+const [file, ops, text] = data;
+const w = require(file)(true);
+const args = [w.node("$x"), w.node("$y"), w.node("$z"), w.literal(0x2468ace0)];
+checkShaderQuery(text, new Set(), goals => {
+  for (const [i, [, expression]] of goals.entries()) {
+    const values = args.slice(0, ops[i] === "bfi" ? 4 : 3);
+    assert.equal(w.importTerm(expression), w.compute(ops[i], values));
+    assert.notEqual(w.importTerm(expression), w.compute(ops[i], [values[1], values[0], ...values.slice(2)]));
+  }
+});
+""")
+    shift = "(bvlshr $x #x00000018)"
+    good = [
+        (f"(bvand {shift} #x000000ff)", shift),
+        (f"(bvand #x800000ff {shift})", shift),
+        ("(bvshl #xffffffff #x00000020)", "#x00000000"),
+        ("(bvlshr #x80000000 #xffffffff)", "#x00000000"),
+        ("(bvashr #x80000000 #x00000020)", "#xffffffff"),
+        ("(bvashr #x7fffffff #xffffffff)", "#x00000000"),
+        ("(bvneg #x80000000)", "#x80000000"),
+        ("(bvnot #x0000000f)", "#xfffffff0"),
+    ]
+    bad = [
+        (f"(bvand {shift} #x0000007f)", shift),
+        ("(bvand (bvashr $x #x00000018) #x000000ff)", "(bvashr $x #x00000018)"),
+        ("(bvand (bvlshr $x $y) #x000000ff)", "(bvlshr $x $y)"),
+        ("(bvshl #x00000001 #x00000020)", "#x00000001"),
+    ]
+    for pair in good + bad:
+        solver = z3.Solver()
+        solver.from_string(query([pair]))
+        assert solver.check() == (z3.unsat if pair in good else z3.sat)
+    node([query(good), query(bad)], """
+assert.ok(checkShaderQuery(data[0]).goals.every(g => g.proved));
+assert.ok(checkShaderQuery(data[1]).goals.every(g => !g.proved));
 """)
 
 
@@ -301,11 +344,11 @@ def test_reader_rederives_ordered_goals_and_rejects_rebound_proofs():
     from shader_toolchain.proof.solver import verify_bytecodes
     from shader_toolchain.sbc import D3DCompiler
 
-    def snapshot(template, left, right, changed, profile="ps_5_0"):
+    def snapshot(template, left, right, changed, profile="ps_5_0", *, optimize=False):
         compiler = D3DCompiler()
 
         def binary(body):
-            return compiler.compile(template.replace("BODY", body), "main", profile, skip_optimization=True)
+            return compiler.compile(template.replace("BODY", body), "main", profile, skip_optimization=not optimize)
 
         def digest(data):
             return hashlib.sha256(data).hexdigest()
@@ -362,7 +405,14 @@ def test_reader_rederives_ordered_goals_and_rejects_rebound_proofs():
         }""",
         "(x + 256u) + i", "x + (i + 256u)", ["x + (i + 255u)"],
     )
-    node([floating, loop, compute, quad, offset], r"""
+    fields = snapshot(
+        "uint3 main(nointerpolation uint v:TEXCOORD0): SV_Target { return BODY; }",
+        "(v >> uint3(8,16,24)) & 255", "uint3((v >> 8) & 255, (v >> 16) & 255, v >> 24)",
+        ["uint3((v >> 8) & 255, (v >> 16) & 255, v >> 23)"], optimize=True,
+    )
+    assert fields[0]["record"]["exact_bitfields"]
+    assert "f_ubfe" not in fields[0]["query"]
+    node([floating, loop, compute, quad, offset, fields], r"""
 (async () => {
   for (const [actual, ...rebound] of data) {
     const proof = await checkShaderSnapshot(actual);

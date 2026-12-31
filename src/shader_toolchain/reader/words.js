@@ -4,7 +4,7 @@
 // *ordered* SMT goals. Never apply an arithmetic premise during this check.
 // Embed Bool as a mask and normalize logic to AND/inversion. No solver,
 // tolerance, register alignment or value-numbering hint is needed here.
-function shaderWords() {
+function shaderWords(exactBitfields = false) {
   const values = new Map(), decoded = new Map();
   function node(op, args = [], mask = false) {
     const key = op + ":" + args.map(x => x.id).join(",");
@@ -93,10 +93,25 @@ function shaderWords() {
   };
   const shifts = {ishl:"bvshl", ishr:"bvashr", ushr:"bvlshr"};
   const bounds = {imin:"bvslt", imax:"bvsgt", umin:"bvult", umax:"bvugt"};
+  function bitfield(op, [bits, start, src, dest]) {
+    const width = and(bits, literal(31)), offset = and(start, literal(31));
+    if (op === "ibfe") {
+      // Shift the original sign in if the field runs past the high bit.
+      // These are SMT shifts, so padding by 32 clears a zero-width field.
+      const pad = apply("bvadd", [literal(32), node("bvneg", [width])]);
+      const high = node("bvashr", [src, offset]);
+      return node("bvashr", [node("bvshl", [high, pad]), pad]);
+    }
+    const low = apply("bvadd", [node("bvshl", [literal(1), width]), ones]);
+    if (op === "ubfe") return and(node("bvlshr", [src, offset]), low);
+    const mask = node("bvshl", [low, offset]);
+    return or(and(node("bvshl", [src, offset]), mask), and(dest, invert(mask)));
+  }
   function compute(op, args) {
     const [x, y, z] = args;
     if (exact[op]) return apply(exact[op], args);
     if (shifts[op]) return node(shifts[op], [x, and(y, literal(31))]);
+    if (exactBitfields && ["ubfe", "ibfe", "bfi"].includes(op)) return bitfield(op, args);
     if (bounds[op]) return select(apply(bounds[op], args), x, y);
     switch (op) {
       case "eq": case "ne": {

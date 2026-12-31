@@ -7,6 +7,7 @@ import pytest
 import z3
 
 from shader_toolchain.proof.diagnostic import difference_hint
+from shader_toolchain.proof.smt import _bitfield
 from shader_toolchain.proof.solver import SUCCESS, verify_bytecodes
 from shader_toolchain import dxbc
 from shader_toolchain.proof.tokens import decode
@@ -50,6 +51,30 @@ def test_replay_an_integer_identity_with_all_32_bits_free():
     replay = z3.Solver()
     replay.from_string(evidence.smt2)
     assert replay.check() == z3.unsat
+
+
+def test_bitfield_refinement_matches_sm5_for_every_width_offset_and_word():
+    # Independent reference following the cases in D3D11.3 section 22.11.
+    # In particular the field ends at bit 31 even if width + offset > 32.
+    w, o, src, dest = z3.BitVecs("w o src dest", 32)
+    bits, start = w & 31, o & 31
+    aligned = src << (32 - (bits + start))
+    unsigned = z3.If(bits == 0, 0, z3.If(
+        bits + start < 32, z3.LShR(aligned, 32 - bits), z3.LShR(src, start),
+    ))
+    signed = z3.If(bits == 0, 0, z3.If(
+        bits + start < 32, aligned >> (32 - bits), src >> start,
+    ))
+    # Replace exactly the requested bits via XOR of the old and new bits.
+    diff = z3.LShR(dest, start) ^ src
+    inserted = dest ^ ((diff & ((1 << bits) - 1)) << start)
+    inputs = {str(v): v for v in (w, o, src, dest)}
+    for op, reference in (("ibfe", signed), ("ubfe", unsigned), ("bfi", inserted)):
+        word = _bitfield(op, tuple(inputs))
+        value = z3.parse_smt2_string(f"(assert (= src {word}))", decls=inputs)[0].arg(1)
+        solver = z3.Solver()
+        solver.add(reference != value)
+        assert solver.check() == z3.unsat, op
 
 
 def test_one_bit_in_a_literal_is_observable_and_a_model_is_available():
