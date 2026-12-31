@@ -327,6 +327,16 @@ including writes in nested branches, gets a fresh header variable (`phi`).
 equalities between those variables, or between a variable and its preheader
 value. Optimistic value numbers can be wrong without deciding a single proof.
 
+FXC can move an integer offset across a loop boundary. The volumetric
+cone list uses words 8 through 15, with light IDs starting at zero. One
+compilation can subtract 256 from the word's base before entering the bit
+loop, while another subtracts it from each ID. To find the accumulator
+invariant the matcher groups additions modulo 2³² and keeps each repeated
+term. It limits expansion to 32 operands to avoid exponential growth on
+repeated doubling. The solver still checks the original instruction order
+in both programs. The offline checker independently normalizes the integer
+sums. Neither rule reassociates floating-point operations.
+
 * **Base** proves the proposed relation on initial values. They precede this
   loop's header, so these checks cannot assume their own conclusions.
 * **Step** assumes the relation on an arbitrary visit and proves it again

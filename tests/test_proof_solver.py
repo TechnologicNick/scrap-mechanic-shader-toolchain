@@ -234,6 +234,38 @@ def test_validate_a_recurrence_and_check_every_header_lane():
         assert pair(a, changed).record["status"] not in SUCCESS
 
 
+def test_recurrence_with_a_hoisted_word_offset_keeps_the_original_equations():
+    template = """
+        uint x = v.y;
+        [loop] for (uint i = 0; i < v.x; ++i) x = BODY;
+        return x;
+    """
+    a = template.replace("BODY", "(x + 0xffffff00u) + i")
+    b = template.replace("BODY", "(x + i) + 0xffffff00u")
+    result = pair(a, b, ordered_only=True)
+    assert result.record["status"] == "proved"
+    assert result.record["invariants"] >= 2
+    assert result.record["assumptions"] == []
+    assert result.smt2.count("#xffffff00") >= 2
+    assert "bvadd" in result.smt2 and "sum32" not in result.smt2
+    for changed in ("(x + i) + 0xffffff01u", "(x + i) + i", "x + i"):
+        assert pair(a, template.replace("BODY", changed)).record["status"] not in SUCCESS
+
+
+def test_word_sum_numbers_do_not_expand_repeated_doubling():
+    from shader_toolchain.proof.relation import _numbers
+    from shader_toolchain.proof.terms import Terms
+
+    terms = Terms()
+    x = terms.app("$x")
+    doubled = x
+    for _ in range(64):
+        doubled = terms.app("iadd", doubled, doubled)
+    shifted = terms.app("iadd", doubled, terms.app("#x00000001"))
+    numbers = _numbers(terms, list(range(len(terms.nodes))), {}, {x: (0, 0)})
+    assert numbers[doubled] != numbers[shifted]
+
+
 def test_bad_proposal_cannot_become_a_proof(monkeypatch):
     from shader_toolchain.proof import relation
 

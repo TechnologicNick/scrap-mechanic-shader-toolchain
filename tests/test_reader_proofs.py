@@ -115,6 +115,38 @@ for (const bad of [
 """)
 
 
+def test_modular_sums_preserve_multiplicity_and_only_reorder_integer_operations():
+    good = [
+        ("(bvadd (bvadd $x #xffffff00) $y)", "(bvadd #xffffff00 (bvadd $y $x))"),
+        ("(bvadd (bvadd $x #xffffffff) #x00000001)", "$x"),
+        ("(bvadd #x80000000 #x80000000)", "#x00000000"),
+        ("(bvadd (bvmul $x $y) (bvadd $z $z))", "(bvadd $z (bvadd (bvmul $y $x) $z))"),
+    ]
+    bad = [
+        ("(bvadd (bvadd $x #xffffff00) $y)", "(bvadd $x $y)"),
+        ("(bvadd $x (bvadd $y $x))", "(bvadd $y (bvadd $y $x))"),
+        ("(bvadd $x (bvmul $x $y))", "(bvadd $x (bvmul $x $x))"),
+    ]
+    for pair in good + bad:
+        solver = z3.Solver()
+        solver.from_string(query([pair]))
+        assert solver.check() == (z3.unsat if pair in good else z3.sat)
+    # Each new definition doubles the previous sum. The checker should
+    # neither flatten 2**64 terms nor truncate a nonzero trailing offset.
+    chain = "(define-fun v0 () W $x)\n"
+    for n in range(64):
+        chain += f"(define-fun v{n + 1} () W (bvadd v{n} v{n}))\n"
+    chain += "(define-fun v65 () W (bvadd v64 #x00000001))\n"
+    large = HEADER + chain + "(assert (or\n  (distinct v64 v65) ; offset\n" + END
+    node([query(good), query(bad), large], """
+const result = checkShaderQuery(data[0]);
+assert.ok(result.rules.has("Modular word sum"));
+assert.ok(result.goals.every(g => g.proved));
+assert.ok(checkShaderQuery(data[1]).goals.every(g => !g.proved));
+assert.ok(!checkShaderQuery(data[2]).goals[0].proved);
+""")
+
+
 def test_grouped_guards_preserve_priority_even_when_both_hold():
     # Keep the three result words independent of both predicates. This
     # covers the two components of SlantUv without assuming a face range.
@@ -324,7 +356,13 @@ def test_reader_rederives_ordered_goals_and_rejects_rebound_proofs():
         }""",
         "float n=v.z; return a+n;", "return a+v.z;", ["return a-v.z;"],
     )
-    node([floating, loop, compute, quad], r"""
+    offset = snapshot(
+        """uint main(nointerpolation uint4 v:TEXCOORD0):SV_Target {
+            uint x = v.y; [loop] for (uint i=0; i<v.x; ++i) x=BODY; return x;
+        }""",
+        "(x + 256u) + i", "x + (i + 256u)", ["x + (i + 255u)"],
+    )
+    node([floating, loop, compute, quad, offset], r"""
 (async () => {
   for (const [actual, ...rebound] of data) {
     const proof = await checkShaderSnapshot(actual);

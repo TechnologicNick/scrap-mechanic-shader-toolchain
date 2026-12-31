@@ -169,6 +169,34 @@ def swap(op: str, args: tuple[int, ...]) -> tuple[int, ...] | None:
     return None
 
 
+def _integer_sum(graph: ValueGraph, a: int, b: int) -> int:
+    """Propose the same number when FXC moves a word offset across a loop."""
+    # Keep multiplicity. Bound expansion of shared subexpressions such as
+    # x += x. Above the limit we can still match structurally. Only these
+    # provisional numbers change, never the SSA definitions checked by SMT.
+    parts = []
+    for node in (a, b):
+        value = graph.values[node]
+        parts.extend(value.operands if value.operation == "sum32" else (node,))
+    if len(parts) > 32:
+        return graph.intern("iadd", a, b)
+
+    terms = []
+    offset = 0
+    for node in parts:
+        op = graph.values[node].operation
+        if op.startswith("0x"):
+            offset += int(op, 16)
+        else:
+            terms.append(node)
+    offset &= 0xffffffff
+    if offset or not terms:
+        terms.append(graph.intern(f"0x{offset:08x}"))
+    if len(terms) == 1:
+        return terms[0]
+    return graph.intern("sum32", *sorted(terms))
+
+
 def _numbers(
     t: Terms, live: list[int], aliases: dict[int, int], classes: dict[int, tuple[int, int]],
 ) -> list[int]:
@@ -186,6 +214,11 @@ def _numbers(
             numbers[node] = graph.intern(f"provisional{classes[node]}")
         else:
             args = tuple(numbers[a] for a in args)
+            if classes and op in ("iadd", "imad", "umad"):
+                if op != "iadd":
+                    args = graph.intern("imul", *args[:2]), args[2]
+                numbers[node] = _integer_sum(graph, *args)
+                continue
             if op.startswith("#x"):
                 op = "0" + op[1:]
             elif op == "select":

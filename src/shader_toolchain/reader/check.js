@@ -101,6 +101,24 @@ function checkShaderQuery(query, disabled = new Set(), inspect = null) {
     if (op === "bvuge") return rule("Unsigned comparison", negate(intern("bvult", args, "Bool")));
     if (/^bv[su](lt|gt|ge)$/.test(op)) return intern(op, args, "Bool");
     requireThat(/^bv(and|or|xor|add|mul|udiv|urem|shl|ashr|lshr)$/.test(op), op);
+    if (op === "bvadd" && !inspect) {
+      // BV32 addition is associative, including across wraparound. Sort a
+      // multiset, never a set. Keep a large sum opaque to bound expansion
+      // when the same intermediate is added to itself many times.
+      const parts = args.flatMap(v => v.op === "sum32" ? v.args : [v]);
+      if (parts.length <= 32) {
+        let offset = 0;
+        const terms = [];
+        for (const v of parts) {
+          if (v.op.startsWith("#")) offset = (offset + parseInt(v.op.slice(2), 16)) >>> 0;
+          else terms.push(v);
+        }
+        if (offset || !terms.length) terms.push(intern("#x" + offset.toString(16).padStart(8, "0")));
+        const sum = terms.length === 1 ? terms[0] : intern("sum32", terms.sort((a, b) => a.id - b.id));
+        return rule("Modular word sum", sum);
+      }
+    }
+    if (op === "bvmul" && x.id > y.id) return rule("Word product", intern(op, [y, x]));
     if (op === "bvxor" && x.op === "bvxor" && x.args[1] === y) {
       return rule("Repeated XOR", x.args[0]);
     }
