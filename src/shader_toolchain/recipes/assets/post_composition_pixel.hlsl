@@ -143,7 +143,7 @@ CompositionOutput mainPS(float4 position : SV_Position, float2 uv : UNSCALED_UV0
 #endif
 
     float distance = length(surface.view);
-    float4 fog = LayerFog(surface.world.z, distance, fogLayer);
+    float4 fog = LayerFog(distance, surface.world.z, fogLayer);
 
     CompositionOutput output;
     output.color = ApplyGlowFog(lit, surface.glow, distance, fog);

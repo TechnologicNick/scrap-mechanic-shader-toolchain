@@ -67,7 +67,7 @@ MaterialVaryings mainVS(BlockVertex vertex)
 #endif
 #if TRANSFER_FOG_COLOR
     float height = mul(placement, float4(local, 1)).z;
-    result.fog = MaterialFog(height, length(view));
+    result.fog = VertexFog(view, height);
 #endif
     return result;
 }

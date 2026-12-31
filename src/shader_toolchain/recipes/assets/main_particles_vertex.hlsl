@@ -187,7 +187,7 @@ ParticleVaryings mainVS(ParticleVertex vertex)
     if (useAtmosphere)
     {
         float height = mul(viewToWorld, view).z;
-        float4 fog = MaterialFog(height, length(view.xyz));
+        float4 fog = VertexFog(view.xyz, height);
         output.tint.rgb = lerp(output.tint.rgb, fog.rgb, fog.a);
         output.tint.a *= 1.0 - fog.a;
     }

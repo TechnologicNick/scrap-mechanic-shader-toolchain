@@ -80,17 +80,14 @@ struct MaterialVaryings
 #endif
 };
 
-// Convert clip space to viewport UV and depth before applying dynamic resolution.
-float3 ProjectViewport(float4 clipPosition)
+#if (VERTEX_SHADER && (TRANSFER_SCREEN_UV || TRANSFER_DITHER)) || (PIXEL_SHADER && TERRAIN_WATER && (PS_PERM_TRANSPARANT_SURFACE || PS_PERM_TRANSPARANT_BEHIND))
+// Dither coordinates use the unscaled viewport. Frame lookups use dynamic resolution.
+float3 ProjectScreenUv(float4 clipPosition, bool applyRenderScale = true)
 {
     float3 ndc = clipPosition.xyz / clipPosition.w;
-    return mad(ndc, float3(0.5, -0.5, 1.0), float3(0.5, 0.5, 0.0));
-}
-
-#if (VERTEX_SHADER && TRANSFER_SCREEN_UV) || (PIXEL_SHADER && TERRAIN_WATER && (PS_PERM_TRANSPARANT_SURFACE || PS_PERM_TRANSPARANT_BEHIND))
-float3 ProjectScreenUv(float4 clipPosition)
-{
-    float3 screen = ProjectViewport(clipPosition);
-    return float3(screen.xy * cb_vRenderScale, screen.z);
+    float3 screen = mad(ndc, float3(0.5, -0.5, 1.0), float3(0.5, 0.5, 0.0));
+    if (applyRenderScale)
+        screen.xy *= cb_vRenderScale;
+    return screen;
 }
 #endif

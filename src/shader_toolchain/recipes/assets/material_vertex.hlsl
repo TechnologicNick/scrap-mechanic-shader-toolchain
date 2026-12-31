@@ -1,8 +1,25 @@
-#if TRANSFER_TANGENTS
-// The fourth packed component selects the handedness of the rest frame.
-float TangentHandedness(float signBit)
+float3 DecodeVertexNormal(float3 packed)
 {
-    return bool(signBit) ? 1.0 : -1.0;
+    return mad(packed, 2.0, -1.0);
+}
+
+#if TRANSFER_TANGENTS
+void DecodeTangentFrame(float4 packedTangent, float3 normal, out float3 tangent, out float3 bitangent)
+{
+    // The fourth component selects the handedness of the rest frame.
+    tangent = mad(packedTangent.xyz, 2.0, -1.0);
+    bitangent = cross(normal, tangent) * (bool(packedTangent.w) ? 1.0 : -1.0);
+}
+#endif
+
+#if TRANSFER_OCCLUSION
+float VertexOcclusion(float4 color)
+{
+#if VS_OCCLUSION_CHANNEL_G
+    return color.g;
+#else
+    return color.r;
+#endif
 }
 #endif
 
@@ -11,11 +28,7 @@ float TangentHandedness(float signBit)
 float4 PickingColor(uint parent)
 {
     uint group = parent / 4;
-#if VS_SKIP_OPTIMIZATION
-    uint channel = parent - 4u * group;
-#else
     uint channel = parent - (group << 2);
-#endif
     return UnpackPaint(cb_arrPickingId[group][channel]);
 }
 #endif
@@ -54,14 +67,5 @@ float3 WaveOffset(float3 position, float3 normal, float scale)
     float amplitude = mad(wave.y, 0.092, wave.x * 0.125);
     amplitude = mad(wave.z, 0.103, amplitude);
     return normal * (amplitude * cb_wave.fStrength);
-}
-#endif
-
-#if VS_UV_ANIM && TRANSFER_UV0
-float2 AnimationOffset(float frame)
-{
-    float columns = ceil(1.0 / uvAnimationFrame.x);
-    float row = floor((frame + 0.5) / columns);
-    return uvAnimationFrame.xy * float2(fmod(frame, columns), -row);
 }
 #endif

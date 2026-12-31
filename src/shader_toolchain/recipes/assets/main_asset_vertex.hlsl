@@ -60,8 +60,8 @@ MaterialVaryings mainVS(AssetVertex vertex)
     float3 restNormal = vertex.normal * 2.0 - 1.0;
 #if TRANSFER_TANGENTS
     // The tangent frame uses the rest mesh even when pose normals change.
-    float3 tangent = mad(vertex.tangent.xyz, 2.0, -1.0);
-    float3 bitangent = cross(restNormal, tangent) * TangentHandedness(vertex.tangent.w);
+    float3 tangent, bitangent;
+    DecodeTangentFrame(vertex.tangent, restNormal, tangent, bitangent);
 #endif
     float3 normal = restNormal;
 
@@ -139,7 +139,10 @@ MaterialVaryings mainVS(AssetVertex vertex)
 #endif
 #if VS_UV_ANIM
     float frame = float((vertex.instance.z >> 16) & 255);
-    result.uv += AnimationOffset(frame);
+    float columns = ceil(1.0 / uvAnimationFrame.x);
+    float column = fmod(frame, columns);
+    float row = floor((frame + 0.5) / columns);
+    result.uv += uvAnimationFrame.xy * float2(column, -row);
 #endif
 #if VS_UV0_SCROLL
     result.uv += frac(cb_uvScroll.vSpeed * cb_fTime);
@@ -167,18 +170,14 @@ MaterialVaryings mainVS(AssetVertex vertex)
     result.color.rgb += LaserEmission(position);
 #endif
 #if TRANSFER_OCCLUSION
-#if VS_OCCLUSION_CHANNEL_G
-    result.occlusion = vertex.color.g;
-#else
-    result.occlusion = vertex.color.r;
-#endif
+    result.occlusion = VertexOcclusion(vertex.color);
 #if VS_INVERT_OCCLUSION
     result.occlusion = 1.0 - result.occlusion;
 #endif
 #endif
 #if TRANSFER_DITHER || TRANSFER_SCREEN_UV
     // Dither at viewport resolution before scaling UVs into the frame texture.
-    float3 screen = ProjectViewport(result.position);
+    float3 screen = ProjectScreenUv(result.position, false);
 #endif
 #if TRANSFER_DITHER
     result.noiseUv = (float2(cb_vuViewportSize) * screen.xy) / 128.0;

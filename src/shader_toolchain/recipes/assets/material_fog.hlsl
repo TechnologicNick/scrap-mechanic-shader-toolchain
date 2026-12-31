@@ -1,5 +1,5 @@
 #if (VERTEX_SHADER && TRANSFER_FOG_COLOR) || PS_LIGHT_MAP || VS_SHADOWS || SM_COMPOSITION
-float4 LayerFog(float height, float viewDistance, uint layer)
+float4 LayerFog(float viewDistance, float height, uint layer)
 {
     float horizontal = saturate((viewDistance - cb_fogs[layer].cb_fFogStart)
         * cb_fogs[layer].cb_fFogInvRange);
@@ -11,16 +11,27 @@ float4 LayerFog(float height, float viewDistance, uint layer)
     float vertical = saturate((height - cb_fogs[layer].cb_fVerticalFogStart)
         * cb_fogs[layer].cb_fVerticalFogInvRange);
     vertical = 1.0 - pow(1.0 - vertical, max(0.01, cb_fogs[layer].cb_fVerticalFogFalloff));
-#if !SM_PARTICLES && !SM_COMPOSITION
-    vertical = saturate(vertical);
-#endif
+#if SM_PARTICLES || SM_COMPOSITION
     float4 heightFog = lerp(cb_fogs[layer].cb_vVerticalFogStartColor,
         cb_fogs[layer].cb_vVerticalFogEndColor, vertical);
+#else
+    float4 heightFog = lerp(cb_fogs[layer].cb_vVerticalFogStartColor,
+        cb_fogs[layer].cb_vVerticalFogEndColor, saturate(vertical));
+#endif
     float fade = 1.0 - saturate(viewDistance * cb_fogs[layer].cb_fVerticalFogInvFade);
     float heightWeight = heightFog.a * (1.0 - fade * fade);
-    return float4(lerp(distanceFog.rgb, heightFog.rgb, heightWeight),
-                  lerp(heightWeight, distanceWeight, horizontal));
+    float3 color = lerp(distanceFog.rgb, heightFog.rgb, heightWeight);
+    return float4(color, lerp(heightWeight, distanceWeight, horizontal));
 }
+
+#if VERTEX_SHADER
+float4 VertexFog(float3 viewPosition, float height)
+{
+    float viewDistance = length(viewPosition);
+    uint layer = uint(height < cb_fWaterFogHeight);
+    return LayerFog(viewDistance, height, layer);
+}
+#endif
 
 float4 MaterialFog(float height, float viewDistance)
 {
@@ -31,7 +42,7 @@ float4 MaterialFog(float height, float viewDistance)
 #else
     uint layer = uint(height < cb_fWaterFogHeight);
 #endif
-    return LayerFog(height, viewDistance, layer);
+    return LayerFog(viewDistance, height, layer);
 }
 #endif
 

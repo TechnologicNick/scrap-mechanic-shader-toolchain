@@ -245,7 +245,7 @@ MaterialVaryings mainVS(SlantVertex vertex)
     result.screen = ProjectScreenUv(result.position);
 #endif
 #if TRANSFER_FOG_COLOR
-    result.fog = MaterialFog(world.z, length(view));
+    result.fog = VertexFog(view, world.z);
 #endif
     return result;
 }

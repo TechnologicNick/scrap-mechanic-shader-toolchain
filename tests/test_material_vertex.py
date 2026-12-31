@@ -57,6 +57,33 @@ def test_skinned_grid_vertex_packs_uv_sets_and_preserves_the_tangent_frame() -> 
     assert {row["bind_point"] for row in abi["constant_buffers"]} == {4, 5, 7, 12}
 
 
+def test_skinned_normal_preserves_the_order_of_the_original_dot_products() -> None:
+    flags = [
+        "VS_INPUT_TANGENTS", "VS_SKEL_ANIM", "VS_SKIP_OPTIMIZATION", "TRANSFER_NORMAL", "TRANSFER_TANGENTS",
+    ]
+    text = part_vertex(*flags)
+    # The unoptimized shader computes the cross product first and retains
+    # its ZXY order for the later bone dots. Pairing both permutations is
+    # significant because the partial sums can round differently.
+    normal = "mul(bone, float4(normal, 0.0))"
+    reference = "float3(" + ", ".join(
+        f"dot(bone[{i}].zxyw, float4(normal.zxy, 0.0))" for i in range(3)
+    ) + ")"
+    assert text.count(normal) == 1
+    compiler = D3DCompiler()
+
+    def compile_vertex(dot: str) -> bytes:
+        return compiler.compile_variant(
+            text.replace(normal, dot), {"entry_point": "mainVS", "stage": "vertex", "defines": flags}
+        )
+
+    explicit = compile_vertex(reference)
+    result = verify_bytecodes(explicit, compile_vertex(normal), ordered_only=True).record
+    assert result["status"] in {"proved", "dxbc-exact", "program-exact"}
+    wrong = compile_vertex(reference.replace("normal.zxy", "normal.xyz"))
+    assert verify_bytecodes(explicit, wrong, ordered_only=True).record["status"] == "inconclusive"
+
+
 def test_part_wave_and_bitangent_use_the_rest_normal_even_with_morphing() -> None:
     declarations = """
 struct Wave { float fSpeed, fStrength; };
