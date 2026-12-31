@@ -127,6 +127,22 @@ float ParticleVisibility(float3 world)
 #endif
 
 #if FORWARD
+#if NORMALS
+// Mirrored billboards reverse the corresponding light axis. FXC merges
+// these tests with the clustered lighting branch and writes Z before
+// adjusting XY. Sun-only passes already have a lit particle here.
+void OrientParticleLight(float2 size, float2 tangent, bool lit, inout ParticleVaryings output)
+{
+    [branch] if (lit)
+    {
+        float2 axes = sign(size);
+        output.lightDirection.xy *= float2(axes.x, -axes.y);
+    }
+    [branch] if (lit)
+        output.tangent = tangent;
+}
+#endif
+
 void ShadeParticle(ParticleVertex vertex, float3 world, float3 view, float2 screen,
                    float2 tangent, bool useAtmosphere, inout ParticleVaryings output)
 {
@@ -150,16 +166,13 @@ void ShadeParticle(ParticleVertex vertex, float3 world, float3 view, float2 scre
 #endif
     output.light = max(0.35, facing) * cb_vInvCorrectedDirectionalLightColor;
 #if NORMALS
-    output.tangent = tangent;
     float intensity = max(0.001, cb_fDirectionalLightIntensity + cb_fDirectionalLightIntensity);
     output.lightDirection = cb_vDirectionalLightDirectionView * -intensity;
 #endif
 #if VS_CLUSTER_LIGHT
     IlluminateParticle(screen, view, normal, translucency, world, useAtmosphere, output);
-#endif
-#if NORMALS
-    float2 axes = sign(vertex.size);
-    output.lightDirection.xy *= float2(axes.x, -axes.y);
+#elif NORMALS
+    OrientParticleLight(vertex.size, tangent, true, output);
 #endif
 }
 #endif
@@ -207,25 +220,23 @@ ParticleVaryings mainVS(ParticleVertex vertex)
 
 #if FORWARD
 #if UNLIT
-    bool unlit = (flags & 0x08000000u) != 0;
-#if !VS_SHADOWS && !VS_CLUSTER_LIGHT
+    bool lit = (flags & 0x08000000u) == 0;
+#else
+    bool lit = true;
+#endif
+    output.light = 0.0;
+#if NORMALS
+    output.tangent = 0.0;
+    output.lightDirection = 0.0;
+#endif
+#if UNLIT && !VS_SHADOWS && !VS_CLUSTER_LIGHT
     // Select the cheap sun-only result without branching.
     [flatten]
 #endif
-    if (!unlit)
-#endif
-    {
+    if (lit)
         ShadeParticle(vertex, world, view.xyz, screen, tangent, useAtmosphere, output);
-    }
-#if UNLIT
-    else
-    {
-        output.light = 0.0;
-#if NORMALS
-        output.tangent = 0.0;
-        output.lightDirection = 0.0;
-#endif
-    }
+#if NORMALS && VS_CLUSTER_LIGHT
+    OrientParticleLight(vertex.size, tangent, lit, output);
 #endif
 #endif
     return output;

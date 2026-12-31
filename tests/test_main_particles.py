@@ -50,6 +50,40 @@ cbuffer CB_PROJECTION : register(b5) {
     assert not any(key.startswith("LIGHT") for key in outputs)
 
 
+def test_clustered_billboard_writes_light_z_before_orienting_xy_in_one_branch() -> None:
+    vertex = asset("main_particles_vertex.hlsl")
+    orient = vertex[vertex.index("void OrientParticleLight("):].split("#endif", 1)[0]
+    source = """
+struct ParticleVaryings {
+    float3 light : LIGHT;
+    float3 lightDirection : LIGHT_DIR;
+    float2 tangent : TANGENT;
+};
+""" + orient + """
+ParticleVaryings main(float3 direction : DIR, float2 size : SIZE, float2 tangent : TANGENT,
+                      uint flags : FLAGS) {
+    ParticleVaryings output = (ParticleVaryings)0;
+    bool lit = (flags & 0x08000000u) == 0;
+    [branch] if (lit) {
+        output.lightDirection = normalize(direction);
+        output.light = direction * 2.0;
+    }
+    OrientParticleLight(size, tangent, lit, output);
+    return output;
+}
+"""
+    compiler = D3DCompiler()
+    code = compiler.compile(source, "main", "vs_5_0", release=True)
+    ops = [line.strip() for line in compiler.to_assembly(code).decode().splitlines()]
+    assert ops.count("endif") == 1
+    z = next(i for i, line in enumerate(ops) if line.startswith("mov o1.z,"))
+    assert [line.split()[0] for line in ops[z:ops.index("else")]] == [
+        "mov", "lt", "lt", "iadd", "itof", "mov", "mul", "mov",
+    ]
+    assert ops[z + 6].startswith("mul o1.xy,")
+    assert ops[z + 7].startswith("mov o2.xy,")
+
+
 def test_soft_particle_discards_and_blends_with_matching_flat_channels() -> None:
     declarations = """
 cbuffer CB_TECH_DATA_PS {
