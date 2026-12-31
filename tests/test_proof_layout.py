@@ -1,6 +1,11 @@
 """Small token programs that isolate register allocation and MOV scheduling."""
 
+import base64
+import json
+from pathlib import Path
+import shutil
 import struct
+import subprocess
 
 import pytest
 
@@ -91,11 +96,46 @@ def cases():
     yield sample(0xe4), sample(0xb4, read=3, resource=2), None
     yield sample(0xe4), sample(0xb4, read=3, modifier=0x2000), None
     yield slide(True), slide(False), MOV
-    yield slide(False), slide(True), {**MOV, "original": 16, "rebuilt": 9}
     for hazard in ("overwrite", "consume", "touch_output"):
         yield slide(True, **{hazard: True}), slide(False, **{hazard: True}), None
+    yield slide(False), slide(True), {**MOV, "original": 16, "rebuilt": 9}
 
 
 @pytest.mark.parametrize(("a", "b", "expected"), list(cases()), ids=lambda x: "" if isinstance(x, bytes) else None)
 def test_layout(a, b, expected):
     assert classify(a, b) == expected
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline checker")
+def test_offline_checker_traces_temporary_uses_backwards_through_the_binary():
+    reader = Path(__file__).parents[1] / "src/shader_toolchain/reader"
+    script = r"""
+const assert = require("node:assert/strict");
+const read = require("./binary.js"), explain = require("./layout.js");
+function stream(raw) {
+  const chunks = new Map([["OSGN", Uint8Array.of(0,0,0,0,8,0,0,0)]]);
+  return {chunks, program: "SHEX", code: Buffer.from(raw, "base64")};
+}
+for (const [a, b, expected, guess] of JSON.parse(require("node:fs").readFileSync(0, "utf8"))) {
+  const left = stream(a), right = stream(b);
+  const pair = read(left, right, {profile: "ps_5_0", changed_chunks:["SHEX"]}, true);
+  const check = claim => explain(left, right, pair, claim);
+  if (!expected) {
+    assert.throws(() => check(guess), /DXBC layout/);
+    continue;
+  }
+  const result = check(expected);
+  assert.deepEqual(result.summary, expected);
+  assert.equal(result.edits.length, expected.instructions || 1);
+  const key = expected.kind === "move" ? "crossed" : "instructions";
+  assert.throws(() => check({...expected, [key]: expected[key] + 1}), /different layout summary/);
+}
+"""
+    trials = []
+    previous = None
+    for a, b, expected in cases():
+        # Try the last valid claim on each neighboring damaged program.
+        if expected:
+            previous = expected
+        trials.append([base64.b64encode(code).decode() for code in (a, b)] + [expected, previous])
+    subprocess.run(["node", "-e", script], input=json.dumps(trials), cwd=reader, text=True, check=True)

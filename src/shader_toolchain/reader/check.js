@@ -436,7 +436,10 @@ async function checkShaderSnapshot(snapshot) {
   if (snapshot.packing) await checkShaderPacking(snapshot, a);
   const node = typeof module !== "undefined" && module.exports;
   const programs = exact ? null :
-    (node ? require("./binary.js") : readShaderPair)(left, right, record);
+    (node ? require("./binary.js") : readShaderPair)(left, right, record, !!record.layout);
+  if ("layout" in record) {
+    check(record.layout && record.status === "proved" && same(changed, [left.program]), "layout claim");
+  }
   if (program) {
     check(!query && !record.assumptions.length &&
       record.status === (exact ? "dxbc-exact" : "program-exact"), "binary result");
@@ -456,6 +459,10 @@ async function checkShaderSnapshot(snapshot) {
   const audit = node ? require("./lift.js") : checkShaderLift;
   proof.translation = checkShaderQuery(query, new Set(),
     goals => audit(programs, query, record, goals)).translation;
+  if (record.layout) {
+    const explain = node ? require("./layout.js") : checkShaderLayout;
+    proof.layout = explain(left, right, programs, record.layout);
+  }
   return proof;
 }
 

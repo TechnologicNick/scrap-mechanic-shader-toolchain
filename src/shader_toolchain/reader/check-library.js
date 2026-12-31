@@ -238,6 +238,11 @@ async function main(args) {
         continue;
       }
       ++summary.translations;
+      if (result.layout) {
+        const {kind} = result.layout.summary;
+        const counts = summary.layouts ??= {};
+        counts[kind] = (counts[kind] || 0) + 1;
+      }
       summary.instructions += result.translation.original + result.translation.rebuilt;
       const proof = ordered && result.laws.size
         ? checkShaderQuery(data.query, new Set(result.laws.keys())) : result;

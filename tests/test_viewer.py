@@ -65,7 +65,7 @@ def test_reader_uses_original_stage_signatures_and_embeds_exact_files(tmp_path):
     assert Path(summary["viewer"]) == dest / "index.html"
     for name in (
         "code.js", "source.js", "names.js", "diff.js", "trace.js", "binary.js", "words.js", "execute.js",
-        "lift.js", "check.js", "local.js",
+        "lift.js", "layout.js", "check.js", "local.js",
         "check-library.js", "summary.js", "swaps.js", "viewer.js", "catalog.js", "viewer.css",
         "probes.js", "devices.js", "packing.js",
     ):

@@ -397,7 +397,7 @@ def prepare_viewer(
     _script(data / "glass-data.js", "loadGlassProbe", None)
     scripts = (
         "viewer.css", "code.js", "source.js", "names.js", "diff.js", "trace.js",
-        "binary.js", "words.js", "execute.js", "lift.js", "check.js",
+        "binary.js", "words.js", "execute.js", "lift.js", "layout.js", "check.js",
         "check-library.js", "local.js", "probes.js", "glass.js", "packing.js", "summary.js", "viewer.js",
     )
     for path in (root / "index.html", *(data / p for p in scripts)):
