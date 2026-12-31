@@ -15,11 +15,11 @@ float3 ChunkPosition(TerrainVertex vertex)
     uint sides = vertex.lod.x & 63u;
     uint adjacent = vertex.lod.x & cb_uBlockAdjacencyMask & 63u;
 #if VS_TESS
-    bool sameLevel = (cb_uBlockAdjacencyMask & 192u) == (vertex.lod.x & 192u);
-    if (sameLevel && sides != 0 && adjacent != 0)
+    bool sameLevel = (vertex.lod.x & 192u) == (cb_uBlockAdjacencyMask & 192u);
+    if (sides != 0 && sameLevel && adjacent != 0)
         local += float3(vertex.lod.yzw) * (1.0 / 256.0);
 #else
-    if (sides == adjacent && sides != 0)
+    if (sides != 0 && adjacent == sides)
         local += float3(vertex.lod.yzw) * (1.0 / 128.0);
 #endif
     return local + cb_vWorldPosition;
@@ -41,9 +41,11 @@ void VertexWeights(uint packed, inout TerrainVaryings output)
     uint first = (packed >> 20) & 63u;
     uint second = packed >> 26;
     float blend = float((packed >> 10) & 255u) / 255.0;
+    int secondSlot = PaletteSlot(second);
+    int firstSlot = PaletteSlot(first);
     float weights[MAX_MATERIAL_COUNT] = (float[MAX_MATERIAL_COUNT])0;
-    weights[PaletteSlot(first)] = 1.0 - blend;
-    weights[PaletteSlot(second)] = blend;
+    weights[firstSlot] = 1.0 - blend;
+    weights[secondSlot] = blend;
     output.weights.xy = float2(weights[0], weights[1]);
 #if MAX_MATERIAL_COUNT >= 3
     output.weights.z = weights[2];

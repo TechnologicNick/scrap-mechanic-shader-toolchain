@@ -54,7 +54,11 @@ void BlendPalette(TerrainVaryings input, TerrainProjection p, inout TerrainBlend
 
     [unroll]
     for (uint slot = 0; slot < count; ++slot)
-        if (selected[slot] > 0.0)
-            BlendSurface(palette[slots[slot]], selected[slot], p, result);
+    {
+        uint id = palette[slots[slot]];
+        float amount = selected[slot];
+        if (amount > 0.0)
+            BlendSurface(id, amount, p, result);
+    }
 }
 #endif

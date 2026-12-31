@@ -235,15 +235,18 @@ PARTICLE_PROBES = [
 TERRAIN_PARALLAX = "SM_SHADER_F43047DBE3117352"
 TERRAIN_LOW = "SM_SHADER_B7B13462EC3A0ED3"
 TERRAIN_PROBES = [
-    ("LOD adjacency", "SM_SHADER_0079C8653E3B3140", "sides == adjacent", "false"),
-    ("tessellated boundary", "SM_SHADER_C7E58FB5CB8E4A74", "sameLevel && sides", "false && sides"),
+    ("LOD adjacency", "SM_SHADER_0079C8653E3B3140", "adjacent == sides", "false"),
+    ("tessellated boundary", "SM_SHADER_C7E58FB5CB8E4A74", "sameLevel && adjacent", "false && adjacent"),
     ("surface to palette", "SM_SHADER_CE339D17B3856E1A",
-     "weights[PaletteSlot(first)]", "weights[0]"),
+     "weights[firstSlot]", "weights[0]"),
     ("sixth palette slot", TERRAIN_LOW, "weights[5] = input.extra.y;", "weights[5] = 0.0;"),
     ("strongest layers", TERRAIN_LOW, "weights[candidate] > selected[weakest]", "false"),
     ("wall corner", TERRAIN_LOW, "if (projection.w > 0.0)", "if (false)"),
+    ("terrain grain direction", TERRAIN_LOW, "atan2(projection.y, projection.x)",
+     "atan2(projection.x, projection.y)"),
     ("VP ramp", "SM_SHADER_A15444F54CDE4144", "lerp(diffuse, overlay.rgb, overlay.a)", "diffuse"),
     ("height ray", TERRAIN_PARALLAX, "pointOnRay -= delta;", "pointOnRay -= 0.0;"),
+    ("grazing angle fade", TERRAIN_PARALLAX, "float t = 1.0 - abs(z);", "float t = 0.0;"),
     ("parallax refinement", TERRAIN_PARALLAX, "after / span : 0.5", "0.5 : 0.5"),
     ("distant surface", TERRAIN_PARALLAX, "if (p.distance < 100.0)", "if (true)"),
     ("height-only target", TERRAIN_PARALLAX, "result.displacement / result.coverage", "0.0"),

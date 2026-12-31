@@ -23,7 +23,7 @@ cbuffer CB_CHUNK : register(b2) { float3 cb_vWorldPosition; }
 """)
     compiler = D3DCompiler()
     code = compiler.compile(source, "mainVS", "vs_5_0")
-    changed = compiler.compile(source.replace("sameLevel && sides", "sides"), "mainVS", "vs_5_0")
+    changed = compiler.compile(source.replace("sameLevel && adjacent", "adjacent"), "mainVS", "vs_5_0")
     assert compare_traces(code, changed, compiler).changed == [
         "SV_POSITION0.w", "SV_POSITION0.x", "SV_POSITION0.y", "SV_POSITION0.z",
     ]
