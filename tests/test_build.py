@@ -1,7 +1,10 @@
+import hashlib
 import json
+from functools import partial
 
 import pytest
 
+from shader_toolchain import build
 from shader_toolchain.build import (
     meaningfully_edited,
     select_shader_source,
@@ -9,9 +12,12 @@ from shader_toolchain.build import (
     serialize_payload,
     stable_diagnostic,
 )
+from shader_toolchain.cache_artifacts import CacheImage
+from shader_toolchain.cli import build_parser
+from shader_toolchain.dxbc import parse
 from shader_toolchain.hlsl import hlsl_token_sha256, module_variants
-from shader_toolchain.sbc import parse_cache, parse_payload
-from shader_toolchain.reconstruct import ToolchainError
+from shader_toolchain.sbc import D3DCompiler, parse_cache, parse_payload
+from shader_toolchain.reconstruct import ToolchainError, verify_output
 
 
 def test_module_variants_extracts_generated_branches() -> None:
@@ -53,6 +59,60 @@ def test_cache_metadata_serialization_round_trip(tmp_path) -> None:
     assert parsed_bundle == bundle
     assert metadata["shaders"][0]["source_name"] == "example"
     assert metadata["jobs"] == manifest["jobs"]
+
+
+@pytest.mark.parametrize("case", ["packed", "different-program", "different-container"])
+def test_byte_exact_build_checks_the_compiler_and_decompressed_bytes(tmp_path, monkeypatch, case):
+    source = "float mainPS(float2 uv : TEXCOORD) : SV_Target { return uv.x * uv.y; }"
+    compiler = D3DCompiler()
+    raw = compiler.compile(source, "mainPS", "ps_5_0", release=True)
+    original = compiler.extract(compiler.compress([raw]), 1)[0]
+    if case == "different-program":
+        source = source.replace("uv.x * uv.y", "uv.y * uv.x")
+    elif case == "different-container":
+        original = compiler.compile(source, "mainPS", "ps_5_0", release=True, debug=True)
+    assert parse(original).program == parse(raw).program
+    (tmp_path / "original.dxbc").write_bytes(original)
+    selector = "SM_SHADER_0000000000000010"
+    (tmp_path / "hlsl").mkdir()
+    (tmp_path / "hlsl/demo.hlsl").write_text(f"#if defined({selector})\n{source}\n#endif\n")
+    manifest = {
+        "corpus_format_version": 2,
+        "summary": {"module_count": 1, "shader_count": 1},
+        "jobs": [{"job_key": "0x0000000000000020", "shader_index": 0}],
+        "resource_ids": ["00" * 16],
+        "shaders": [{
+            "selector": selector, "source_name": "demo", "stage": "pixel", "stage_value": 2,
+            "entry_point": "mainPS", "defines": ["PIXEL_SHADER"], "bundle_index": 0,
+            "shader_key": "0x0000000000000010", "descriptor": "demo:mainPS  PIXEL_SHADER",
+            "resource_id_indices": [0], "hlsl_token_sha256": hlsl_token_sha256(source),
+            "dxbc_path": "original.dxbc", "dxbc_sha256": hashlib.sha256(original).hexdigest(),
+        }],
+    }
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(build, "verify_output", partial(verify_output, expected_modules=1))
+    out = tmp_path / "built.sbc"
+    if case == "packed":
+        result = build.build_cache(tmp_path, out, byte_exact=True)
+        assert result["compiled_count"] == result["fxc_program_exact_count"] == 1
+        assert result["fallback_count"] == result["unchanged_exact_count"] == 0
+        assert result["fxc_dxbc_exact_count"] == int(original == raw)
+        assert result["packed_matches_original_count"] == 1
+        assert CacheImage.read(out, compiler).blobs == [original]
+    else:
+        detail = "FXC program" if case == "different-program" else "after cache packing"
+        with pytest.raises(ToolchainError, match=rf"{selector}: --byte-exact .*{detail}"):
+            build.build_cache(tmp_path, out, byte_exact=True)
+        assert not out.exists() and not (tmp_path / "built.sbc.build.json").exists()
+        assert not (tmp_path / ".built.sbc.tmp").exists()
+
+
+def test_byte_exact_build_forbids_shader_replacement_or_interface_exceptions(tmp_path):
+    args = build_parser().parse_args(["build", "corpus", "out.sbc", "--byte-exact"])
+    assert args.byte_exact
+    for unsafe in ("allow_dxbc_fallback", "allow_interface_changes", "restore_order"):
+        with pytest.raises(ToolchainError, match="--byte-exact"):
+            build.build_cache(tmp_path, tmp_path / "out.sbc", byte_exact=True, **{unsafe: True})
 
 
 def test_stable_diagnostic_removes_local_path() -> None:

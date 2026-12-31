@@ -198,6 +198,7 @@ def build_cache(
     allow_interface_changes: bool = False,
     restore_order: bool = False,
     ordered_only: bool = False,
+    byte_exact: bool = False,
     jobs: int | None = None,
     library: Path | None = None,
     shared: Path | None = None,
@@ -212,10 +213,13 @@ def build_cache(
             raise ToolchainError(f"output path already exists: {target}")
     if ordered_only and restore_order:
         raise ToolchainError("--ordered-only cannot be combined with --restore-order")
+    if byte_exact and restore_order:
+        raise ToolchainError("--byte-exact cannot be combined with --restore-order")
     order_check = "--ordered-only" if ordered_only else "--restore-order" if restore_order else None
-    if order_check:
+    required_check = "--byte-exact" if byte_exact else order_check
+    if required_check:
         if allow_dxbc_fallback or allow_interface_changes:
-            raise ToolchainError(f"{order_check} requires ABI preservation and forbids DXBC fallback")
+            raise ToolchainError(f"{required_check} requires ABI preservation and forbids DXBC fallback")
         recompile_all = True
     if allow_dxbc_fallback and not recompile_all:
         raise ToolchainError("--allow-dxbc-fallback requires --recompile-all")
@@ -258,7 +262,7 @@ def build_cache(
         raise ToolchainError("worker count must be at least one")
     thread_state = threading.local()
     bytecodes: list[bytes | None] = [None] * len(shaders)
-    original_layouts = []
+    originals: list[bytes] = []
     build_records: list[dict[str, Any] | None] = [None] * len(shaders)
     compile_tasks: list[tuple[int, dict[str, Any], str, bytes, str, str, str]] = []
 
@@ -290,7 +294,7 @@ def build_cache(
         )
         exact_path = corpus / shader["dxbc_path"]
         exact_bytecode = exact_path.read_bytes()
-        original_layouts.append(tuple(parse(exact_bytecode).chunks))
+        originals.append(exact_bytecode)
         if source is None:
             bytecodes[index] = exact_bytecode
             build_records[index] = {
@@ -360,6 +364,8 @@ def build_cache(
         comparison, baseline_assembly, candidate_assembly = compare_bytecodes(
             exact_bytecode, bytecode, compiler, thread_state.reflector
         )
+        if byte_exact and not comparison["program_exact"]:
+            raise ToolchainError(f"{selector}: --byte-exact found different FXC program bytes")
         if not comparison["abi_compatible"] and not allow_interface_changes:
             changed = ", ".join(comparison["abi_differences"])
             raise ToolchainError(
@@ -411,15 +417,16 @@ def build_cache(
     if len(completed_records) != len(shaders):
         raise ToolchainError("one or more shader build records are missing")
 
-    if order_check:
+    if required_check:
         if len(compile_tasks) != len(shaders) or not all(r["compiled"] for r in completed_records):
-            raise ToolchainError(f"{order_check} requires a fresh compilation of every shader")
+            raise ToolchainError(f"{required_check} requires a fresh compilation of every shader")
+    if order_check:
         # Isolate native solvers from FXC worker threads. Keep both hashes in
         # the report and fail before writing anything if any check is open.
         with ProcessPoolExecutor(max_workers=min(8, worker_count)) as pool:
             results = pool.map(
                 _ordered_shader, (s["selector"] for s in shaders),
-                (task[3] for task in compile_tasks), compiled_bytecodes, repeat(ordered_only), chunksize=4,
+                originals, compiled_bytecodes, repeat(ordered_only), chunksize=4,
             )
             for index, (final, proof) in enumerate(results):
                 compiled_bytecodes[index] = final
@@ -428,6 +435,7 @@ def build_cache(
                     validation_progress("verified operand order", index + 1, len(shaders))
 
     compiler = D3DCompiler()
+    original_layouts = [tuple(parse(blob).chunks) for blob in originals]
     bundle, passes = _pack(compiler, shaders, compiled_bytecodes, original_layouts)
     payload = serialize_payload(manifest, bundle)
     cache_version = manifest["summary"].get("shader_cache_version", 1)
@@ -440,10 +448,16 @@ def build_cache(
         differences = cache.differences(manifest, cache_version)
         if differences:
             raise ToolchainError(f"rebuilt cache metadata differs in {', '.join(differences)}")
-        for shader, supplied, record in zip(shaders, compiled_bytecodes, completed_records, strict=True):
+        for shader, original, supplied, record in zip(
+            shaders, originals, compiled_bytecodes, completed_records, strict=True
+        ):
             packed = cache.shader(shader)
             record.update(verify_packing(record["selector"], supplied, packed))
             record["packed_matches_original"] = record["packed_dxbc_sha256"] == shader["dxbc_sha256"]
+            if byte_exact and (packed != original or not record["packed_matches_original"]):
+                raise ToolchainError(
+                    f"{record['selector']}: --byte-exact found different DXBC after cache packing"
+                )
         temporary.replace(output)
     finally:
         if temporary.exists():
@@ -468,6 +482,10 @@ def build_cache(
         "jobs": worker_count,
         "output_sha256": hashlib.sha256(cache_data).hexdigest(),
     }
+    if byte_exact:
+        summary["byte_exact"] = True
+        summary["fxc_dxbc_exact_count"] = sum(r["dxbc_exact"] for r in completed_records)
+        summary["fxc_program_exact_count"] = sum(r["program_exact"] for r in completed_records)
     if order_check:
         from .proof.batch import summarize_restored
 

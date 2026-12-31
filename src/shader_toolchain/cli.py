@@ -199,6 +199,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="compile every shader and reject any raw FXC output requiring operand swaps",
     )
     build_parser.add_argument(
+        "--byte-exact", action="store_true",
+        help="compile every shader and require identical FXC program bytes and identical DXBC after packing",
+    )
+    build_parser.add_argument(
         "--restore-order", action="store_true",
         help="compile every shader and require an ordered proof after optional operand swaps",
     )
@@ -436,6 +440,7 @@ def main() -> int:
                 args.output,
                 recompile_all=args.recompile_all or args.strict,
                 restore_order=args.restore_order, ordered_only=args.ordered_only,
+                byte_exact=args.byte_exact,
                 allow_dxbc_fallback=args.allow_dxbc_fallback,
                 allow_interface_changes=args.allow_interface_changes,
                 library=args.library,

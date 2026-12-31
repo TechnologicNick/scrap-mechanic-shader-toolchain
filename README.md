@@ -198,9 +198,20 @@ extra assumptions. Read the [validation guide](docs/TRANSLATION-VALIDATION.md)
 before interpreting the results as claims about a particular driver. GPU
 testing remains a separate check.
 
-Use `--ordered-only` to enforce the current result on fresh compiler output.
-The build checks every shader, and the export checks the selected standalone
-and shared sources. Both refuse to publish if an ordered comparison fails.
+To require byte identity, build with `--byte-exact`. This compiles every
+shader, compares the raw FXC program bytes, then extracts the rebuilt cache
+and compares every complete DXBC file to the corresponding original. A
+difference stops publication. The check forbids fallback, ABI exceptions
+and operand restoration. The outer SBC compression can still differ.
+
+```powershell
+uv run sm-shaders build output build\exact.sbc --shared output\semantic --byte-exact -j 8
+```
+
+The build report counts exact raw programs, exact raw containers and exact
+packed containers separately. Cache packing can change chunk order and add
+empty signatures. Use `--ordered-only` when an ordered SSA proof is also
+acceptable for programs with different instructions.
 
 ```powershell
 uv run sm-shaders build output build\checked.sbc --ordered-only -j 8
