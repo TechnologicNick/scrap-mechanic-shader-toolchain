@@ -205,6 +205,7 @@ def summarize(rows: list[dict]) -> dict:
         "variants": len(rows),
         "by_module": dict(by_module),
         "statuses": statuses,
+        "layouts": Counter(r["layout"]["kind"] for r in rows if "layout" in r),
         "assumptions": assumptions,
         "symmetry_instances": instances,
         "obligations": sum(r.get("obligations", 0) for r in rows),

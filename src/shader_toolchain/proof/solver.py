@@ -13,6 +13,7 @@ from ..reflect import ShaderReflector
 from . import crosscheck
 from .control import execute
 from .diagnostic import diagnose
+from .layout import classify_layout
 from .premises import check_premises
 from .relation import Problem, relate
 from .smt import BITFIELDS, Encoding, Query
@@ -267,6 +268,9 @@ def verify_bytecodes(
                 record["reason"] = "Independent check failed: " + second.get(
                     "reason", second.get("solver_result", "incomplete cvc5 proof")
                 )
+        if record["status"] == "proved" and record["changed_chunks"] == [a.program_tag]:
+            if layout := classify_layout(a, b, left, right):
+                record["layout"] = layout
         return evidence
     except Unsupported as error:
         return Evidence({**record, "status": "unsupported", "reason": str(error)})

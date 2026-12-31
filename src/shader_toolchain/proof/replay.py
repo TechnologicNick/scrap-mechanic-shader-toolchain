@@ -212,9 +212,16 @@ def replay(
                 # The path from HLSL to the second binary must be reproducible.
                 # Derive the plan afresh. Never apply instructions from a bundle.
                 new, old = actual["restored"], saved["restored"]
-                if any(new.get(k) != old.get(k) for k in (old.keys() | new.keys()) - variable):
+                fields = (old.keys() | new.keys()) - variable
+                if "layout" not in old:
+                    fields.discard("layout")
+                if any(new.get(k) != old.get(k) for k in fields):
                     raise ToolchainError(f"{saved['selector']}: restored proof or operand plan differs")
                 variable.add("restored")
+            # The instruction-level explanation is additional evidence. Old
+            # bundles predate it. Reproduce every layout claim that is present.
+            if "layout" not in saved:
+                variable.add("layout")
             # Earlier snapshots have no per-operation counts. They still
             # require a matching SMT hash and a fresh audit of every premise.
             if "symmetry_instances" not in saved:

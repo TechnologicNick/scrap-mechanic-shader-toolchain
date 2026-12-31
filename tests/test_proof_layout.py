@@ -1,0 +1,101 @@
+"""Small token programs that isolate register allocation and MOV scheduling."""
+
+import struct
+
+import pytest
+
+from shader_toolchain.dxbc import Container
+from shader_toolchain.proof.layout import classify_layout
+from shader_toolchain.proof.tokens import decode
+
+
+def op(code, *words):
+    return [code | ((1 + len(words)) << 24), *words]
+
+
+def program(*instructions):
+    body = op(104, 2) + sum(instructions, []) + op(62)
+    return struct.pack(f"<{len(body) + 2}I", 0x50, len(body) + 2, *body)
+
+
+def classify(a, b):
+    left, right = (Container({"SHEX": code}, "SHEX", {}) for code in (a, b))
+    return classify_layout(left, right, decode(left), decode(right))
+
+
+def dest(lane):
+    return 0x100002 | (0x10 << lane)
+
+
+def src(lane):
+    return 0x10000A | (lane << 4)
+
+
+INPUT, OUTPUT = 0x10100A, 0x102012
+
+
+def branch(lane, *, other=None, read=None):
+    return program(
+        op(31 | 0x40000, INPUT, 0),  # if_nz v0.x
+        op(54, dest(lane), 0, INPUT | 0x10, 0),
+        op(18),  # else
+        op(54, dest(lane if other is None else other), 0, INPUT | 0x20, 0),
+        op(21),  # endif
+        op(54, OUTPUT, 0, src(lane if read is None else read), 0),
+    )
+
+
+def loop(lane, *, update=None, value=1, condition=0):
+    return program(
+        op(54, dest(lane), 0, INPUT, 0),
+        op(48),  # loop
+        op(3 | 0x40000, INPUT | (condition << 4), 0),  # breakc_nz
+        op(30, dest(lane if update is None else update), 0, src(lane), 0, 0x4001, value),
+        op(22),  # endloop
+        op(54, OUTPUT, 0, src(lane), 0),
+    )
+
+
+def sample(swizzle, *, read=2, resource=1, modifier=0):
+    # The return-channel selection lives on t1. Both programs write r0.xyzw.
+    return program(
+        op(74, 0x1000F2, 0, INPUT, 0, 0x107006 | (swizzle << 4), resource,
+           0x106000, 3, 0x4001, 0),
+        op(54 | modifier, OUTPUT, 0, src(read), 0),
+    )
+
+
+def slide(first, *, overwrite=False, consume=False, touch_output=False):
+    # Move o0.x = r0.z across a scalar multiply in a different component.
+    write = op(54, OUTPUT, 0, src(2), 0)
+    target = OUTPUT if touch_output else dest(2 if overwrite else 1)
+    mul = op(56, target, 0, 0x10200A if consume else INPUT, 0, 0x4001, 0x40000000)
+    return program(op(54, dest(2), 0, INPUT, 0), *([write, mul] if first else [mul, write]))
+
+
+LANES = {"kind": "temporary-lanes", "registers": ["r0"]}
+MOV = {"kind": "move", "original": 9, "rebuilt": 16, "crossed": 1}
+
+
+def cases():
+    yield branch(0), branch(1), {**LANES, "instructions": 3}
+    yield branch(0), branch(1, other=0), None
+    yield branch(0), branch(1, read=2), None
+    yield loop(0), loop(3), {**LANES, "instructions": 3}
+    # The first visit works. Only propagation along the backedge exposes the bug.
+    yield loop(0), loop(3, update=1), None
+    yield loop(0), loop(3, value=2), None
+    yield loop(0), loop(3, condition=1), None
+    yield sample(0xe4), sample(0xb4, read=3), {**LANES, "instructions": 2}
+    yield sample(0xe4), sample(0xb4), None
+    yield sample(0xe4), sample(0xb4, read=3, resource=2), None
+    yield sample(0xe4), sample(0xb4, read=3, modifier=0x2000), None
+    yield slide(True), slide(False), MOV
+    yield slide(False), slide(True), {**MOV, "original": 16, "rebuilt": 9}
+    for hazard in ("overwrite", "consume", "touch_output"):
+        yield slide(True, **{hazard: True}), slide(False, **{hazard: True}), None
+
+
+@pytest.mark.parametrize(("a", "b", "expected"), list(cases()), ids=lambda x: "" if isinstance(x, bytes) else None)
+def test_layout(a, b, expected):
+    assert classify(a, b) == expected
