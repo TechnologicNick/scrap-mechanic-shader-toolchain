@@ -121,6 +121,38 @@ Start-Process .\build\library\index.html
    reads compressed local files on demand. A current browser supporting
    `DecompressionStream` works directly from disk.
 
+### Understand register changes
+
+Open **Proof summary → Code changes** or `#summary/layout`. Each row
+counts raw FXC programs that differ from the original and have an ordered
+SSA proof. The counts split those proofs into disjoint groups.
+
+* **Temporary lanes** shows where FXC used a different component of the
+  same register. Try `#03E1ED1BD34697B5/diff/layout` and follow the texture
+  sample through the alpha test. The annotation under each instruction
+  pairs changed reads and writes in order. A register can hold different
+  values later in the shader. The pairing applies at that instruction.
+* **Independent move** identifies one identical `mov` that crossed
+  independent instructions. At `#150263A38D6A98F1/diff/layout`, FXC
+  writes `o6.z` six instructions later. Neither the source nor destination
+  is overwritten in between, and nothing reads the destination early.
+* **Other proofs** opens the ordinary diff for changes outside these
+  patterns. The SSA trace still shows how each output was computed.
+
+In the first two views **Evidence → Register changes** downloads the
+program offsets, register pairs and binary hashes. A link ending in
+`/diff/layout/rebuilt/118` reopens a specific instruction.
+
+The [exporter](../src/shader_toolchain/proof/layout.py) checks temporary
+components forward, starting with no initialized pairs. At each instruction
+it checks the reads, drops pairs overwritten on either side, and adds the
+new pairs. It intersects incoming pairs at joins and loop headers. The
+[offline reader](../src/shader_toolchain/reader/layout.js) works backward
+from each use through every reachable predecessor. Both require the same
+operations, operand modifiers, bindings and externally visible components.
+The approach draws on [Rideau and Leroy's register allocation validator](https://xavierleroy.org/publi/validation-regalloc.pdf).
+These checks explain an existing proof. They cannot change its verdict.
+
 ### Find bindings by name
 
 Open `#02B6320EEE89A166/diff/restored/packed/names` or choose **Named

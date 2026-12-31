@@ -112,6 +112,57 @@ function displayRows(left, right, mode, chunk) {
   return aligned;
 }
 
+// Allocate a row to each physical instruction, including repeated identical
+// instructions. The checker already established the alignment from tokens.
+function registerRows(a, b, detail) {
+  const {summary, edits} = detail;
+  const left = instructionRows(a, "asm"), right = instructionRows(b, "asm");
+  if (summary.kind === "move") {
+    const from = left.findIndex(row => row.offset === summary.original);
+    const to = right.findIndex(row => row.offset === summary.rebuilt);
+    const {writes} = edits[0];
+    function annotate(line, other) {
+      line.annotation = "Write " + writes.join(", ") + " here  ·  Same copy at DWORD " + other.offset;
+    }
+    annotate(left[from], right[to]);
+    annotate(right[to], left[from]);
+    // Pad the side without the MOV at each endpoint. Between the two
+    // endpoints the relative order and bytes of all instructions agree.
+    right.splice(from + Number(from > to), 0, undefined);
+    left.splice(to + Number(to > from), 0, undefined);
+  } else {
+    const changes = new Map(edits.map(edit => [edit.original, edit]));
+    for (const [i, row] of left.entries()) {
+      const edit = changes.get(row.offset);
+      if (!edit) continue;
+      [row, right[i]].forEach((line, side) => {
+        const lanes = pairs => pairs.map(pair => pair[side]).join(", ");
+        line.annotation = [edit.reads.length && "Read " + lanes(edit.reads),
+          edit.writes.length && "Write " + lanes(edit.writes)].filter(Boolean).join("  ·  ");
+      });
+    }
+  }
+  return left.map((row, i) => [row, right[i]]);
+}
+
+function registerSummary({summary, edits}) {
+  if (summary.kind === "move") {
+    const {original, rebuilt, crossed} = summary;
+    return "FXC writes " + edits[0].writes.join(", ") + " " + crossed +
+      (crossed === 1 ? " instruction" : " instructions") + (original < rebuilt ? " later" : " earlier") +
+      " · No dependency changed";
+  }
+  return "Only temporary components differ · " + summary.registers.join(", ") + " · " +
+    summary.instructions + (summary.instructions === 1 ? " instruction" : " instructions");
+}
+
+function registerDetail(data) {
+  const {original, rebuilt, record} = data;
+  if (!record.layout) return null;
+  const a = checkContainer(original.bytes), b = checkContainer(rebuilt.bytes);
+  return checkShaderLayout(a, b, readShaderPair(a, b, record, true), record.layout);
+}
+
 function changes(rows) {
   const starts = [];
   let previous = false;
@@ -151,7 +202,7 @@ function markedPair(left, right, format = escapeCode) {
 function diffRow(pair, i, mode) {
   const [a, b] = pair;
   const changed = a?.key !== b?.key;
-  const highlightAsm = mode === "asm" || mode === "hex" || mode === "names";
+  const highlightAsm = mode === "asm" || mode === "hex" || mode === "names" || mode === "layout";
   const format = mode === "ssa" ? expressionHTML : escapeCode;
   const marked = changed && a && b ? markedPair(a.text, b.text, format) : null;
   const cells = pair.map((line, side) => {
@@ -164,7 +215,8 @@ function diffRow(pair, i, mode) {
     if (line.offset !== undefined && diffData) {
       const key = (side ? "rebuilt/" : "original/") + line.offset;
       const label = key.replace("/", " DWORD ");
-      number = '<a class="word" href="#' + current.id + diffBase() + '/' + key + '" data-word="' + key
+      const path = mode === "layout" ? diffPath() : diffBase();
+      number = '<a class="word" href="#' + current.id + path + '/' + key + '" data-word="' + key
         + '" tabindex="-1" title="Link to ' + label + '">' + number + '</a>';
       if (diffGraph?.sites.has(key)) {
         const name = /^[vp]\d+$/.test(line.name) ? ' data-name="' + line.name + '"' : "";
@@ -207,9 +259,9 @@ function diffHTML(rows, mode, fold) {
   return html.join("");
 }
 
-let rawDiff, diffData, diffLines, starts, focusIndex, diffGraph;
+let rawDiff, diffData, diffLines, starts, focusIndex, diffGraph, diffLayout;
 let restoredView = false;
-let foldExpressions = true, foldListings = false;
+let foldExpressions = true, foldListings = false, foldLayout = true;
 const loadingDiffs = new Set();
 
 function diffError(message) {
@@ -239,6 +291,7 @@ function switchBackend(useOrder, packed = false) {
 function requestDiff(row) {
   setSearch(false);
   $("sourcePeek").hidden = true;
+  $("layoutNotice").hidden = true;
   $("diffBar").hidden = $("diffHead").hidden = $("verdict").hidden = $("ssaNotice").hidden = true;
   $("diffCode").textContent = "Loading DXBC comparison…";
   $("status").textContent = "Checking the saved export";
@@ -288,6 +341,12 @@ function showDiff() {
   $("backend").value = outputMode(restoredView, packedView);
   diffData = restoredView ? restoredSnapshot(rawDiff) : rawDiff;
   const {record, rebuilt} = diffData;
+  diffLayout = null;
+  try {
+    diffLayout = registerDetail(diffData);
+  } catch (error) {
+    return diffError("Cannot verify the register changes. " + error.message);
+  }
   diffGraph = diffData.query ? traceGraph(diffData.query) : null;
   const state = activeValidation(current);
   const status = verdicts[state];
@@ -319,7 +378,9 @@ function showDiff() {
   if (mode) $("diffMode").value = mode;
   if (!packedView && $("diffMode").value === "packing") $("diffMode").value = "container";
   $("ssaMode").disabled = !diffGraph?.sites.size;
-  if ($("ssaMode").disabled && $("diffMode").value === "ssa") {
+  $("layoutMode").hidden = !diffLayout;
+  if (($("ssaMode").disabled && $("diffMode").value === "ssa") ||
+      (!diffLayout && $("diffMode").value === "layout")) {
     $("diffMode").value = "asm";
     if (!word) history.replaceState(null, "", "#" + current.id + diffPath());
   }
@@ -344,6 +405,7 @@ function showDiff() {
 function renderDiff(keepFocus = false) {
   const mode = $("diffMode").value;
   const ssa = mode === "ssa";
+  const layout = mode === "layout";
   const packing = mode === "packing", bytes = packing || mode === "container";
   const before = packing ? diffData.rebuilt : diffData.original;
   const after = packedView ? packedCode : diffData.rebuilt;
@@ -360,7 +422,13 @@ function renderDiff(keepFocus = false) {
     if (tags.has(old)) chunk.value = old;
   }
   $("ssaNotice").hidden = !ssa;
-  $("context").ariaPressed = String(ssa ? foldExpressions : foldListings);
+  $("context").ariaPressed = String(ssa ? foldExpressions : layout ? foldLayout : foldListings);
+  $("layoutNotice").hidden = !diffLayout || !(layout || mode === "asm" || mode === "names");
+  $("layoutText").textContent = diffLayout ? registerSummary(diffLayout) : "";
+  if (!$("layoutNotice").hidden) {
+    $("layoutToggle").textContent = layout ? "Instructions" :
+      diffLayout.summary.kind === "move" ? "Inspect move" : "Compare lanes";
+  }
   if (ssa) {
     diffLines = diffGraph.pairs ??= expressionRows(diffGraph, diffData);
     if (!diffGraph.locations) {
@@ -370,6 +438,8 @@ function renderDiff(keepFocus = false) {
         if (!diffGraph.locations.has(id)) diffGraph.locations.set(id, i);
       });
     }
+  } else if (layout) {
+    diffLines = registerRows(before, after, diffLayout);
   } else {
     diffLines = displayRows(before, after, bytes ? "container" : mode, chunk.value);
   }
@@ -405,6 +475,7 @@ function renderDiff(keepFocus = false) {
   code.scrollTo(0, 0);
   if (!$("sourcePeek").hidden) displayLocation(null);
   if (focusIndex >= 0) gotoChange(0);
+  else if (layout) gotoChange(1);
   if (!$("diffSearch").hidden) refreshMatches();
 }
 
@@ -508,13 +579,14 @@ function jumpToExpression(id, remember = true) {
 
 function jumpToWord(side, offset, remember = true) {
   $("evidence").close();
-  if (!["asm", "names", "hex", "words"].includes($("diffMode").value)) {
+  if (!["asm", "names", "hex", "words", "layout"].includes($("diffMode").value)) {
     $("diffMode").value = "asm";
     renderDiff();
   }
   const position = diffLines.findIndex(pair => pair[side === "original" ? 0 : 1]?.offset === offset);
   if (position < 0) return;
-  const hash = "#" + current.id + diffBase() + "/" + side + "/" + offset;
+  const path = $("diffMode").value === "layout" ? diffPath() : diffBase();
+  const hash = "#" + current.id + path + "/" + side + "/" + offset;
   if (remember && location.hash !== hash) {
     history.pushState(null, "", hash);
   }
@@ -735,8 +807,23 @@ function showEvidence() {
     add("p", "The runtime interface changed. " + r.abi_differences.join(", "));
   } else if (r.reason) add("pre", r.reason);
   if (r.changed_chunks?.length) add("p", "Changed chunks · " + r.changed_chunks.join(", "));
+  if (diffLayout) {
+    add("h3", registerSummary(diffLayout));
+    add("p", diffLayout.summary.kind === "move" ?
+      "The same MOV crossed independent instructions. None reads or writes its destination or overwrites its source." :
+      "The instructions use the same operations in the same order. For each read, the offline checker traced " +
+      "the paired components to their writes on every path, including loop iterations.");
+    const inspect = add("button", "Inspect register changes ↗");
+    inspect.className = "inspect";
+    inspect.onclick = () => {
+      $("evidence").close();
+      $("diffMode").value = "layout";
+      $("diffMode").onchange();
+    };
+  }
   if (query) {
     add("h3", r.solver + " · " + r.logic + " · " + r.solver_result.toUpperCase());
+    if (r.exact_bitfields) add("p", "This proof expands bit field operations into exact 32-bit shifts and masks.");
     if (r.cross_check?.checked) {
       const second = r.cross_check;
       add("p", second.solver + " independently proved the same query unsatisfiable and checked " +
@@ -840,6 +927,10 @@ function showEvidence() {
   if (query) downloadFile("SMT-LIB", prefix + "query.smt2", query);
   if (diffData.witness) downloadFile("Witness", "witness.smt2", diffData.witness);
   downloadFile("Result", prefix + "result.json", JSON.stringify(r, null, 2) + "\n");
+  if (diffLayout) downloadFile("Register changes", prefix + "layout.json", JSON.stringify({
+    original_sha256: r.original_sha256, rebuilt_sha256: r.rebuilt_sha256,
+    offsets: "program DWORDs", ...diffLayout,
+  }, null, 2) + "\n");
   downloadFile("FXC input", "input.hlsl", input);
   if (rebuilt && fxLocations.size) {
     downloadFile("FXC lines", prefix + "lines.json", JSON.stringify({
@@ -885,6 +976,7 @@ function initDiff() {
   $("next").onclick = () => gotoChange(1);
   $("context").onclick = () => {
     if ($("diffMode").value === "ssa") foldExpressions = !foldExpressions;
+    else if ($("diffMode").value === "layout") foldLayout = !foldLayout;
     else foldListings = !foldListings;
     renderDiff(true);
   };
@@ -895,6 +987,10 @@ function initDiff() {
   $("diffMode").onchange = () => {
     history.replaceState(null, "", "#" + current.id + diffPath());
     renderDiff();
+  };
+  $("layoutToggle").onclick = () => {
+    $("diffMode").value = $("diffMode").value === "layout" ? "asm" : "layout";
+    $("diffMode").onchange();
   };
   $("chunk").onchange = () => renderDiff();
   $("findDiff").onclick = () => setSearch($("diffSearch").hidden);

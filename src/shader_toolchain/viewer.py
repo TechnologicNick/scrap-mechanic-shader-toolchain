@@ -335,6 +335,7 @@ def _publish(corpus: Path, root: Path, originals: dict, groups: dict, results, l
                 "signature": module.signature(row["stage"], abi),
                 "column": column,
                 "validation": proof["status"],
+                **({"layout": proof["layout"]["kind"]} if "layout" in proof else {}),
                 **({"packed": {
                     side: entry["record"]["packed_matches_original"] for side, entry in packing.items()
                 }} if packing else {}),

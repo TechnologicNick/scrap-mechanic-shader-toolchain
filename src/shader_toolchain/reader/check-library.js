@@ -169,6 +169,7 @@ async function* snapshots(target, shared, summary) {
       if (!k.endsWith("sha256")) assert.deepEqual(row[k], v, "Changed catalog field " + k);
     }
     assert.equal(row.validation, record.status, "Different displayed result");
+    assert.equal(row.layout, record.layout?.kind, "Different program change category");
     assert.deepEqual(row.assumptions, record.assumptions, "Different displayed assumptions");
     assert.equal(row.restored?.status, record.restored?.status, "Different displayed ordered result");
     for (const key of ["fxc", "restored"]) {

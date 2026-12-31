@@ -113,6 +113,7 @@
         <select id="diffMode" aria-label="DXBC representation">
           <option value="asm">Instructions</option>
           <option value="names">Named operands</option>
+          <option value="layout" id="layoutMode" hidden>Register changes</option>
           <option value="ssa" id="ssaMode">SSA expressions</option>
           <option value="hex">Hex literals</option>
           <option value="words">Token words</option>
@@ -149,6 +150,10 @@
         Live definitions paired by expression under the listed assumptions. Swaps keep their original order.
         Unpaired values can still produce equal outputs. Select a DWORD to see the instruction.
       </div>
+      <div id="layoutNotice" hidden>
+        <span id="layoutText"></span>
+        <button id="layoutToggle">Compare registers</button>
+      </div>
       <div id="diffHead" hidden><div id="before"></div><div id="after"></div></div>
       <div id="diffCode" tabindex="0" role="region" aria-label="Bytecode differences"></div>
       <section id="sourcePeek" aria-label="FXC source location" hidden>
@@ -176,6 +181,7 @@
     <div class="summaryFilters">
       <select id="summaryMode" aria-label="Summary view">
         <option value="modules">Module totals</option>
+        <option value="layout" hidden>Code changes</option>
         <option value="restored" hidden>Restored order</option>
         <option value="packed" hidden>Packed FXC</option>
         <option value="packed-restored" hidden>Packed ordered</option>
@@ -200,6 +206,8 @@
     <div class="summaryFoot">
       <span id="moduleHint">Select a count to open those variants in DXBC diff.
         These results describe plain FXC output. Conditional proofs require the listed arithmetic rules.</span>
+      <span id="layoutHint" hidden>These FXC programs differ from the original and have ordered SSA proofs.
+        Select a count to inspect temporary registers, a rescheduled copy or another change.</span>
       <span id="orderHint" hidden>The optional compiler pass changes operand order on conditional shaders.
         The counts include unchanged FXC results. Each changed binary has its own proof without swap assumptions.</span>
       <span id="packingHint" hidden>These results compare the shader extracted from the rebuilt cache to the original.

@@ -474,16 +474,17 @@ function hashState() {
     row: shaders.get(source[1].toUpperCase()), tab: DIFF, mode: "asm",
     source: {file: Number(source[2]), line: Number(source[3])},
   };
-  const view = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(names|ssa|hex|words|container|packing|reflection)(?:\/(e\d+))?$/i);
+  const view = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(names|layout|ssa|hex|words|container|packing|reflection)(?:\/(e\d+))?$/i);
   if (view) return {
     row: shaders.get(view[1].toUpperCase()), tab: DIFF,
     mode: view[2].toLowerCase(), expression: view[3]?.toLowerCase(),
   };
-  const word = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(original|rebuilt)\/(\d+)$/i);
+  const word = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})\/diff\/(layout\/)?(original|rebuilt)\/(\d+)$/i);
   if (word) {
     return {
       row: shaders.get(word[1].toUpperCase()), tab: DIFF,
-      word: {side: word[2].toLowerCase(), offset: Number(word[3])},
+      mode: word[2] ? "layout" : undefined,
+      word: {side: word[3].toLowerCase(), offset: Number(word[4])},
     };
   }
   const match = hash.match(/^#(?:SM_SHADER_)?([0-9a-f]{16})(?:\/(shared|diff))?(?:\/(\d+))?(?:\/L(\d+))?$/i);
@@ -549,6 +550,7 @@ function navigate(row, file = 0, line = 0, restore = false) {
 function loadShaderCatalog(catalog) {
   variants = catalog;
   orderAvailable = catalog.some(row => row.restored || row.packed?.restored !== undefined);
+  $("summaryMode").querySelector('[value="layout"]').hidden = !catalog.some(row => row.layout);
   $("orderOffline").hidden = !orderAvailable;
   for (const [ordered, packed] of [[true, false], [false, true], [true, true]]) {
     const option = '[value="' + outputMode(ordered, packed) + '"]';
@@ -563,6 +565,7 @@ function loadShaderCatalog(catalog) {
     row.transfers = row.flags.filter(s => s.startsWith("transfer_"));
     row.search = [row.source_name, row.selector, row.entry_point, row.group, title(row), detail(row),
       row.stage, stages[row.stage], "0x" + row.id, "#" + row.bundle_index, row.validation,
+      changeFilter(changeCategory(row)),
       ...row.assumptions, ...row.defines].join(" ").toLowerCase();
     shaders.set(row.id, row);
   }

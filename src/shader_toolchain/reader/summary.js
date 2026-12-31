@@ -150,6 +150,14 @@ function summaryScope(rows, filter, stage, swaps) {
     (exact ? row.source_name.toLowerCase() === filter : swaps || row.source_name.toLowerCase().includes(filter)));
 }
 
+function changeCategory(row) {
+  return row.validation === "proved" ? row.layout || "other-proof" : "";
+}
+
+function changeFilter(key) {
+  return key === "move" ? "independent-move" : key;
+}
+
 function initSummary() {
   const dialog = $("proofSummary"), table = $("summaryTable");
   const law = $("summaryLaw"), selectedStage = $("summaryStage"), query = $("summaryQuery");
@@ -160,8 +168,10 @@ function initSummary() {
   const names = {
     name: "Module", total: "Variants", "dxbc-exact": "Identical DXBC",
     "program-exact": "Same program", proved: "Proved in model", conditional: "Conditional",
+    "temporary-lanes": "Temporary lanes", move: "Independent move", "other-proof": "Other proofs",
   };
-  const short = {"dxbc-exact": "Identical", "program-exact": "Same code", proved: "Proved"};
+  const short = {"dxbc-exact": "Identical", "program-exact": "Same code", proved: "Proved",
+    "temporary-lanes": "Lanes", move: "Move", "other-proof": "Other"};
   const count = n => n.toLocaleString("en-US");
   let sort = "total", ascending = false;
   let shaderTitle;
@@ -171,13 +181,15 @@ function initSummary() {
     clearFilters();
     restoredView = mode.value.endsWith("restored");
     packedView = mode.value.startsWith("packed");
+    const layout = mode.value === "layout";
     if (packedView) $("diffMode").value = "container";
-    else if ($("diffMode").value === "packing") $("diffMode").value = "asm";
+    else if (layout) $("diffMode").value = result && result !== "other-proof" ? "layout" : "asm";
+    else if (["packing", "layout"].includes($("diffMode").value)) $("diffMode").value = "asm";
     $("module").value = name;
     stage = selectedStage.value;
-    $("query").value = restoredView ? "" : law.value;
+    $("query").value = layout ? changeFilter(result) : restoredView ? "" : law.value;
     searchResults();
-    $("validation").value = result;
+    $("validation").value = layout ? "proved" : result;
     searchResults();
     dialog.close();
     if (results.length) navigate(results[0], DIFF);
@@ -187,7 +199,9 @@ function initSummary() {
     const swaps = mode.value === "swaps", glass = mode.value === "glass";
     const probes = mode.value === "devices" || glass;
     const ordered = mode.value.endsWith("restored"), packed = mode.value.startsWith("packed");
-    $("moduleHint").hidden = swaps || probes || ordered || packed;
+    const layout = mode.value === "layout";
+    $("moduleHint").hidden = swaps || probes || ordered || packed || layout;
+    $("layoutHint").hidden = !layout;
     $("orderHint").hidden = !ordered || packed;
     $("packingHint").hidden = !packed;
     $("swapHint").hidden = !swaps;
@@ -195,7 +209,7 @@ function initSummary() {
     $("probeHint").hidden = mode.value !== "devices";
     $("glassHint").hidden = !glass;
     table.hidden = query.hidden = selectedStage.hidden = probes;
-    law.hidden = probes || ordered;
+    law.hidden = probes || ordered || layout;
     $("summaryLink").hidden = probes;
     $("proofReport").hidden = $("offlineInfo").hidden = probes;
     if (glass) {
@@ -214,6 +228,7 @@ function initSummary() {
       return;
     }
     $("summaryTitle").textContent = swaps ? "Operand swaps by source line"
+      : layout ? "Program differences with ordered proofs"
       : packed ? (ordered ? "Packed ordered shaders" : "Packed FXC shaders")
       : ordered ? "Validation after restoring operand order" : "Validation by module";
     query.placeholder = swaps ? "Find module or HLSL" : "Find module";
@@ -229,14 +244,20 @@ function initSummary() {
       if (!law.value) law.value = "";
     }
     if (swaps) return swapTable(table, scope, law.value, filter, count);
-    const rows = scope.filter(row => ordered || !law.value || row.assumptions.includes(law.value)).map(row => {
+    const rows = scope.filter(row => layout ? changeCategory(row)
+      : ordered || !law.value || row.assumptions.includes(law.value)).map(row => {
       const result = ordered && row.restored || row;
-      return {...row, validation: activeValidation(row, ordered, packed),
+      return {...row, validation: layout ? changeCategory(row) : activeValidation(row, ordered, packed),
         obligations: result.obligations, crossChecked: result.crossChecked};
     });
     const totals = counts(rows, "validation");
+    const keys = layout ? ["temporary-lanes", "move", "other-proof"] : Object.keys(verdicts);
+    const columns = ["name", "total", ...keys.filter(key => totals.has(key))];
+    if (!columns.includes(sort)) {
+      sort = "total";
+      ascending = false;
+    }
     const groups = summaryRows(rows, sort, ascending);
-    const columns = ["name", "total", ...Object.keys(verdicts).filter(key => totals.has(key))];
     table.style.setProperty("--columns", Math.max(2, columns.length - 2));
     table.classList.toggle("compact", columns.length <= 6);
     const stats = [count(groups.length) + (groups.length === 1 ? " module" : " modules"),
@@ -249,7 +270,7 @@ function initSummary() {
         count(changes.reduce((n, r) => n + r.splits, 0)) + " vector splits");
     }
     if (rows.some(row => row.obligations)) {
-      const proven = rows.filter(row => ["proved", "conditional"].includes(row.validation));
+      const proven = layout ? rows : rows.filter(row => ["proved", "conditional"].includes(row.validation));
       const total = field => count(proven.reduce((n, row) => n + row[field], 0));
       stats.push(total("obligations") + " obligations proved", total("loops") + " loops");
       const checked = proven.filter(r => r.crossChecked).length;

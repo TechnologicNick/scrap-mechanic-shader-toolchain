@@ -496,6 +496,37 @@ assert.equal(outputMode(true, true), "packed-restored");
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
+def test_register_diff_preserves_each_instruction_even_with_repeated_writes():
+    reader = Path(__file__).parents[1] / "src/shader_toolchain/reader"
+    script = (reader / "diff.js").read_text(encoding="utf-8") + r"""
+const assert = require("node:assert/strict");
+function side(words) {
+  const bytes = new Uint8Array(new Uint32Array([0,...words]).buffer);
+  return {bytes, offsets:[0,1,2,3,4], listing:[], program:"SHEX", chunks:{SHEX:[0,bytes.length]}};
+}
+const a = side([54,56,56,54]), b = side([56,56,54,54]);
+for (const [left, right, original, rebuilt] of [[a,b,1,3],[b,a,3,1]]) {
+  const detail = {summary:{kind:"move",original,rebuilt,crossed:2}, edits:[{writes:["o6.z"]}]};
+  const rows = registerRows(left, right, detail);
+  assert.deepEqual(changes(rows), [1,4]);
+  assert.match(registerSummary(detail), original === 1 ? /2 instructions later/ : /2 instructions earlier/);
+  for (const [i, stream] of [left,right].entries()) {
+    const column = rows.map(pair => pair[i]).filter(Boolean);
+    assert.deepEqual(column.map(row => row.offset), stream.offsets);
+    assert.deepEqual(column.filter(row => row.annotation).map(row => row.offset), [i ? rebuilt : original]);
+    assert.equal(column.at(-1).annotation, "");
+  }
+}
+const edit = {original:2, rebuilt:2, reads:[["r0.x","r0.y"]], writes:[["r1.z","r1.w"]]};
+const rows = registerRows(a, side([54,57,56,54]), {summary:{kind:"temporary-lanes"},edits:[edit]});
+assert.deepEqual(changes(rows), [2]);
+assert.deepEqual(rows[2].map(row => row.annotation), ["Read r0.x  ·  Write r1.z", "Read r0.y  ·  Write r1.w"]);
+assert.deepEqual(searchRows(rows, "r1.w", "both"), [{index:2,cells:[1]}]);
+"""
+    subprocess.run(["node", "-"], input=script, check=True, encoding="utf-8")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for the offline UI helpers")
 def test_proof_summary_keeps_module_counts_disjoint_and_sorts_missing_results_as_zero():
     reader = Path(__file__).parents[1] / "src/shader_toolchain/reader"
     script = (reader / "summary.js").read_text(encoding="utf-8") + r"""
@@ -512,6 +543,12 @@ assert.deepEqual(result[0], {name:"main_part", total:2, proved:1, conditional:1}
 assert.equal(summaryRows(rows, "compile-error", false)[0].name, "post");
 assert.equal(summaryRows(rows, "conditional", true)[0].name, "post");
 assert.deepEqual(summaryRows([], "name", false), []);
+assert.equal(changeCategory(rows[0]), "other-proof");
+assert.equal(changeCategory(rows[1]), "");
+assert.equal(changeCategory({validation:"dxbc-exact"}), "");
+assert.equal(changeCategory({validation:"proved",layout:"temporary-lanes"}), "temporary-lanes");
+assert.equal(changeFilter(changeCategory({validation:"proved",layout:"move"})), "independent-move");
+assert.equal(summaryHash("layout", "main_part", "", ""), "#summary/layout?q=main_part");
 assert.equal(summaryScope(rows, "main_part", "", false).length, 2);
 assert.equal(summaryScope(rows, "main_part", "", true).length, 2);
 assert.equal(summaryScope(rows, "main_pa", "", false).length, 3);

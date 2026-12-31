@@ -86,7 +86,9 @@ em.compute { color: #ccaff7; background: #352c46 }
 .validation { grid-column: 2 / -1; font-size: 11px }
 [data-result] { color: #ff998e }
 [data-result=dxbc-exact], [data-result=program-exact] { color: var(--green) }
-[data-result=proved] { color: var(--blue) }
+[data-result=proved], [data-result=temporary-lanes] { color: var(--blue) }
+[data-result=move] { color: var(--green) }
+[data-result=other-proof] { color: var(--soft) }
 [data-result=conditional] { color: var(--gold) }
 .more, .empty { color: var(--soft); width: 100%; padding: 16px; font-size: 13px; line-height: 1.6 }
 header { background: #15191f; border-bottom: 1px solid var(--edge) }
@@ -199,10 +201,16 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #searchSide { width: auto; height: 28px; padding: 0 4px }
 #hits { font-variant-numeric: tabular-nums; color: var(--soft); text-align: center }
 #diffSearch button { border: 1px solid #3b4655; padding: 2px 6px; font: 16px/21px var(--mono) }
-#ssaNotice {
+#ssaNotice, #layoutNotice {
   border-bottom: 1px solid var(--edge); color: var(--soft); background: #19212c;
   padding: 6px 12px; font-size: 12px; line-height: 1.45;
 }
+#layoutNotice { display: flex; gap: 8px; align-items: center; justify-content: space-between }
+#layoutToggle {
+  color: var(--blue); border: 1px solid #415674; border-radius: 4px; padding: 3px 8px;
+  line-height: 1.35; flex-shrink: 0; max-width: 43%;
+}
+#layoutToggle:hover { background: #27394f }
 .diffRow > .hit { outline: 1px solid #ac8556; outline-offset: -1px; background-color: #efb25c22 }
 #diffHead { background: #15191f; border-bottom: 1px solid var(--edge); font-size: 12px }
 #diffHead > div { flex: 1; padding: 7px 18px; font-weight: 550 }

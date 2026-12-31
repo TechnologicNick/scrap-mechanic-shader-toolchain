@@ -59,6 +59,7 @@ async function showLocalCheck(disabled = new Set(), selected = -1, premise = nul
   summary.setAttribute("role", "status");
   const translation = proof.translation;
   const format = n => n.toLocaleString("en-US");
+  if (proof.layout) traceElement(root, "p", "✓ Checked register changes. " + registerSummary(proof.layout));
   traceElement(root, "p", "✓ Reconstructed the ordered checks from " +
     format(translation.original) + " original and " + format(translation.rebuilt) +
     " rebuilt instructions. All match the saved formula.");
