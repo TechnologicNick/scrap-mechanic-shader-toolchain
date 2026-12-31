@@ -5,7 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "scrap-mechanic-shader-toolchain"
 version = "0.6.6"
-description = "Extract and reconstruct HLSL modules from Scrap Mechanic shaders.sbc"
+description = "Reconstruct, inspect and verify readable HLSL from Scrap Mechanic shader caches on Windows"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "lz4==4.4.5",
@@ -21,6 +22,10 @@ dev = ["pytest>=8.3"]
 
 [project.scripts]
 sm-shaders = "shader_toolchain.cli:main"
+
+[project.urls]
+Repository = "https://github.com/TechnologicNick/scrap-mechanic-shader-toolchain"
+Documentation = "https://github.com/TechnologicNick/scrap-mechanic-shader-toolchain#readme"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from . import __version__
 from .build import build_cache
 from .compare import compare_caches
 from .export import archive_sources, export_library
@@ -38,7 +39,12 @@ def add_game_samplers(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="sm-shaders")
+    parser = argparse.ArgumentParser(
+        prog="sm-shaders",
+        description="Reconstruct, read and verify Scrap Mechanic shader caches on Windows.",
+        epilog="Try sm-shaders reconstruct shaders.sbc output --no-decompilers",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="incremental development checks for shared shaders")
     check.add_argument("modules", nargs="*", help="module names (default all)")
@@ -70,14 +76,14 @@ def build_parser() -> argparse.ArgumentParser:
     reconstruct_parser = commands.add_parser(
         "reconstruct", help="extract and lift shaders.sbc into 80 HLSL modules"
     )
-    reconstruct_parser.add_argument("cache", type=Path)
-    reconstruct_parser.add_argument("output", type=Path)
+    reconstruct_parser.add_argument("cache", type=Path, help="path to the game's release shaders.sbc")
+    reconstruct_parser.add_argument("output", type=Path, help="new directory for the reconstructed files")
     reconstruct_parser.add_argument(
         "--no-decompilers", action="store_true",
         help="use Windows reflection for bindings and skip the raw decompiler output",
     )
-    reconstruct_parser.add_argument("--3dmigoto", type=Path, dest="migoto")
-    reconstruct_parser.add_argument("--dxdecompiler", type=Path)
+    reconstruct_parser.add_argument("--3dmigoto", type=Path, dest="migoto", help="path to cmd_Decompiler.exe")
+    reconstruct_parser.add_argument("--dxdecompiler", type=Path, help="path to the fallback DXDecompilerCmd.exe")
     verify_parser = commands.add_parser(
         "verify", help="validate and hash a reconstructed HLSL corpus"
     )
