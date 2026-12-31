@@ -7,6 +7,25 @@ from test_proof_batch import demo, has_writer
 import pytest
 
 
+def test_single_variant_before_a_parallel_group(demo, tmp_path):
+    import json
+
+    manifest = demo / "manifest.json"
+    data = json.loads(manifest.read_bytes())
+    first = dict(data["shaders"][0], source_name="alpha", selector="SM_SHADER_0000000000000009",
+                 semantic_hlsl_path="semantic/alpha.hlsl")
+    data["shaders"].insert(0, first)
+    manifest.write_text(json.dumps(data))
+    (demo / first["semantic_hlsl_path"]).write_bytes((demo / "semantic/demo.hlsl").read_bytes())
+
+    serial = check(demo, tmp_path / "serial.db", jobs=1)
+    cache = tmp_path / "parallel.db"
+    parallel = check(demo, cache, jobs=2)
+    assert len(parallel["shaders"]) == 3
+    assert parallel["shaders"] == serial["shaders"]
+    assert check(demo, cache, jobs=2)["summary"]["work"] == {"result_hits": 3}
+
+
 def test_reuse_across_edits_and_reverts(demo, tmp_path):
     cache = tmp_path / "development.db"
     entry = demo / "semantic/demo.hlsl"

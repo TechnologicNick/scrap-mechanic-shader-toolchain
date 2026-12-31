@@ -296,7 +296,9 @@ def check(corpus: Path, cache_path: Path, *, modules=None, shared=None, selector
                 args = path, versions, src, options
                 task = pool.submit(_run, *args) if pool else _run(*args, store)
                 pending.append((entry, specialized, failure_id, task))
-                if len(pending) >= 3 * jobs:
+                # Consume synchronous results before a later module can
+                # create a pool. Only futures may stay in the queue.
+                if not pool or len(pending) >= 3 * jobs:
                     finish()
         while pending:
             finish()
