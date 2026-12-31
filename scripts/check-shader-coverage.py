@@ -716,7 +716,7 @@ BLOOM_DOWNRES_PROBES = [
 BLOOM_FIRST_DOWNRES_PROBES = [
     ("exposure threshold", "SM_SHADER_F5958BB33C48E588",
      "cb_bloom.fMinThreshold, cb_hdr.fGlowy", "cb_bloom.fMinThreshold, 0.0"),
-    ("lower right weight", "SM_SHADER_F5958BB33C48E588", "2.0 * ((d.weight", "1.0 * ((d.weight"),
+    ("lower right weight", "SM_SHADER_F5958BB33C48E588", "2.0 * ((se.color", "1.0 * ((se.color"),
 ]
 
 BLOOM_LAST_UPRES_PROBES = [

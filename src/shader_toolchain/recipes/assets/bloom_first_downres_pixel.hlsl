@@ -13,58 +13,76 @@ Texture2D<float> tHzb : register(t2);
 struct BloomSample
 {
     float3 color;
-    float weight;
+    float glow;
 };
 
 #include "include/hdr_decode.hlsl"
 
-BloomSample SampleBloom(
-    float2 uv,
-    float distanceScale,
-    float threshold,
-    float inverseThreshold)
+BloomSample SampleBloom(float2 uv)
 {
     uv = min(cb_vUvLimitMipUp, uv);
-
     BloomSample sample;
-    float glow = tGlow.SampleLevel(LinearClampClamp, uv, 0);
+    sample.glow = tGlow.SampleLevel(LinearClampClamp, uv, 0);
     sample.color = DecodeHdrColor(tColor.SampleLevel(LinearClampClamp, uv, 0));
-
-    float linearGlow = min(1.0, 2.00803 * glow);
-    float curvedGlow = saturate(2.00803 * (glow - 0.5));
-    float glowWeight = (linearGlow + curvedGlow * cb_bloom.fGlowCurveMax) * distanceScale;
-
-    float luminance = dot(sample.color, float3(0.2126, 0.7152, 0.0722));
-    float thresholdWeight = max(0.0, luminance - threshold) * inverseThreshold;
-    thresholdWeight *= cb_bloom.fThresholdScale;
-    sample.weight = max(glowWeight, thresholdWeight);
     return sample;
 }
 
-float3 CombineKernel(BloomSample a, BloomSample b, BloomSample c, BloomSample d)
+float ThresholdWeight(float3 color, float threshold)
 {
-    float4 weights = float4(a.weight, b.weight, c.weight, d.weight);
-    float weightSum = dot(weights, 1.0);
-    float4 normalizedWeights = weightSum != 0.0 ? weights / weightSum : 0.0;
+    float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
+    float excess = max(0.0, luminance - threshold) * rcp(threshold);
+    return excess * cb_bloom.fThresholdScale;
+}
 
-    float3 result = (b.weight * b.color) * normalizedWeights.y;
-    result = (a.weight * a.color) * normalizedWeights.x + result;
-    result = (c.weight * c.color) * normalizedWeights.z + result;
-    result = 2.0 * ((d.weight * d.color) * normalizedWeights.w) + result;
+float3 CombineBloom(BloomSample nw, BloomSample ne, BloomSample sw, BloomSample se,
+                    float distanceScale, float threshold)
+{
+    float4 glow = float4(nw.glow, ne.glow, sw.glow, se.glow);
+    float4 linearGlow = min(1.0, 2.00803 * glow);
+    float4 curvedGlow = saturate(2.00803 * (glow - 0.5));
+    float4 glowWeight = (linearGlow + curvedGlow * cb_bloom.fGlowCurveMax) * distanceScale;
+
+    float4 weights;
+    weights.x = max(glowWeight.x, ThresholdWeight(nw.color, threshold));
+    weights.y = max(glowWeight.y, ThresholdWeight(ne.color, threshold));
+    weights.z = max(glowWeight.z, ThresholdWeight(sw.color, threshold));
+    weights.w = max(glowWeight.w, ThresholdWeight(se.color, threshold));
+
+    float weightSum = dot(weights, 1.0);
+    float4 normalizedWeights = bool(weightSum) ? weights / weightSum : 0.0;
+
+    // Each tap is scaled by both its raw and normalized weight.
+    // The southeast tap contributes twice in every quad.
+    float3 result = (ne.color * weights.y) * normalizedWeights.y;
+    result = (nw.color * weights.x) * normalizedWeights.x + result;
+    result = (sw.color * weights.z) * normalizedWeights.z + result;
+    result = 2.0 * ((se.color * weights.w) * normalizedWeights.w) + result;
     return result;
 }
 
-float3 BloomQuad(float2 uv, float2 pixel, float distanceScale, float threshold, float inverseThreshold)
+struct FilterCorners
 {
-    float2 nw = uv - pixel;
-    float2 ne = uv + float2(pixel.x, -pixel.y);
-    float2 sw = uv + float2(-pixel.x, pixel.y);
-    float2 se = uv + pixel;
-    return CombineKernel(
-        SampleBloom(nw, distanceScale, threshold, inverseThreshold),
-        SampleBloom(ne, distanceScale, threshold, inverseThreshold),
-        SampleBloom(sw, distanceScale, threshold, inverseThreshold),
-        SampleBloom(se, distanceScale, threshold, inverseThreshold));
+    float2 nw;
+    float2 ne;
+    float2 sw;
+    float2 se;
+};
+
+FilterCorners QuadCorners(float2 uv, float2 offset)
+{
+    FilterCorners corners;
+    corners.nw = uv + float2(-offset.x, -offset.y);
+    corners.ne = uv + float2(offset.x, -offset.y);
+    corners.sw = uv + float2(-offset.x, offset.y);
+    corners.se = uv + float2(offset.x, offset.y);
+    return corners;
+}
+
+float3 BloomQuad(float2 uv, float2 pixel, float distanceScale, float threshold)
+{
+    FilterCorners corners = QuadCorners(uv, pixel);
+    return CombineBloom(SampleBloom(corners.nw), SampleBloom(corners.ne),
+                         SampleBloom(corners.sw), SampleBloom(corners.se), distanceScale, threshold);
 }
 
 float3 mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
@@ -77,19 +95,15 @@ float3 mainPS(float4 position : SV_Position0, float2 uv : UV0) : SV_Target0
     float glowRange = cb_bloom.fFarGlow - cb_bloom.fBaseGlow;
     float distanceScale = cb_bloom.fBaseGlow + glowRange * distance;
     float threshold = lerp(cb_bloom.fMaxThreshold, cb_bloom.fMinThreshold, cb_hdr.fGlowy);
-    float inverseThreshold = rcp(threshold);
     float2 pixel = cb_vPixelSizeMipUp * cb_vDownScaleing;
-    float2 nw = uv - pixel;
-    float2 ne = uv + float2(pixel.x, -pixel.y);
-    float2 sw = uv + float2(-pixel.x, pixel.y);
-    float2 se = uv + pixel;
+    FilterCorners corners = QuadCorners(uv, pixel);
 
     // The center quad contributes four times as much as each corner quad.
-    float3 northWest = BloomQuad(nw, pixel, distanceScale, threshold, inverseThreshold);
-    float3 northEast = BloomQuad(ne, pixel, distanceScale, threshold, inverseThreshold);
-    float3 southWest = BloomQuad(sw, pixel, distanceScale, threshold, inverseThreshold);
-    float3 southEast = BloomQuad(se, pixel, distanceScale, threshold, inverseThreshold);
-    float3 central = BloomQuad(uv, pixel, distanceScale, threshold, inverseThreshold);
+    float3 northWest = BloomQuad(corners.nw, pixel, distanceScale, threshold);
+    float3 northEast = BloomQuad(corners.ne, pixel, distanceScale, threshold);
+    float3 southWest = BloomQuad(corners.sw, pixel, distanceScale, threshold);
+    float3 southEast = BloomQuad(corners.se, pixel, distanceScale, threshold);
+    float3 central = BloomQuad(uv, pixel, distanceScale, threshold);
     float3 combined = 4.0 * central + northWest;
     combined += northEast;
     combined += southWest;

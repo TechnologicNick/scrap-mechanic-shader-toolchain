@@ -18,10 +18,10 @@ float4 VolumeWeights(float2 uv, float2 pixel, float radius)
 {
     float center = ReadVolumeDepth(uv);
     float4 neighbors = float4(
-        ReadVolumeDepth(uv + pixel * float2(-radius, -radius)),
-        ReadVolumeDepth(uv + pixel * float2(radius, -radius)),
-        ReadVolumeDepth(uv + pixel * float2(-radius, radius)),
-        ReadVolumeDepth(uv + pixel * float2(radius, radius))
+        ReadVolumeDepth(uv + (-radius) * pixel),
+        ReadVolumeDepth(uv + float2(radius * pixel.x, -radius * pixel.y)),
+        ReadVolumeDepth(uv + float2(-radius * pixel.x, radius * pixel.y)),
+        ReadVolumeDepth(uv + radius * pixel)
     );
     float4 delta = neighbors - center;
     float tolerance = max(0.01, 0.1 * (center * center));
@@ -31,7 +31,7 @@ float4 VolumeWeights(float2 uv, float2 pixel, float radius)
 
 float3 ReadVolume(float2 uv, float2 limit)
 {
-    return tIn.SampleLevel(LinearClampClamp, min(limit, uv), 0.0);
+    return tIn.SampleLevel(LinearClampClamp, min(uv, limit), 0.0);
 }
 
 float3 FilterVolumetrics(
@@ -40,10 +40,14 @@ float3 FilterVolumetrics(
 {
     float2 pixel = cb_vDownScaleing * cb_vPixelSizeMipUp;
     float4 weights = VolumeWeights(depthUv, pixel, depthRadius);
-    float3 nw = ReadVolume(uv + pixel * float2(-colorRadius, -colorRadius), limit);
-    float3 ne = ReadVolume(uv + pixel * float2(colorRadius, -colorRadius), limit);
-    float3 sw = ReadVolume(uv + pixel * float2(-colorRadius, colorRadius), limit);
-    float3 se = ReadVolume(uv + pixel * float2(colorRadius, colorRadius), limit);
+
+    // Reuse the two corners to address all four taps in the color buffer.
+    float2 colorMin = uv + (-colorRadius) * pixel;
+    float2 colorMax = uv + colorRadius * pixel;
+    float3 nw = ReadVolume(colorMin, limit);
+    float3 ne = ReadVolume(float2(colorMax.x, colorMin.y), limit);
+    float3 sw = ReadVolume(float2(colorMin.x, colorMax.y), limit);
+    float3 se = ReadVolume(colorMax, limit);
     float3 center = tIn.SampleLevel(LinearClampClamp, uv, 0.0);
 
     float3 sum = nw * weights.x + ne * weights.y;
