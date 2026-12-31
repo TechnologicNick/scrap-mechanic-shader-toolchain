@@ -304,9 +304,32 @@ def test_slant_tables_reconstruct_the_rounded_geometry_for_all_dimensions() -> N
         assert stretch[i * 2:i * 2 + 2] == [round(length / y, 4), round(length / z, 4)]
 
 
-def test_slant_projection_for_every_size_and_face() -> None:
+def slant_uv_helper() -> str:
     source = asset("main_slant_vertex.hlsl")
-    helper = source[source.index("float2 SlantUv("):].split("#endif", 1)[0]
+    return source[source.index("float2 SlantUv("):].split("#endif", 1)[0]
+
+
+def test_slant_projection_writes_the_diagonal_directly_and_selects_each_side() -> None:
+    source = slant_uv_helper() + """
+float2 main(float3 p : POSITION, uint3 size : SIZE, uint face : INDICES) : UV {
+    return SlantUv(p * float3(size), face, size);
+}
+"""
+    compiler = D3DCompiler()
+    code = compiler.compile(source, "main", "vs_5_0", release=True)
+    lines = [line.strip() for line in compiler.to_assembly(code).decode().splitlines()]
+    start = next(i for i, line in enumerate(lines) if line.startswith("uge "))
+    projection = lines[start:lines.index("ret")]
+    assert [op.split()[0] for op in projection] == [
+        "uge", "if_nz", "mul", "mov", "else", "mov", "mul", "endif",
+        "else", "ieq", "mov", "and", "mov", "movc", "movc", "mul", "movc", "endif",
+    ]
+    assert projection[2].startswith("mul o0.y, ")
+    assert projection[3].startswith("mov o0.x, ")
+
+
+def test_slant_projection_for_every_size_and_face() -> None:
+    helper = slant_uv_helper()
     header = "float2 main(float3 p : POSITION, uint face : INDICES) : UV\n{\n"
     compiler = D3DCompiler()
 

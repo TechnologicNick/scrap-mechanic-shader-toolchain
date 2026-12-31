@@ -113,23 +113,29 @@ float2 SlantUv(float3 cell, uint face, uint3 size)
     };
 
     // Use the longer leg of the wedge to texture the diagonal face.
+    float2 uv = 0;
     if (face == 8)
     {
         float2 scale = stretch[(size.z - 1) * 8 + (size.y - 1)];
-        [branch] if (size.y >= size.z)
-            return float2(cell.x, cell.y * scale.x);
+        bool alongY = size.y >= size.z;
+        [branch] if (alongY)
+            uv.y = cell.y * scale.x;
         else
-            return float2(-cell.x, cell.z * scale.y);
+            uv = float2(-cell.x, cell.z * scale.y);
+
+        // FXC merges the tests. Writing the unchanged X last lets the
+        // stretch multiply write directly to the Y output.
+        [branch] if (alongY)
+            uv.x = cell.x;
     }
     else
     {
-        float2 uv = 0;
-        if (face == 2 || face == 3)
-            uv = float2(face == 3 ? cell.z : -cell.z, -cell.y);
+        if (face == 2) uv = -cell.zy;
+        if (face == 3) uv = float2(cell.z, -cell.y);
         if (face == 1) uv = cell.xz;
         if (face == 0) uv = cell.xy * float2(-1, 1);
-        return uv;
     }
+    return uv;
 }
 #endif
 
