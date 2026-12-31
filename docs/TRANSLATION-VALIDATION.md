@@ -87,14 +87,15 @@ Start-Process .\build\library\index.html
    Filter by stage or arithmetic rule, then click a count to see that set
    of shaders. **Open filtered view** gives you a bookmarkable link. A full
    module name matches exactly, so `#summary?q=main_part&stage=pixel` excludes
-   `main_particles`. Use `#summary/restored` for the ordered results. Switch
-   from **Module totals** to **Operand swaps** to see where the conditional
-   proofs use each rule. Click the HLSL text to inspect an example equation
-   or the variant count to list every example. You can bookmark the
-   resulting link to an individual proof premise in this export.
+   `main_particles`. Use **Code changes** to see why instructions differ
+   in the [current builds](SEMANTIC-COVERAGE.md). **Operand swaps** only
+   becomes available if the library contains conditional proofs. There you
+   can click the HLSL text to inspect a premise, or the variant count to
+   list every example.
 2. **DXBC diff** compares original and rebuilt programs for the active shader.
    **Compare** in the header holds a different HLSL variant for comparison.
-   Try `#6499CBF6AC5FDE82/diff` on the library URL.
+   Try `#6499CBF6AC5FDE82/diff` for an identical indirect-light program or
+   `#03E1ED1BD34697B5/diff/layout` to see temporary register differences.
 3. Switch between instructions, hex literals, token words, reflection and
    individual chunks or the complete binary. **F7** and **Shift+F7** move
    between changes. **Ctrl+F** searches folded lines too. Search `@282` for
@@ -105,7 +106,11 @@ Start-Process .\build\library\index.html
    or ↗ to see the checks that depend on it. **Trace SSA** starts from an
    output, event, loop invariant or symmetry equation. The graphical alignment
    and expression IDs are navigation aids. The solver receives the complete
-   ordered definitions in the SMT file.
+   ordered definitions in the SMT file. To follow the frame texture
+   sample, open `#06C6FC798EB3F361/diff`, click **Trace SSA**, choose
+   `output SV_TARGET0.w` and follow the second operand of `max`. Both
+   sides sample `tFrame` using `LinearMirrorMirror`. A program whose
+   executable bytes already match needs no SSA trace.
    With **Link operands** on, click a value on either side to follow the
    matching operand through both definitions. A green source line shows
    where FXC located the rebuilt instruction. Matching uses the saved
@@ -120,12 +125,12 @@ Start-Process .\build\library\index.html
    its instruction. **Link to difference** points to
    `#<selector>/diff/model/<obligation number>` in the same library.
    Obligation numbers in links start at one.
-5. Click **Evidence → Check proof locally**. Toggle arithmetic rules off to
-   see which obligations the browser can still prove. **None** restores
-   every operand to its ordered definition. Open obligations appear first.
-   Click one to trace it to the operations on both sides. For exact results,
-   **Compare bytes locally** reads the actual DXBC chunk directories.
-6. To test just one equation, open an FP premise in **Trace SSA** and
+5. Click **Evidence → Check proof locally**. Click an obligation to trace
+   the operations on both sides. For exact results, **Compare bytes locally**
+   reads the actual DXBC chunk directories.
+6. On a conditional proof, turn off arithmetic rules to see which checks
+   remain open. **None** restores every operand to its ordered definition.
+   To test just one equation, open an FP premise in **Trace SSA** and
    choose **Check without** followed by its SSA name. All other equations,
    including swaps of the same kind, stay enabled. Toggle the named swap
    to see which obligations close. **Selected SMT-LIB** downloads this
@@ -193,11 +198,12 @@ These checks explain an existing proof. They cannot change its verdict.
 
 ### Find bindings by name
 
-Open `#02B6320EEE89A166/diff/restored/packed/names` or choose **Named
+Open `#02B6320EEE89A166/diff/names` or choose **Named
 operands** in the DXBC diff. Search for `cb_laser.fFresnelIntensity`. The
 annotation under the multiply identifies `cb0[2].x` on both sides. Searching
-for `tLaserMask` finds the resource declaration and sample. The SSA trace
-also shows these names.
+for `tLaserMask` finds the resource declaration and sample. This laser
+shader already matches the game instructions. To see names in a symbolic
+comparison, follow the `tFrame` example above.
 
 The [name reader](../src/shader_toolchain/reader/names.js) reads each
 shader's signatures and SM5.0 reflection records independently. It combines
@@ -627,10 +633,17 @@ original cache files arrange their DXBC chunks differently. These are
 counts for 1,308 draws per device per cache, separate from the standard
 randomized checks.
 
-After the fix, the ten project probes matched the game for all five
-input words on both devices, with both filters. The deliberately
-reversed copies reproduced all 160 differences on WARP. Each comparison
-covers both render targets and all four channels at all 64 pixels.
+After the fix, all 327 shaders matched the original in both caches with
+both filters and the two negative inputs. The ten frame-first probes also
+matched for all five input words. The deliberately reversed copies
+reproduced all 160 differences per cache on WARP. Each comparison covers
+both render targets and all four channels at all 64 pixels.
+
+We repeated the two negative inputs on all 327 shaders with the recovered
+startup samplers and all six texture quality settings. That adds 3,924
+draws per device per cache. The original and rebuilt results matched at
+every setting. The [sampler guide](GAME-SAMPLERS.md) describes the exact
+states and how they were identified.
 
 #### Verify the displayed captures without a GPU
 
@@ -782,10 +795,11 @@ The `summary.restored` totals include all unchanged shaders once. The count of
 reordered instructions can differ from the number of scalar hypotheses.
 One exchange can affect four lanes, and one expression can occur repeatedly.
 
-Use **Proof summary → Restored order** in a library exported with
-`--restore-order`. For example, open `#02B6320EEE89A166/diff/restored`.
-**Evidence** lists the FXC and reordered instructions and links to each
-location. **Replay bundle** includes both outputs. A local check on the
+**Proof summary → Restored order** is available when an export includes
+changed programs or an ordered cache. In the current builds both cache
+outputs are identical. For a changed program **Evidence** lists the FXC
+and reordered instructions and links to each location. **Replay bundle**
+includes both outputs. A local check on the
 restored result verifies the original FXC proof, the exact token edits,
 unchanged chunks, the recorded splits and the new proof. Run
 `node src/shader_toolchain/reader/check-library.js --restored build/library`

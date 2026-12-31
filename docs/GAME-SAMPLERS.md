@@ -65,11 +65,19 @@ The distinction matters for two tests.
   equal and fails that same comparison. The [WARP tests](../tests/test_gpu_replay.py)
   check both comparison slots using a real draw.
 * The [glass counterexample](TRANSLATION-VALIDATION.md#a-counterexample-on-a-game-shader)
-  needs a point filter on the frame texture at `s11`. The startup table
-  instead selects trilinear filtering there at every texture quality.
-  Finding a difference with a forced sampler refutes unconditional
-  bit equivalence for all states. It does not establish a difference
-  during normal gameplay.
+  uses a point filter on the frame texture at `s11`. The startup table
+  selects trilinear filtering there at every texture quality. This test
+  caught an operand-order error in an earlier build. The current HLSL
+  passes both filters. The viewer can still reproduce the difference
+  using a deliberately edited copy.
+
+With the startup table, we tested all 327 transparent glass shaders in
+each cache with the six `s3` filters and two negative frame-alpha inputs.
+We matched the texture and glass constant buffer hashes against the linear
+control. The sampler settings changed the game's output in 72 of 3,924
+draws on WARP and 54 of 3,924 on the RTX 5090 per cache compared to that
+control. At each setting the recompiled program matched the corresponding
+game draw in all 512 words.
 
 ## How we matched the bindings
 
