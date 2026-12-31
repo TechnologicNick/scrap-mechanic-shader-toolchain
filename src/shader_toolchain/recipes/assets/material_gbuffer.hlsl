@@ -86,34 +86,47 @@ struct ReflectionSurface
     float2 viewNormal : SV_Target1;
 };
 
-ReflectionSurface WriteReflectionSurface(MaterialVaryings input)
+#if !TERRAIN_WATER
+void ReadReflection(MaterialVaryings input, out float3 normal, out float gloss, out float specular)
 {
-#if TERRAIN_WATER
-    ReflectionSurface output;
-    output.material = float4(1, 1, 0, WATER_REFLECTION_TAG);
-    output.viewNormal = EncodeViewNormal(WaterReflectionNormal(input));
-#else
 #if PS_SET_PARAMS
-    float2 response = float2(cb_offset.fSpecular, cb_offset.fGloss);
+    gloss = cb_offset.fGloss;
+    specular = cb_offset.fSpecular;
 #elif PS_ASG_TEX
     float4 asg = ReadAsg(input);
 #if PS_ALPHA_CUTOFF
     if (asg.r < 0.5)
         discard;
 #endif
-    float2 response = asg.ag;
+    gloss = asg.g;
+    specular = asg.a;
 #if PS_GLASS || PS_GLASS_OPAQUE
-    response += 1.0;
+    gloss += 1.0;
+    specular += 1.0;
 #endif
 #else
-    float2 response = 0.0;
+    gloss = 0.0;
+    specular = 0.0;
 #endif
 #if TRANSFER_CUTOFF
     DissolveDistance(input);
 #endif
+    normal = MaterialNormal(input);
+}
+#endif
+
+ReflectionSurface WriteReflectionSurface(MaterialVaryings input)
+{
     ReflectionSurface output;
-    output.material = float4(response, 0.0, SURFACE_REFLECTION_TAG);
-    output.viewNormal = EncodeViewNormal(MaterialNormal(input));
+#if TERRAIN_WATER
+    output.material = float4(1, 1, 0, WATER_REFLECTION_TAG);
+    output.viewNormal = EncodeViewNormal(WaterReflectionNormal(input));
+#else
+    float3 normal;
+    float gloss, specular;
+    ReadReflection(input, normal, gloss, specular);
+    output.material = float4(specular, gloss, 0.0, SURFACE_REFLECTION_TAG);
+    output.viewNormal = EncodeViewNormal(normal);
 #endif
     return output;
 }

@@ -570,6 +570,48 @@ cbuffer CB_OFFSET_PARAMS : register(b0)
     assert "tDif" not in body and "tAsg" not in body
 
 
+@pytest.mark.parametrize("glass", [False, True])
+def test_reflection_cutouts_preserve_coverage_gloss_and_specular(glass: bool) -> None:
+    declarations = """
+struct MaterialVaryings { float4 asg : COLOR0; float4 direction : TEXCOORD0; };
+float4 ReadAsg(MaterialVaryings input) { return input.asg; }
+float3 MaterialNormal(MaterialVaryings input) { return input.direction.xyz; }
+void DissolveDistance(MaterialVaryings input) {
+    if (abs(input.direction.w) >= 1.0) discard;
+}
+float2 EncodeViewNormal(float3 normal) { return normal.xy; }
+static const float SURFACE_REFLECTION_TAG = 0.75;
+"""
+    reference = """
+void main(MaterialVaryings input, out float4 material : SV_Target0, out float2 normal : SV_Target1)
+{
+    if (input.asg.r < 0.5) discard;
+    if (abs(input.direction.w) >= 1.0) discard;
+    float2 channels = input.asg.ag;
+#if PS_GLASS
+    channels += 1.0;
+#endif
+    material = float4(channels, 0.0, SURFACE_REFLECTION_TAG);
+    normal = input.direction.xy;
+}
+"""
+    flags = ["SM_REFLECTION_PASS", "PS_ASG_TEX", "PS_ALPHA_CUTOFF", "TRANSFER_CUTOFF"]
+    flags.append("PS_GLASS" if glass else "PS_WATER")
+    compiler = D3DCompiler()
+
+    def compile_pass(source: str, entry: str) -> bytes:
+        body = specialize_features(declarations + source, {"test": flags})["test"]
+        return compiler.compile(body, entry, "ps_5_0")
+
+    rebuilt = compile_pass(asset("material_gbuffer.hlsl"), "WriteReflectionSurface")
+    expected = compile_pass(reference, "main")
+    status = verify_bytecodes(expected, rebuilt, ordered_only=True).record["status"]
+    assert status in {"dxbc-exact", "program-exact", "proved"}
+    for wrong in (reference.replace(".ag;", ".ga;"), reference.replace(">= 1.0", "> 1.0")):
+        bad = compile_pass(wrong, "main")
+        assert verify_bytecodes(bad, rebuilt, ordered_only=True).record["status"] == "inconclusive"
+
+
 @pytest.mark.parametrize("high_quality", [False, True])
 def test_opaque_glass_limits_transmission_by_shadow_visibility(high_quality: bool) -> None:
     source = """
