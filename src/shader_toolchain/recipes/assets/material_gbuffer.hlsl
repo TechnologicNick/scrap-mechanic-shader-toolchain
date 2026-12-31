@@ -1,6 +1,6 @@
 #if PS_PERM_GBUFFER
 #if PS_MATERIAL_HAIR || PS_MATERIAL_METAL
-float AnisotropyAngle(MaterialVaryings input, float3 normal, float2 direction)
+float AnisotropyAngle(MaterialVaryings input, float3 normal, uint profile)
 {
 #if TRANSFER_OBJECT_TANGENT
     float3 tangent = normalize(input.objectTangent);
@@ -8,6 +8,11 @@ float AnisotropyAngle(MaterialVaryings input, float3 normal, float2 direction)
 #else
     float3 tangent = normalize(input.tangent);
     float3 bitangent = normalize(input.bitangent);
+#endif
+#if PS_MATERIAL_METAL
+    float2 direction = cb_profiles.arrMetal[profile].vAnisotropicDirection;
+#else
+    float2 direction = cb_profiles.arrHair[profile].vAnisotropicDirection;
 #endif
 #if PS_DIRECTIONAL_MAP
     float2 grain = normalize(tDir.Sample(LinearWrapWrap, input.uv.xy).xy * 2.0 - 1.0);
@@ -23,16 +28,18 @@ float AnisotropyAngle(MaterialVaryings input, float3 normal, float2 direction)
 float4 PackMaterial(MaterialVaryings input, MaterialSurface surface)
 {
     float2 response = float2(surface.specular, surface.gloss);
+#if PS_MATERIAL_METAL || PS_MATERIAL_HAIR
+    uint profile = cb_materialIndex.uIdx;
+    float orientation = AnisotropyAngle(input, surface.normal, profile);
 #if PS_MATERIAL_METAL
-    uint profile = cb_materialIndex.uIdx;
-    float2 direction = cb_profiles.arrMetal[profile].vAnisotropicDirection;
-    float orientation = AnisotropyAngle(input, surface.normal, direction);
-    return float4(response, orientation, EncodeMaterialTag(MODEL_METAL, profile));
-#elif PS_MATERIAL_HAIR
-    uint profile = cb_materialIndex.uIdx;
-    float2 direction = cb_profiles.arrHair[profile].vAnisotropicDirection;
-    float orientation = AnisotropyAngle(input, surface.normal, direction);
-    return float4(response, orientation, EncodeMaterialTag(MODEL_HAIR, profile));
+    uint model = MODEL_METAL;
+#if PS_METAL_REMAP_GLOSS_REFLECT
+    response = RemapMetalResponse(response);
+#endif
+#else
+    uint model = MODEL_HAIR;
+#endif
+    return float4(response, orientation, EncodeMaterialTag(model, profile));
 #elif PS_MATERIAL_SKIN
     float thickness = tThickness.Sample(LinearWrapWrap, input.uv.xy).r;
     uint profile = vPaletteIndices.x;
@@ -65,8 +72,8 @@ GBuffer WriteGBuffer(MaterialVaryings input)
 #else
     output.albedoGlow = float4(surface.albedo, surface.glow);
 #endif
-    output.viewNormal = EncodeViewNormal(surface.normal);
     output.material = PackMaterial(input, surface);
+    output.viewNormal = EncodeViewNormal(surface.normal);
     return output;
 }
 #elif SM_REFLECTION_PASS

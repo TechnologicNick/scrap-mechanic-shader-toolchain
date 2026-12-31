@@ -282,6 +282,68 @@ def test_gbuffer_material_response_preserves_the_asg_channel_order() -> None:
     assert gloss.startswith(".y(sample_b:t1(")
 
 
+@pytest.mark.parametrize("metal", [False, True])
+def test_anisotropic_material_uses_the_profile_for_direction_response_and_tag(metal: bool) -> None:
+    declarations = """
+struct Index { uint uIdx; };
+struct Hair { float2 vAnisotropicDirection; };
+struct Metal {
+    float2 vAnisotropicDirection;
+    float fReflectMin, fReflectRangeRcp, fGlossMin, fGlossRangeRcp;
+};
+struct Profiles { Hair arrHair[32]; Metal arrMetal[32]; };
+cbuffer Frame { Index cb_materialIndex; float cb_fMipBias; }
+cbuffer Materials { Profiles cb_profiles; }
+Texture2D<float4> tDif : register(t0);
+Texture2D<float4> tAsg : register(t1);
+SamplerState LinearWrapWrap : register(s2);
+"""
+    flags = [
+        "PIXEL_SHADER", "PS_PERM_GBUFFER", "PS_ASG_TEX", "TRANSFER_UV0",
+        "TRANSFER_VIEW_POSITION", "TRANSFER_TANGENTS", "TRANSFER_NORMAL",
+    ]
+    if metal:
+        flags.extend(["PS_MATERIAL_METAL", "PS_METAL_REMAP_GLOSS_REFLECT"])
+    else:
+        flags.append("PS_MATERIAL_HAIR")
+    entries = """
+float4 Actual(MaterialVaryings input) : SV_Target {
+    return WriteGBuffer(input).material;
+}
+float4 Reference(MaterialVaryings input) : SV_Target {
+    uint index = cb_materialIndex.uIdx;
+    float4 asg = tAsg.SampleBias(LinearWrapWrap, input.uv, cb_fMipBias);
+    float3 t = normalize(input.tangent);
+    float3 b = normalize(input.bitangent);
+#if PS_MATERIAL_METAL
+    Metal p = cb_profiles.arrMetal[index];
+    float reflectivity = asg.a * p.fReflectRangeRcp + p.fReflectMin;
+    float gloss = asg.g * p.fGlossRangeRcp + p.fGlossMin;
+    uint tag = 6;
+#else
+    Hair p = cb_profiles.arrHair[index];
+    float reflectivity = asg.a;
+    float gloss = asg.g;
+    uint tag = 4;
+#endif
+    float2 d = p.vAnisotropicDirection;
+    float angle = EncodeTangentAngle(normalize(input.normal), normalize(t * d.x + b * d.y));
+    return float4(reflectivity, gloss, angle, float((index % 32u) * 8u + tag) / 255.0);
+}
+"""
+    source = declarations + "\n".join(
+        asset(name + ".hlsl") for name in ("material_varyings", *PIXEL_PASSES)
+    ) + entries
+    body = specialize_features(source, {"test": flags})["test"]
+    compiler = D3DCompiler()
+    actual = compiler.compile(body, "Actual", "ps_5_0")
+    expected = compiler.compile(body, "Reference", "ps_5_0")
+    wrong = compiler.compile(body.replace("8u + tag", "8u + tag + 1u"), "Reference", "ps_5_0")
+    record = verify_bytecodes(expected, actual, ordered_only=True).record
+    assert record["status"] in {"proved", "program-exact", "dxbc-exact"}
+    assert verify_bytecodes(wrong, actual, ordered_only=True).record["status"] == "inconclusive"
+
+
 @pytest.mark.parametrize("cutout", [True, False])
 def test_mesh_decal_uses_diffuse_coverage_and_projects_onto_the_existing_normal(cutout: bool) -> None:
     code = material_pixel(

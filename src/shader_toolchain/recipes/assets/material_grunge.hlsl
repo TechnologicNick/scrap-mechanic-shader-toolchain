@@ -20,6 +20,8 @@ float GrungeMask(float3 world)
 
 float2 GrungeResponse(float2 response, float mask)
 {
-    return lerp(response, float2(cb_grunge.fReflect, cb_grunge.fGloss), mask);
+    float gloss = lerp(response.y, cb_grunge.fGloss, mask);
+    float specular = lerp(response.x, cb_grunge.fReflect, mask);
+    return float2(specular, gloss);
 }
 #endif

@@ -211,6 +211,31 @@ MaterialSurface ReadAgsDecal(MaterialVaryings input)
 }
 #endif
 
+#if SM_GRUNGE
+void ApplyGrunge(MaterialVaryings input, inout MaterialSurface surface)
+{
+    float mask = GrungeMask(input.worldPosition);
+#if PS_GRUNGE_COLOR_ADD
+    surface.albedo += (cb_grunge.vColor - surface.albedo) * mask;
+#else
+    surface.albedo = lerp(surface.albedo, surface.albedo * cb_grunge.vColor, mask);
+#endif
+#if PS_GRUNGE_AO
+    // The multiply-add negates the AO coefficient before multiplication.
+    float occlusion = 1.0 + mask * -cb_grunge.fAo;
+#endif
+    float2 response = GrungeResponse(float2(surface.specular, surface.gloss), mask);
+    surface.specular = response.x;
+    surface.gloss = response.y;
+#if PS_GRUNGE_AO
+#if TRANSFER_OCCLUSION
+    occlusion *= input.occlusion;
+#endif
+    surface.albedo *= occlusion;
+#endif
+}
+#endif
+
 MaterialSurface ReadSurface(MaterialVaryings input)
 {
     MaterialSurface surface;
@@ -296,24 +321,7 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     surface.albedo *= tAo.SampleBias(LinearWrapWrap, input.detailUv, cb_fMipBias).r;
 #endif
 #if SM_GRUNGE
-    float mask = GrungeMask(input.worldPosition);
-#if PS_GRUNGE_COLOR_ADD
-    surface.albedo = lerp(surface.albedo, cb_grunge.vColor, mask);
-#else
-    surface.albedo = lerp(surface.albedo, surface.albedo * cb_grunge.vColor, mask);
-#endif
-#if PS_GRUNGE_AO
-    float occlusion = 1.0 + mask * -cb_grunge.fAo;
-#if TRANSFER_OCCLUSION
-    occlusion *= input.occlusion;
-#endif
-#else
-    float occlusion = 1.0;
-#endif
-    float2 response = GrungeResponse(float2(surface.specular, surface.gloss), mask);
-    surface.specular = response.x;
-    surface.gloss = response.y;
-    surface.albedo *= occlusion;
+    ApplyGrunge(input, surface);
 #elif TRANSFER_OCCLUSION && !PS_MATERIAL_FOILAGED
     surface.albedo *= input.occlusion;
 #endif
@@ -337,7 +345,9 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     surface.albedo = lerp(edge.rgb, surface.albedo, fade);
     surface.glow = lerp(edge.a, surface.glow, fade);
 #endif
-#if PS_MATERIAL_METAL && PS_METAL_REMAP_GLOSS_REFLECT
+
+#if PS_MATERIAL_METAL && PS_METAL_REMAP_GLOSS_REFLECT && !PS_PERM_GBUFFER
+    // Previews use the final response here. PackMaterial handles the G-buffer pass.
     float2 metal = RemapMetalResponse(float2(surface.specular, surface.gloss));
     surface.specular = metal.x;
     surface.gloss = metal.y;
