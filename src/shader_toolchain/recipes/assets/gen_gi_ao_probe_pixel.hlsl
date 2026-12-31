@@ -20,6 +20,7 @@ struct ProbeResult
     float ambientOcclusion : SV_Target1;
 };
 
+#include "include/material_ground_normal.hlsl"
 #include "include/probe_frame.hlsl"
 #include "include/probe_uv.hlsl"
 
@@ -28,10 +29,9 @@ ProbeResult mainPS(
     float2 uv : UNSCALED_UV0
 )
 {
-    float3 normal = DecodeProbeDirection(uv);
-    float3 tangent;
-    float3 bitangent;
-    BuildHemisphereBasis(normal, tangent, bitangent);
+    const int sampleCount = 1024;
+    float3 normal = DecodeOctNormal(uv);
+    ProbeFrame frame = BuildHemisphereBasis(normal);
 
     float maximumColorScale = (cb_fTodFactor * 2.0 + 4.0) * 0.5 + 4.5;
     float minimumColorScale = cb_fTodFactor * 0.5 + 0.5;
@@ -43,22 +43,17 @@ ProbeResult mainPS(
     float occlusionSum = 0.0;
 
     [loop]
-    for (int sampleIndex = 0; sampleIndex < 1024; ++sampleIndex)
+    for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex)
     {
-        float angle = 2.39996314 * float(sampleIndex);
-        float cosine = sqrt((float(sampleIndex) + 0.5) * (1.0 / 1024.0));
-        float radial = sqrt(1.0 - (float(sampleIndex) + 0.5) / 1024.0);
-        float sineAngle;
-        float cosineAngle;
-        sincos(angle, sineAngle, cosineAngle);
-        float3 tangentContribution = tangent * (cosineAngle * radial)
-            + bitangent * (sineAngle * radial);
-        float3 sampleDirection = mad(normal, cosine, tangentContribution);
-        sampleDirection = normalize(sampleDirection);
+        float angle = GOLDEN_ANGLE * float(sampleIndex);
+        float fraction = (float(sampleIndex) + 0.5) / sampleCount;
+        float cosine = sqrt(fraction);
+        float radial = sqrt(1.0 - fraction);
+        float3 sampleDirection = HemisphereDirection(frame, angle, radial, cosine);
 
         float4 sample = taCubes.SampleLevel(
             PointClampClamp,
-            float4(sampleDirection, cb_param.fIndex),
+            float4(ProbeTextureDirection(sampleDirection), cb_param.fIndex),
             0.0
         );
         float colorVariation = dot(
@@ -78,7 +73,7 @@ ProbeResult mainPS(
         occlusionSum += distance;
     }
 
-    float3 irradiance = weightedColorSum * (1.0 / 1024.0);
+    float3 irradiance = weightedColorSum * (1.0 / sampleCount);
     float weightedOcclusion = weightedOcclusionSum / sampleWeightSum;
     float2 accumulatedOcclusion = saturate(
         float2(1.0 / 8192.0, 1.0 / 32768.0) * occlusionSum

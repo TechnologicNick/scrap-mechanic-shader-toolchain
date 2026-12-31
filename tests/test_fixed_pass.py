@@ -3,8 +3,10 @@
 import json
 from pathlib import Path
 
+from shader_toolchain.dxbc import parse
 from shader_toolchain.hlsl import hlsl_token_sha256, resolve_local_includes
 from shader_toolchain.materialize import materialize_semantic_variant
+from shader_toolchain.proof.tokens import decode
 from shader_toolchain.recipes import REGISTRY
 from shader_toolchain.recipes.common import asset
 from shader_toolchain.sbc import D3DCompiler
@@ -69,6 +71,29 @@ def test_downsample_and_two_blur_axes_share_one_texture_and_use_distinct_sampler
     shared = (tmp_path / "semantic/post_downsample.hlsl").read_text()
     assert shared.count("gaussian_blur.hlsl") == 1
     assert shared.count("register(t0)") == 1
+
+
+def test_reflection_probe_spiral_folds_to_constant_taps_in_all_four_layouts(tmp_path):
+    source = asset("gen_reflection_probe_pixel.hlsl")
+    for include in ("luminance", "material_ground_normal", "probe_frame", "probe_uv"):
+        source = source.replace(f'#include "include/{include}.hlsl"', asset(include + ".hlsl"))
+    variants = []
+    compiler = D3DCompiler()
+    for flags in ([], ["PS_ARRAY"], ["PS_OCTAHEDRAL"], ["PS_OCTAHEDRAL", "PS_ARRAY"]):
+        program = "".join(f"#define {flag} 1\n" for flag in flags) + source
+        variants.append(("mainPS", flags, program))
+        ops = decode(parse(compiler.compile(program, "mainPS", "ps_5_0"))).body
+        point, linear = ("s2", "s11") if "PS_OCTAHEDRAL" in flags else ("s1", "s6")
+        assert [op.args[3].slot for op in ops if op.name == "sample_l"] == [point] + [linear] * 32
+        # The only trigonometric operation left at runtime is the cone angle.
+        assert sum(op.name == "sincos" for op in ops) == 1
+        assert all(op.name != "loop" for op in ops)
+
+    for body, _, _ in _lift_and_export(tmp_path, "gen_reflection_probe", variants):
+        assert "GOLDEN_ANGLE" in body
+        assert "DecodeOctNormal(" in body
+        assert "HemisphereDirection(" in body
+        assert "float2 GOLDEN_ANGLE_DIRECTIONS[" not in body
 
 
 def test_channel_copies_use_the_original_resource_width(tmp_path: Path) -> None:

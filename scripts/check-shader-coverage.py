@@ -831,9 +831,12 @@ GEN_REFLECTION_PROBE_PROBES = [
     ("roughness", "SM_SHADER_37F176D72167457A", "0.25 * cb_param.fMipLevel", "0.0"),
     ("mirror fold", "SM_SHADER_CCA61E48300995BB", "-uv : uv", "uv : uv"),
     ("cube layer", "SM_SHADER_45A05DC613BF9831",
-     "PointClampClamp,\n                                    float4(direction, cb_param.fIndex)", "PointClampClamp, float4(direction, 0.0)"),
+     "float4(direction, cb_param.fIndex)", "float4(direction, 0.0)"),
     ("hemisphere rotation", "SM_SHADER_1601783FC3FE5C73",
      "tangent * azimuth.x", "tangent * azimuth.y"),
+    ("golden angle", "SM_SHADER_1601783FC3FE5C73", "3.0 - sqrt(5.0)", "3.0 - sqrt(6.0)"),
+    ("distance feedback", "SM_SHADER_37F176D72167457A",
+     "SampleWeight(sampleValue, accumulatedDistance)", "SampleWeight(sampleValue, distance)"),
 ]
 
 GUI_PROBES = [

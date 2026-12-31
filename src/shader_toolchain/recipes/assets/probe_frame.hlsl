@@ -1,34 +1,44 @@
-// Both probe formats unfold the same octahedron. Cube samples use Y as
-// the vertical axis. Octahedral source textures keep it in Z.
-float3 DecodeProbeDirection(float2 uv)
+static const float PROBE_PI = 3.14159265;
+static const float GOLDEN_ANGLE = PROBE_PI * (3.0 - sqrt(5.0));
+
+// Sampling and integration use Z up. Only cube lookups take Y up.
+float3 ProbeTextureDirection(float3 direction)
 {
-    float2 xy = uv * 2.0 - 1.0;
-    float height = 1.0 - abs(xy.x) - abs(xy.y);
-    float fold = saturate(-height);
-    xy += xy >= 0.0 ? -fold : fold;
 #if defined(PS_OCTAHEDRAL)
-    return normalize(float3(xy, height));
+    return direction;
 #else
-    return normalize(float3(xy.x, height, xy.y));
+    return direction.xzy;
 #endif
 }
 
-// Choose the hemisphere sign to keep the denominator away from zero.
-void BuildHemisphereBasis(float3 normal, out float3 tangent, out float3 bitangent)
+struct ProbeFrame
 {
-#if defined(PS_OCTAHEDRAL)
-    normal = normal.xzy;
-#endif
-    float hemisphere = normal.y >= 0.0 ? 1.0 : -1.0;
-    float scale = -1.0 / (normal.y + hemisphere);
-    float diagonal = normal.x * normal.z * scale;
-    tangent = float3(
+    float3 normal;
+    float3 tangent;
+    float3 bitangent;
+};
+
+ProbeFrame BuildHemisphereBasis(float3 normal)
+{
+    ProbeFrame frame;
+    frame.normal = normal;
+    // The sign keeps the denominator away from zero even at the poles.
+    float hemisphere = normal.z >= 0.0 ? 1.0 : -1.0;
+    float scale = -1.0 / (normal.z + hemisphere);
+    float diagonal = normal.x * normal.y * scale;
+    frame.tangent = float3(
         1.0 + hemisphere * (normal.x * normal.x) * scale,
-        -hemisphere * normal.x,
-        hemisphere * diagonal);
-    bitangent = float3(diagonal, -normal.z, hemisphere + normal.z * normal.z * scale);
-#if defined(PS_OCTAHEDRAL)
-    tangent = tangent.xzy;
-    bitangent = bitangent.xzy;
-#endif
+        hemisphere * diagonal,
+        -hemisphere * normal.x);
+    frame.bitangent = float3(diagonal, hemisphere + normal.y * normal.y * scale, -normal.y);
+    return frame;
+}
+
+float3 HemisphereDirection(ProbeFrame frame, float angle, float radial, float cosine)
+{
+    float sineAngle, cosineAngle;
+    sincos(angle, sineAngle, cosineAngle);
+    float2 azimuth = float2(cosineAngle * radial, sineAngle * radial);
+    float3 local = frame.tangent * azimuth.x + frame.bitangent * azimuth.y;
+    return normalize(local + frame.normal * cosine);
 }
