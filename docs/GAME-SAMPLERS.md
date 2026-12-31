@@ -7,6 +7,9 @@ exercise states outside this table. Keep the two experiments separate.
 
 ## Run with the recovered table
 
+These commands use [your reconstructed cache](../README.md#read-your-own-cache)
+and the [D3D11 test runner](GPU-TESTING.md#run-one-comparison).
+
 ```powershell
 .\scripts\build-gpu-harness.ps1
 uv run sm-shaders gpu-fuzz output --shader main_part --selector EC21452B378AE81B `
@@ -64,7 +67,7 @@ The distinction matters for two tests.
   at reference depth one. The standard synthetic fixture uses less or
   equal and fails that same comparison. The [WARP tests](../tests/test_gpu_replay.py)
   check both comparison slots using a real draw.
-* The [glass counterexample](TRANSLATION-VALIDATION.md#a-counterexample-on-a-game-shader)
+* The [glass counterexample](GPU-TESTING.md#a-counterexample-on-a-game-shader)
   uses a point filter on the frame texture at `s11`. The startup table
   selects trilinear filtering there at every texture quality. This test
   caught an operand-order error in an earlier build. The current HLSL

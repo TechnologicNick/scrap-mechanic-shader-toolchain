@@ -1,48 +1,38 @@
 # Can we prove the lift preserves the shader?
 
-For a specific cache key, we can validate the **actual program FXC produces**
-against the **actual program in the cache**. This is *translation validation*.
-Keep the HLSL clear. The compiler can rename temporaries, schedule independent
-work differently, and replace branches with selects. We care whether the
-resulting programs can be distinguished at their interface.
+For a given key we have two programs, the one the game shipped and the
+one Microsoft’s HLSL compiler (FXC) emits from the reconstruction.
+**Translation validation** checks that specific pair. This avoids
+having to trust every decision made while lifting the shader.
+
+[Both tested caches](SEMANTIC-COVERAGE.md) match at the program level
+for every shader. That settles the instruction comparison directly.
+When an edit changes instructions, we can ask a second question.
+**Can the two programs disagree on any observable result under the
+same inputs and execution rules?** A symbolic proof rules that out
+under its stated assumptions. [Device tests](GPU-TESTING.md) help us
+challenge those assumptions.
 
 ## Try it on one shader
 
-Use the corpus belonging to the cache you want to test. These examples use
-keys from the [project corpus](SEMANTIC-COVERAGE.md). Output paths must be new.
+After [reconstruction](../README.md#read-your-own-cache), compile the
+painted pixel shader, keep the evidence and replay it from disk.
 
 ```powershell
-# Painted part, pixel stage. Compare exact compiler bytes first.
-uv run sm-shaders prove output --selector 9DDDCDCF5761B059
-
-# Save compiler input and DXBC. A symbolic comparison also saves a Z3 refutation.
-uv run --extra cvc5 sm-shaders prove output --selector 06C6FC798EB3F361 `
-  --evidence build\material-proof --proof-tree --fp32 --cvc5
-
-# Recompile and regenerate the proof from those inputs.
-uv run --extra cvc5 sm-shaders replay build\material-proof --corpus output --cvc5
-
-# Ask what we can establish without any arithmetic swap hypotheses.
-uv run sm-shaders prove output --selector F58063BE2BA112C2 --ordered-only `
-  --evidence build\slant-ordered
+uv run sm-shaders prove output --selector 9DDDCDCF5761B059 --ordered-only `
+  --evidence build\paint-proof --proof-tree
+uv run sm-shaders replay build\paint-proof --corpus output
 ```
+
+Look for `dxbc-exact` on the project cache or `program-exact` on the
+installed release. Both imply identical instructions. For an inspection
+in the browser, see [the DXBC diff](SHADER-LIBRARY.md#find-a-shader-and-compare-its-instructions).
 
 `prove` always expands and compiles the chosen HLSL, even if its fingerprint
 matches the original manifest. It never substitutes a retained shader for a
 failed compilation. `--shared` selects files from an unpacked shared archive.
 `--library` selects an exported standalone tree. Both operate only on the
-variants present there. Use `--require-all` for a coverage gate.
-
-Recipe generation also checks the actual DXBC before publishing a module.
-The manifest stores the result in `semantic_proof` and reports the older
-structural comparison separately as `semantic_trace_matches`. The latter
-can miss a floating-point operand swap, or reject an equivalent rearrangement
-of mutually exclusive face tests. A structural mismatch requires an ordered
-proof. Matching traces still require a successful bytecode check and any
-operand assumptions appear in `symmetry_instances`. An unsupported instruction,
-timeout or countermodel stops generation. The recipe cache binds this summary
-to the input bytes, expanded source, compiler, checker and Z3 version.
-Run `prove` to generate fresh evidence and `--cvc5` to check it independently.
+variants present there. Use `--require-all` to require every key.
 
 | Result | What was established |
 | --- | --- |
@@ -61,285 +51,103 @@ The `chunks_exact` field separately compares named chunk contents independent
 of packaging. Rounded Microsoft assembly text is useful for reading. A literal
 can change by one bit with no visible change in decimal text.
 
-### Require byte identity for publication
+## Choose the check that answers your question
 
-While editing, use `check main_part --program-exact` for fast feedback.
-It requires the original program and interface on the selected variants.
-The [incremental check](ITERATION.md#working-on-a-shader) can reuse
-results and does not pack a cache.
+| Question | Command or option |
+| --- | --- |
+| Did the instructions or interface change? | [`check --program-exact`](ITERATION.md#working-on-a-shader) can reuse previous results for identical inputs. |
+| Can I regenerate the game file? | [`build --byte-exact`](../WORKFLOW.md#rebuild-the-cache) checks fresh programs, unpacked DXBC and the complete compressed file. |
+| Can different instructions be equivalent? | `prove --ordered-only` permits symbolic proofs with no arithmetic swap assumptions. `build --ordered-only` and `export --viewer --ordered-only` enforce this for their outputs. |
+| Which floating-point assumptions are needed? | `prove` allows explicit equations. `--fp32` checks arithmetic lemmas for one reference policy. [Inspect or disable individual assumptions](SHADER-LIBRARY.md#how-to-read-an-instruction-change). |
+| Did both forms of the HLSL compile identically? | [`export --viewer --verify-shared`](SHADER-LIBRARY.md#create-a-library) checks the direct shared form against the specialized file. |
+| Do hardware and software tests agree as well? | [`check --release`](ITERATION.md#device-checks-and-releases) adds both devices, a second solver and the portable checker. |
 
-`build --byte-exact` compiles every entry, checks the program bytes and
-runtime interface, packs a new cache, extracts every shader and compares
-the complete DXBC to its original. It also checks the compressed SBC
-SHA-256 against the input manifest. No fallback or order restoration
-is allowed. Both [reference releases](SEMANTIC-COVERAGE.md) pass this
-check. Raw containers may differ in their chunk order and empty signatures.
-The build report counts exact raw programs, raw containers and extracted
-containers separately and records both file hashes.
+Recipe generation also checks the actual DXBC before publishing a module.
+The manifest stores the result in `semantic_proof` and reports the older
+structural comparison separately as `semantic_trace_matches`. The latter
+can miss a floating-point operand swap, or reject an equivalent rearrangement
+of mutually exclusive face tests. A structural mismatch requires an ordered
+proof. Matching traces still require a successful bytecode check and any
+operand assumptions appear in `symmetry_instances`. An unsupported instruction,
+timeout or countermodel stops generation. The recipe cache binds this summary
+to the input bytes, expanded source, compiler, checker and Z3 version.
+Run `prove` to generate fresh evidence and `--cvc5` to check it independently.
 
-### Require ordered proofs for publication
+## Replay a comparison
 
-`build --ordered-only` recompiles every entry, refuses DXBC fallback and
-interface changes, and checks the raw compiler bytes before packing. Inspect
-`summary.ordered` and each shader's `validation` in the build report.
-`export --viewer --ordered-only` applies the same condition to the selected
-entries. Add `--verify-shared` to compile the shared tree as well and require
-the same bytes. An open comparison stops publication. Use `prove` or
-`check --preview` for diagnostics on a failing edit.
+`report.json` in the evidence directory (or `proofs.json` in a library)
+records each descriptor, flags, source and binary digests, result and
+applicable solver details. Each evidence subdirectory holds `input.hlsl`,
+`original.dxbc`, `rebuilt.dxbc` and `result.json`. Symbolic cases add
+`query.smt2` and optional `z3.proof`. Exact matches need no solver. A
+`--report` file alone is a summary with per-shader results. Keep the
+evidence directory or library to replay it.
 
-`check --release DIR --ordered-only` also requires the second solver, the
-independent reader check and both D3D11 devices. These commands accept
-different instruction streams when their ordered SSA proofs succeed.
-Choose either `--ordered-only` or `--restore-order` for a run.
+`replay` accepts an evidence directory, a library, a single evidence subdirectory, or a
+downloaded viewer JSON bundle. It checks hashes, recompiles the captured
+input, regenerates the formula and solves it again. It never runs supplied
+SMT commands or JavaScript. `--corpus` binds the original to a local manifest.
+Use `prove` to test **current source edits**. A saved bundle alone is a
+reproducible claim and supplies no independent provenance.
 
-## Inspect a proof in the offline library
-
-```powershell
-uv run --extra cvc5 sm-shaders export output build\library --viewer --fp32 --cvc5 -j 8
-Start-Process .\build\library\index.html
-```
-
-1. Use **Proof summary** or open `index.html#summary` to group results by module.
-   Filter by stage or arithmetic rule, then click a count to see that set
-   of shaders. **Open filtered view** gives you a bookmarkable link. A full
-   module name matches exactly, so `#summary?q=main_part&stage=pixel` excludes
-   `main_particles`. In a cache-bound export, open `#summary/packed` for
-   extracted DXBC. **Code changes** describes symbolic comparisons when
-   instructions differ. **Operand swaps** only
-   becomes available if the library contains conditional proofs. There you
-   can click the HLSL text to inspect a premise, or the variant count to
-   list every example.
-2. **DXBC diff** compares original and rebuilt programs for the active shader.
-   **Compare** in the header holds a different HLSL variant for comparison.
-   Try `#6499CBF6AC5FDE82/diff` for an identical indirect-light program or
-   `#03E1ED1BD34697B5/diff` for glass with a dissolve test.
-3. Switch between instructions, hex literals, token words, reflection and
-   individual chunks or the complete binary. **F7** and **Shift+F7** move
-   between changes. **Ctrl+F** searches folded lines too. Search `@282` for
-   the instruction containing program DWORD 282. The offsets count 32-bit
-   words from the shader program header.
-4. For symbolic proofs, **SSA expressions** pairs definitions by expression.
-   Click an `e…` operand to see its definition, the offset to see its instruction
-   or ↗ to see the checks that depend on it. **Trace SSA** starts from an
-   output, event, loop invariant or symmetry equation. The graphical alignment
-   and expression IDs are navigation aids. The solver receives the complete
-   ordered definitions in the SMT file. A program whose executable bytes
-   already match needs no SSA trace. In the earlier `d914888` export, open
-   `#06C6FC798EB3F361/diff`, click **Trace SSA**, choose
-   `output SV_TARGET0.w` and follow the second operand of `max`. Both
-   sides sample `tFrame` using `LinearMirrorMirror`.
-   With **Link operands** on, click a value on either side to follow the
-   matching operand through both definitions. A green source line shows
-   where FXC located the rebuilt instruction. Matching uses the saved
-   equations, including any explicit swap premises. Tracing a local check
-   only links structurally identical ordered subexpressions, so disabling
-   a rule cannot make a false match. Turn linking off to follow different
-   paths on the two sides.
-   For an inconclusive result, **Trace SSA → Model differences** opens
-   a pair of unequal definitions from the countermodel. Highlighted
-   values differ at the same operand position. Click **Show failing
-   obligation** to see the original comparison, or a DWORD to jump to
-   its instruction. **Link to difference** points to
-   `#<selector>/diff/model/<obligation number>` in the same library.
-   Obligation numbers in links start at one.
-5. Click **Evidence → Check proof locally**. Click an obligation to trace
-   the operations on both sides. For exact results, **Compare bytes locally**
-   reads the actual DXBC chunk directories.
-6. On a conditional proof, turn off arithmetic rules to see which checks
-   remain open. **None** restores every operand to its ordered definition.
-   To test just one equation, open an FP premise in **Trace SSA** and
-   choose **Check without** followed by its SSA name. All other equations,
-   including swaps of the same kind, stay enabled. Toggle the named swap
-   to see which obligations close. **Selected SMT-LIB** downloads this
-   experiment for a fresh solver run. The **SMT-LIB** link in the footer
-   always downloads the original evidence.
-7. Click the result for the compiler input, original and rebuilt bytes, JSON
-   record, applicable SMT-LIB queries and a **Replay bundle**. The browser
-   reads compressed local files on demand. A current browser supporting
-   `DecompressionStream` works directly from disk.
-
-### Understand register changes
-
-The following examples use the **earlier export from revision
-`d914888`**. Open **Proof summary → Code changes** or `#summary/layout`
-in that viewer. Each row counts raw FXC programs that differ from the
-original and have an ordered SSA proof. The counts split those proofs
-into disjoint groups. [All four differences now compile away](SEMANTIC-COVERAGE.md#the-last-160-differences).
-For the current library use `/diff` to see the identical instructions.
-
-* **Temporary lanes** shows where FXC used a different component of the
-  same register. Try `#03E1ED1BD34697B5/diff/layout` and follow the texture
-  sample through the alpha test. The annotation under each instruction
-  pairs changed reads and writes in order. A register can hold different
-  values later in the shader. The pairing applies at that instruction.
-* **Independent move** identifies one identical `mov` that crossed
-  independent instructions. At `#150263A38D6A98F1/diff/layout`, FXC
-  writes `o6.z` six instructions later. Neither the source nor destination
-  is overwritten in between, and nothing reads the destination early.
-* **Self-copy** identifies a single extra `mov` from a temporary component
-  to itself. **Show writer** locates the instruction that set the value.
-  The checker requires a direct, unmodified read and write, the same
-  bytes for every other instruction, and only the expected changes to
-  the program length and the two statistics counters.
-* **Mask cases** shows short instruction sequences that select the same
-  values in different ways. Open `#F58063BE2BA112C2/diff/layout/cases`
-  or choose **Show cases**. The first block forwards a product through
-  a temporary. In the second, `main_slant` tests the face index against
-  2 and 3. The original applies a mask and then selects a value. FXC
-  combines two masks and applies the result after selection. Each table
-  row gives the output words computed by both programs, even for the
-  impossible case in which both tests succeed. Click **Test** to see
-  the comparison or **FXC** to inspect the rebuilt block.
-* **Other proofs** opens the ordinary diff for changes outside these
-  patterns. The SSA trace still shows how each output was computed.
-
-In each register view **Evidence → Register changes** downloads the
-program offsets, inspected values and binary hashes. A link ending in
-`/diff/layout/rebuilt/118` reopens a specific instruction.
-
-The [exporter](../src/shader_toolchain/proof/layout.py) checks temporary
-components forward, starting with no initialized pairs. At each instruction
-it checks the reads, drops pairs overwritten on either side, and adds the
-new pairs. It intersects incoming pairs at joins and loop headers. The
-[offline reader](../src/shader_toolchain/reader/layout.js) works backward
-from each use through every reachable predecessor. Both require the same
-operations, operand modifiers, bindings and externally visible components.
-The approach draws on [Rideau and Leroy's register allocation validator](https://xavierleroy.org/publi/validation-regalloc.pdf).
-
-For mask cases, the exporter finds live components by propagating reads
-backward to a fixed point. The reader follows each changed destination
-forward to its next use or overwrite on every path. Both include relative
-addresses and compare every output write that survives the block. Each
-`ieq` result is either zero or all ones. The two checkers independently
-enumerate those possibilities, keeping the other inputs arbitrary and
-preserving the order of every multiplication. They also check the
-declarations, temporary counts and changes to the `STAT` chunk.
-These checks explain an existing proof. They cannot change its verdict.
-
-### Find bindings by name
-
-Open `#02B6320EEE89A166/diff/names` or choose **Named
-operands** in the DXBC diff. Search for `cb_laser.fFresnelIntensity`. The
-annotation under the multiply identifies `cb0[2].x` on both sides. Searching
-for `tLaserMask` finds the resource declaration and sample. This laser
-shader already matches the game instructions. To see names in a symbolic
-comparison, follow the `tFrame` example above.
-
-The [name reader](../src/shader_toolchain/reader/names.js) reads each
-shader's signatures and SM5.0 reflection records independently. It combines
-the [reflected member offsets](https://learn.microsoft.com/en-us/windows/win32/api/d3d11shader/ns-d3d11shader-d3d11_shader_type_desc)
-with [HLSL constant-buffer packing](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-packing-rules)
-to resolve arrays, nested structs, matrix rows or columns and fields sharing
-a register. Indices start at zero. Dynamic addresses keep the buffer name.
-An annotation lists slots mentioned by the printed swizzle. A destination
-mask may make some of those lanes irrelevant. Only the instruction words
-decide whether the instruction changed.
-
-### Follow instructions back to HLSL
-
-Click an **L** number on the rebuilt side of the diff or in **Trace SSA**.
-The **Source** panel shows the HLSL, the register assignments that FXC
-reported and arrows to step through instructions attributed to the same
-line. Click the filename to open that location in the exported source.
-In an HLSL tab, select a line number and **DXBC** for the reverse lookup.
-In **Find → HLSL lines**, search for an expression, variable or `L832`.
-Use `0:L832` to restrict the search to the first file. For example, open
-`#6499CBF6AC5FDE82/diff/source/0/832`. **Shared** links only appear for
-identical lines unique in both the standalone files and active shared code.
-
-The [source mapper](../src/shader_toolchain/source_map.py) uses a second
-FXC compile with debug information and
-[disassembly offsets](https://learn.microsoft.com/en-us/windows/win32/api/d3dcompiler/nf-d3dcompiler-d3ddisassemble).
-It checks the release program version and every instruction word in order,
-allowing extra debug breakpoint NOPs. It matches the expanded compiler
-input to the exported files in include order. A mismatch suppresses the
-map. **Evidence → FXC lines** downloads the file list and program DWORD
-offsets with one-based line numbers. No debug binaries or local debug
-paths are included.
-
-The optimizer can fuse several operations into one instruction and
-attribute it to a caller. Missing locations are normal for eliminated code.
-These annotations concern the recompiled shader only. They neither recover
-the original author's line numbers nor enter the solver or checker.
-
-The swap table counts the scalar equations in conditional queries. It
-groups the same operation on identical trimmed line text within a module,
-across vector lanes, unrolled iterations and variants. A single instruction
-can contribute several equations. Counts per operation are checked against
-the proof records. Premises at an original instruction, a join or a rebuilt
-instruction without a location stay separate. This ranking helps find
-shared code worth investigating. The counts do not measure error or GPU cost.
-
-### Verify an export without FXC
-
-The [portable checker](../src/shader_toolchain/reader/check.js) has no
-dependencies. The browser checks the selected snapshot. To check a library
-or a downloaded replay bundle with a recent Node.js, run these commands
-from a trusted copy of the toolchain.
+In a [verified library](SHADER-LIBRARY.md#create-a-library) the browser
+checks the displayed lines, expands the includes and matches the saved
+input hashes. **Evidence → Shared HLSL** offers the shared input and a
+separate replay bundle. Native replay compiles both forms in a verified
+library automatically. To compare a different shared tree, pass
+`--shared` with the directory containing the module files.
 
 ```powershell
-node src/shader_toolchain/reader/check-library.js build/library
-node src/shader_toolchain/reader/check-library.js 6499CBF6AC5FDE82-evidence.json
-node src/shader_toolchain/reader/check-library.js --ordered-only build/library
-node src/shader_toolchain/reader/check-library.js --restored --corpus output `
-  --require-all --shared output/semantic build/library
+uv run sm-shaders replay build\library --corpus output --require-all `
+  --shared output\semantic --report build\paired.json
 ```
 
-The export also includes the checker scripts in `_reader`. The command reads the
-library payloads as data, checks the shader descriptors and re-expands the
-on-disk HLSL and quoted includes. It compares each standalone source line
-shown by the reader to those files. A lone bundle has only the captured input.
+Replay first proves the standalone input. It then compiles the corresponding
+shared entry point directly through FXC with the recovered definitions and
+the includes from the supplied directory. Each result must have the same
+SHA-256 as the raw compiler output that was just verified, before any operand
+permutations. The report's `shared` table records both the shared compiler
+input and output hashes. This also covers a differently formatted tree or
+refactored headers that still produce exactly the same bytes. If FXC produces
+a different program, run `prove --shared` on that tree for its own proof.
 
-Use `--corpus DIR` to compare each original to a separate local extraction.
-The checker reads the manifest, matches the descriptor and compiler policy,
-then verifies the actual DXBC and its hash. `--require-all` rejects a subset.
-This only needs the reference manifest and its `dxbc/` directory. Add
-`--shared DIR` for a library to check the shared source lines and include links
-against the unpacked tree. This last check establishes what the reader shows.
-Direct compilation of that tree requires FXC.
+## Reproduce the complete cache check
 
-The portable checker verifies the fingerprints and performs two separate checks.
+Use the [exact build](../WORKFLOW.md#rebuild-the-cache) of `$cache` at
+`build\exact.sbc`. The following commands compile the specialized forms
+separately and check the job table, resource IDs, descriptors, bundle
+indices and bytes unpacked from both files. They use a second solver
+for symbolic cases. `--require-all` prevents an incomplete selection.
 
-1. **Is this the right formula?** The JavaScript [decoder](../src/shader_toolchain/reader/binary.js)
-   reads the token stream and output signature directly from each binary.
-   A [second interpreter](../src/shader_toolchain/reader/execute.js) builds
-   structured blocks, keeps a separate symbolic register state on each branch
-   and reconstructs the observations. The [translation check](../src/shader_toolchain/reader/lift.js)
-   matches both sides of every obligation to the saved formula **with every
-   arithmetic swap removed**. It uses suggestions about loop variables and
-   quad responses only after checking their obligations, including induction
-   and causal order. It rejects missing and extra goals. Replacing a shader
-   and updating all the hashes still fails if the old proof describes
-   different behavior. The local interface test is conservative. It requires
-   identical signature, reflection and feature chunks, apart from the empty
-   compute signatures discussed below. Some metadata changes require native
-   reflection and can only be checked with `replay`.
-2. **Does the formula prove equivalence?** The checker parses the complete
-   restricted grammar, checks sorts, requires every operand to be defined
-   and admits only the explicit arithmetic equations described below.
-   An unrecognized command stops the check. It tries to prove the resulting
-   equalities, using only the enabled equations.
+```powershell
+uv run --extra cvc5 sm-shaders prove output --require-all --ordered-only --cvc5 `
+  --original-cache $cache --rebuilt-cache build\exact.sbc `
+  --evidence build\proofs --proof-tree --timeout-ms 12000 -j 8
+uv run --extra cvc5 sm-shaders replay build\proofs --corpus output --require-all --cvc5 `
+  --original-cache $cache --rebuilt-cache build\exact.sbc `
+  --report build\proof-replay.json --timeout-ms 12000 -j 8
+```
 
-The key idea is [congruence](https://www.cs.upc.edu/~roberto/papers/IC06.pdf).
-Equal terms receive a common ID. Applying the same operation to the same
-ordered input IDs gives equal results. Simple word and Boolean identities
-also account for branches. For example, `if p then x else (if p then y else z)`
-equals `if p then x else z`. In `SlantUv`, FXC groups two side faces under
-one guard. The checker rewrites `(p || q) ? (p ? a : b) : c` to
-`p ? a : (q ? b : c)`. Where both faces use the same value it combines
-the guards. These rules preserve priority even for overlapping predicates
-and cover every face index, including the default case.
-[Tests](../tests/test_reader_proofs.py) prove
-the rewrite identities with Z3 on arbitrary words and include negative cases.
-When every goal has identical IDs on both sides, the disjunction of
-inequalities must be false. An open goal means this limited procedure
-could not finish. It supplies no counterexample.
+[Inspect the actual packed bytes](SHADER-LIBRARY.md#inspect-the-actual-packed-bytes)
+to see the differences that can arise during compression. For intentional
+changes, `build --recompile-all` can supply an ordinary FXC build.
+A separate `--restored-cache` can be checked against evidence with
+[operand restoration](#restoring-operand-order).
 
-The portable checker independently interprets the binaries under the same
-SM5 model. Both interpreters can still share a misunderstanding of the
-specification. The browser does not check solver proof trees, recompile the
-source or discharge the FP32 laws. Use `replay` below for fresh compilation,
-translation and SMT checks.
+## Scope of a symbolic proof
+
+The trusted boundary includes Microsoft's shader reflection and compiler
+toolchain, our DXBC decoder, symbolic execution and obligation generation,
+the selected instruction assumptions and the proof solvers. Both solvers
+receive the same formula. Neither can detect a mistake common to that
+formula. The method assumes valid SM5 programs, defined accesses and the
+same external pipeline state. It makes no claim about undefined behavior,
+unrelated compiler versions, game integration or rendered frames.
+
+Read the rest of this guide to audit the method. SSA means *static
+single assignment*. Each write gets a distinct name. An *obligation*
+is an equality the checker has to establish. SMT (satisfiability modulo
+theories) is the logic we use to search for a violation.
 
 ## What the proof checks
 
@@ -473,15 +281,15 @@ only the factors can swap. For dot products only whole vectors can swap,
 keeping corresponding lanes paired. A [separate check](../src/shader_toolchain/proof/premises.py)
 inspects the serialized equations, checks the permutation of each argument
 and requires their removal to recover the ordered query byte for byte.
-`symmetry_instances` counts these equations by operation. A listed rule describes hypotheses used
-in the generated query. The set need not be minimal. We try to avoid them,
+`symmetry_instances` counts these equations by operation. A listed rule
+describes hypotheses used in the generated query. The set need not be minimal. We try to avoid them,
 especially `min` and `max`. When both shaders compute a term in both
 operand orders, the [SMT encoder](../src/shader_toolchain/proof/smt.py)
 can try dropping the repeated swaps. A solver still has to prove the
 result with the smaller set. Earlier queries can replay when their exact
 bytes and assumptions regenerate and the stronger proof succeeds.
 
-The browser restores a disabled swap by replacing its declaration and two
+The [offline checker](SHADER-LIBRARY.md#how-the-portable-proof-check-works) restores a disabled swap by replacing its declaration and two
 equations with a single ordered `define-fun`. This is the same form that
 the native encoder emits when it omits that premise. Run a downloaded
 selection with `z3 file.smt2` or `cvc5 file.smt2`. An UNSAT result discharges
@@ -511,201 +319,12 @@ min/max. NaN payloads, contraction choices or different treatment of a
 particular instruction by a driver can matter. A conditional result cannot
 guarantee bit equality on every conforming device.
 
-### Test the assumptions on real devices
-
 ```powershell
-.\scripts\build-gpu-harness.ps1
-uv run --extra cvc5 sm-shaders probe-fp32 --device both --cvc5 --evidence build\float-probes
+uv run --extra cvc5 sm-shaders prove-fp32 --cvc5 --proof-tree --evidence build\laws
 ```
 
-This small [device experiment](../src/shader_toolchain/fp_probe.py) isolates
-a single operand swap in two compute programs. It decodes the compiled
-operands, since FXC can reverse them, checks that the pair differs only in
-that swap, and proves the corresponding conditional theorem. Each program
-echoes its input words and writes the result bits to a `uint4` buffer.
-The harness checks all echoes, reads the result words back and repeats
-differences with the same resources. The generated folder contains HLSL,
-DXBC, SMT-LIB, JSON and the raw captures. `probe-fp32` returns success when
-the measurements complete, including when a device violates a hypothesis.
-
-The 18 inputs include both zeros, signed subnormal extremes, the smallest
-normal magnitudes, ±1, the largest finite magnitudes, both infinities and
-four NaN encodings. Each binary operation covers 324 ordered pairs. MAD
-covers 5,832 triples and swaps only the factors. One run with the Windows
-D3D11 harness gave the following counts of *different output words*.
-
-| Operation | Cases | RTX 5090 | WARP | Differences observed on WARP |
-| --- | ---: | ---: | ---: | --- |
-| add | 324 | 0 | 12 | NaN bits |
-| mul | 324 | 0 | 12 | NaN bits |
-| mad | 5,832 | 0 | 216 | NaN bits |
-| min | 324 | 0 | 62 | 18 zero signs, 32 subnormal vs zero, 12 NaN encodings |
-| max | 324 | 0 | 62 | 18 zero signs, 32 subnormal vs zero, 12 NaN encodings |
-
-For example, the WARP `min` with DXBC operands `0x80000000` and `0x00000000`
-returned +0 and the reverse order returned −0. This rules out universal bit
-symmetry on that device. The result is consistent with the
-[Direct3D 11.3 rules on min/max and denormals](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm).
-The experiment leaves open whether a particular shader can reach such
-inputs and propagate a difference to an output. A clean run on hardware
-only covers the tested instructions and inputs. It does not strengthen a
-proof. For differential tests of actual shaders, `gpu-fuzz --bitwise --prove`
-checks both the saved program pair and its readback words.
-
-Add `--probe-fp32 both` to `export --viewer` to include these observations
-in the library. **Proof summary → Device probes** shows every measured result
-word. Select a grid cell or set x, y and the MAD addend by hand. A conditional
-variant's **Evidence** panel also lists the measured operations it uses. The
-separate `fp32-probes.zip` holds all the probes. Generating the viewer without
-this option needs no D3D11 device.
-
-### A counterexample on a game shader
-
-The game's `main_part` / `EC21452B378AE81B` pixel shader uses
-`max(frame.a, alpha)` for the alpha of two render targets. An earlier
-lift (commit `06d2807`) put the opacity first in the compiled code at
-program DWORD 5589. Reversing the arguments in HLSL alone left all 327
-transparent glass binaries unchanged. FXC chooses the order as part of
-optimization.
-
-Recovering the order in which the shader prepares the view, lighting and
-glass response fixed this in `3cd8942`. Both alpha outputs now use the
-game's operand order in all 327 variants. For `EC21452B378AE81B` the
-entire raw FXC binary matches the project bytecode, including its headers.
-
-The [glass probe](../src/shader_toolchain/glass_probe.py) runs the game
-shader against itself, raw FXC, a copy of FXC with **only this max**
-reversed, and the ordered program on the same 8×8 draw. The diagnostic
-pair must decode identically except for those two operands. For the
-corrected HLSL the edit deliberately reintroduces the earlier error.
-Only the separate comparison between FXC and the edited copy uses
-`control.smt2`. The unmodified shader keeps its own validation result.
-For older captures the edit repairs the observed difference.
-
-The fixture sets both face transparency constants in `CB_GLASS` to −1.
-That makes some saturated opacities +0. The base mip of `tFrame` has the
-same alpha word at every texel. We test the usual linear mirror sampler at
-s11, then use a point mirror sampler so a signed zero can survive sampling.
-The [Direct3D floating-point rules](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
-allow implementation-dependent handling of these inputs.
-
-On WARP the point samples with alpha `0x80000000` and `0x80000001`
-each produced **eight different words** in the earlier raw FXC binary.
-The game returned +0 and the earlier lift returned −0 at pixels (7,5),
-(7,6), (6,7) and (7,7) in the W channels of both targets. Changing
-only that last `max` eliminated the differences. Fully restored DXBC
-also matched.
-The other three alpha inputs (+0, the smallest positive subnormal and
-0.5), the linear sampler runs and the RTX 5090 runs all matched.
-This refutes bitwise equivalence of the earlier pair across all sampler
-states on that device. The inputs are synthetic. The test makes no
-claim about visible errors in the game.
-
-We traced the [sampler setup in two executables](GAME-SAMPLERS.md).
-Both bind trilinear mirror sampling to `s11` during initialization.
-The six texture filtering settings select the sampler at `s3`.
-
-```powershell
-.\scripts\build-gpu-harness.ps1
-.\scripts\get-dxbc-writer.ps1
-uv run --extra cvc5 sm-shaders probe-glass output --cvc5 --evidence build\glass
-uv run --extra cvc5 sm-shaders replay build\glass\proof --corpus output --cvc5
-```
-
-`glass.json` includes the bytecode hashes and both 8×8 alpha planes.
-Each draw also saves the actual constant and texture inputs, the two full
-RGBA32F render targets and the runner's verdict. Captures are target-major,
-then row-major, with little-endian 32-bit words. The probe checks every
-word and requires a stable repeat of each difference. The command exits
-2 for differences on the ordered program. Raw and diagnostic differences are
-measurements, so their presence alone does not fail this test.
-
-For an offline demonstration add `--probe-glass both` to an
-`export --viewer --ordered-only` or an `export --viewer --restore-order`.
-The export follows both alpha outputs
-through SSA copies to the same `max` with the frame sample first in the
-game and the saturated opacity second. It needs at least one such shader.
-In both caches this selects ten shaders across
-`main_part`, `main_asset` and `main_character`. The probe reflects the
-slot of `CB_GLASS`. For example, the character shaders use `b1` because
-`b0` holds `CB_COLOR`. Use `probe-glass --selector 11CD0E4DA8818F6E`
-with the corpus argument to run one of these directly.
-
-Open `#EC21452B378AE81B/diff/glass` or **Proof summary → Glass alpha**.
-Choose a variant, sampler, input alpha and target, then select a pixel.
-**Compare game to** changes which program the grid highlights. Switch
-between **Raw FXC** and **Deliberate swap** to see the effect on WARP.
-**Open max** jumps to the actual FXC instruction. **Trace swap** only
-appears when the swap belongs to the original comparison. The exporter
-checks each program and its proof queries against the captured draw.
-The download follows the selected variant. `glass-probe.zip` holds the
-default example and `glass-probe-<ID>.zip` holds each additional one.
-The `checks/` directory in each ZIP includes three solver queries and
-their results. Expand the explanation above the sampler controls to
-inspect the selected shader's obligations.
-
-Before the fix, a control experiment repeated both filters and the two negative alpha
-inputs on **all 327 transparent glass shaders** in each cache. On WARP,
-the 160 differing words in each cache came from these same ten shaders.
-All 317 other shaders matched. Both sets matched on the RTX 5090. The
-flags, inputs and readback words agreed across caches, although the two
-original cache files arrange their DXBC chunks differently. These are
-counts for 1,308 draws per device per cache, separate from the standard
-randomized checks.
-
-After the fix, all 327 shaders matched the original in both caches with
-both filters and the two negative inputs. The ten frame-first probes also
-matched for all five input words. The deliberately reversed copies
-reproduced all 160 differences per cache on WARP. Each comparison covers
-both render targets and all four channels at all 64 pixels.
-
-We repeated the two negative inputs on all 327 shaders with the recovered
-startup samplers and all six texture quality settings. That adds 3,924
-draws per device per cache. The original and rebuilt results matched at
-every setting. The [sampler guide](GAME-SAMPLERS.md) describes the exact
-states and how they were identified.
-
-#### Verify the displayed captures without a GPU
-
-Use the [capture checker](../src/shader_toolchain/probe_replay.py) on
-the whole viewer to check every displayed variant. It also accepts
-one probe ZIP or the original capture directory. The glass check
-requires FXC and the DXBC writer. No D3D11 draw or dispatch takes place.
-
-```powershell
-uv run --extra cvc5 sm-shaders check-probes build\library --corpus output --cvc5 --evidence build\probe-checks
-uv run --extra cvc5 sm-shaders check-probes build\library\glass-probe.zip --cvc5
-uv run --extra cvc5 sm-shaders check-probes build\library\fp32-probes.zip --cvc5
-```
-
-The checker recompiles the sources, regenerates the swap plan and proof
-queries, and verifies the isolated program. It reconstructs the device
-tables from all the captured words and compares them with the viewer.
-`--corpus` also checks the game bytecode, descriptor and shared HLSL
-against the local corpus. This establishes consistency of the saved
-measurements. The captures themselves cannot authenticate which driver
-produced them. As with `probe-glass`, the command exits 2 if the fully
-restored shader differs in a capture.
-
-The [glass analysis](../src/shader_toolchain/proof/glass.py) removes
-the symmetry equation for the final alpha `max` from a freshly generated
-query and retains the instruction definition. In the deliberate swap
-test this is the only symmetry equation. Earlier evidence for this
-shader compared the game and raw FXC under 19 additional equations.
-For the deliberate swap on `EC21452B378AE81B`, Z3 and cvc5 give
-the following results.
-
-| Saved query | Result | Meaning |
-|---|---|---|
-| `other-goals.smt2` | UNSAT | The other 112 obligations hold. Both programs also agree on the sampled frame alpha and saturated opacity entering the last `max`. |
-| `signed-zero.smt2` | UNSAT | Given frame alpha −0, opacity +0 and a second-operand tie for these two input orders, FXC must produce +0 and the edited copy must produce −0 on both alpha lanes. |
-| `witness.smt2` | SAT | One concrete assignment to every input and opaque function satisfies the remaining equations and violates the original output comparison. All 114 obligations are present. |
-
-The last check rules out a vacuous implication from contradictory
-assumptions. Its abstract operators deliberately use simple total
-functions. The WARP experiment separately demonstrates a real device
-difference. The signed-zero hypotheses play no part in validating
-the shader used to build the cache.
+Our [hardware and WARP measurements](GPU-TESTING.md) include a glass
+shader on which exchanging the two inputs to `max` changed a result bit.
 
 ### 6. Check and reproduce the refutations
 
@@ -786,6 +405,7 @@ deterministic instruction semantics, including the same interpretation of
 identical ordered arithmetic operations. A driver could choose different
 contractions or precision based on surrounding instructions.
 
+The two reference caches reproduce the original programs without edits.
 The optional backend requires [vkd3d-shader](https://gitlab.winehq.org/wine/vkd3d)
 1.7 or later for its public `vkd3d_shader_serialize_dxbc` API. On x64 Windows,
 `scripts/get-dxbc-writer.ps1` downloads pinned [Fedora MinGW binaries](https://packages.fedoraproject.org/pkgs/vkd3d/mingw64-vkd3d/fedora-44.html)
@@ -799,8 +419,6 @@ read saved bytes without this dependency.
 uv run --extra cvc5 sm-shaders prove output --selector 02B6320EEE89A166 `
   --restore-order --proof-tree --evidence build\part-check --cvc5
 uv run --extra cvc5 sm-shaders replay build\part-check --corpus output --cvc5
-uv run sm-shaders gpu-fuzz output --shader main_part `
-  --selector SM_SHADER_02B6320EEE89A166 --restore-order --bitwise
 ```
 
 The compiler pass has three steps.
@@ -843,139 +461,9 @@ and reordered instructions and links to each location. **Replay bundle**
 includes both outputs. A local check on the
 restored result verifies the original FXC proof, the exact token edits,
 unchanged chunks, the recorded splits and the new proof. Run
-`node src/shader_toolchain/reader/check-library.js --restored build/library`
-for the same checks across the export. Python replay recompiles the source
+`node src/shader_toolchain/reader/check-library.js --restored build/ordered-library`
+for the same checks on an export made with `--restore-order`. Python replay recompiles the source
 and rederives the plan without trusting a supplied list of edits.
-
-## Reproduce the complete cache check
-
-Use the same original cache used to reconstruct `output`. The optional
-`--original-cache` and `--rebuilt-cache` checks include the job and resource
-tables, shader descriptors, bundle indices, original program bytes and the
-actual contents after BSCD compression. A fresh build with `--byte-exact`
-also checks every unpacked DXBC and the final SBC file against the original.
-Use `--recompile-all` to investigate deliberately changed bytes instead.
-
-```powershell
-uv run sm-shaders build output build\compiled.sbc --byte-exact --jobs 8
-uv run --extra cvc5 sm-shaders prove output --require-all --cvc5 --fp32 `
-  --original-cache $original --rebuilt-cache build\compiled.sbc `
-  --timeout-ms 12000 -j 8 --evidence build\proofs
-uv run --extra cvc5 sm-shaders replay build\library --corpus output `
-  --original-cache $original --rebuilt-cache build\compiled.sbc --require-all `
-  --cvc5 --fp32 -j 8 --report build\replayed.json
-uv run --extra cvc5 sm-shaders prove-fp32 --cvc5 --proof-tree --evidence build\laws
-```
-
-To check both builds in one run, also build the ordered cache.
-
-```powershell
-uv run sm-shaders build output build\ordered.sbc --restore-order --jobs 8
-uv run --extra cvc5 sm-shaders prove output --restore-order --cvc5 --require-all `
-  --original-cache $original --rebuilt-cache build\compiled.sbc `
-  --restored-cache build\ordered.sbc --report build\both.json -j 8
-```
-
-`--restored-cache` also works with `replay` on evidence containing both
-outputs. Passing a restored cache as `--rebuilt-cache` will fail if the
-packed program disagrees with ordinary FXC output.
-
-### Inspect the actual packed bytes
-
-Pass the same caches to the viewer export to include the decompressed
-shaders. This command checks the entire job table, each original shader
-and both rebuilt outputs before publishing the library.
-
-```powershell
-uv run --extra cvc5 sm-shaders export output build\cache-view --viewer --verify-shared `
-  --cvc5 --fp32 --restore-order --require-all --original-cache $original `
-  --rebuilt-cache build\compiled.sbc --restored-cache build\ordered.sbc -j 8
-node src/shader_toolchain/reader/check-library.js build/cache-view --byte-exact --corpus output --require-all
-node src/shader_toolchain/reader/check-library.js build/cache-view --restored
-```
-
-In **Proof summary** or **DXBC diff**, **Packed FXC** and **Packed ordered**
-compare the extracted shader to the game. Choose **DXBC bytes** for the
-full file or a particular chunk. **Packing changes** instead compares the
-program before and after compression. Try
-`#6572AB2328561F6E/diff/restored/packed/packing` and select `ISGN` or
-`SHEX`. The two sides have different signatures and identical instructions.
-**Evidence** shows the chunk order and fingerprints. **Packed** downloads
-the selected DXBC, including the actual container header.
-
-For an offline check, use a trusted copy of `check-library.js`.
-`--byte-exact` requires raw FXC program identity and a packed FXC capture
-whose complete bytes match the original. It rejects missing captures,
-symbolic comparisons and the `--restored` option. Add `--corpus DIR` and
-`--require-all` to check every original DXBC against an independent extraction.
-The portable checker reads the captured shaders. Use `build --byte-exact`
-to verify fresh compilation and the complete compressed file.
-
-The browser and Node independently check that every supplied chunk survived
-unchanged. They compare the extracted bytes to the original and allow only
-the empty signature additions described below. Compiler output and extracted
-bytes share the same proof since the program and interface are preserved.
-The portable checks cover captured blobs. Use `replay` with the original and
-rebuilt SBCs to independently verify the job table and extract those bytes
-again. A capture from a different bundle slot or a substituted shader fails
-the comparison. A cache hash in a downloaded file alone cannot prove its
-origin.
-
-`report.json` in the evidence directory (or `proofs.json` in a library)
-records each descriptor, flags, source and binary digests, result and
-applicable solver details. Each evidence subdirectory holds `input.hlsl`,
-`original.dxbc`, `rebuilt.dxbc` and `result.json`. Symbolic cases add
-`query.smt2` and optional `z3.proof`. Exact matches need no solver. A
-`--report` file alone is a summary with per-shader results. Keep the
-evidence directory or library to replay it.
-
-`replay` accepts either directory, a single evidence subdirectory, or a
-downloaded viewer JSON bundle. It checks hashes, recompiles the captured
-input, regenerates the formula and solves it again. It never runs supplied
-SMT commands or JavaScript. `--corpus` binds the original to a local manifest.
-Use `prove` to test **current source edits**. A saved bundle alone is a
-reproducible claim and supplies no independent provenance.
-
-### Prove the shared entry points
-
-With `export --viewer --verify-shared`, each shared module and all of its
-headers are copied to `shared/` inside the library. FXC compiles both forms
-of each shader. The export only succeeds when every standalone result has
-a successful proof or exact match and each direct shared compilation produces
-the same binary. Native replay automatically checks the embedded tree.
-
-Open **Evidence → Shared HLSL**. The browser expands the displayed lines
-with the recovered definitions and checks the exact input hash before
-offering **Shared FXC input** and **Shared replay bundle**. Replay the
-download the same way as the regular bundle. It compiles the full shared
-entry point without the standalone specialization pass. The local browser
-check re-expands both visible forms and checks the saved input hashes.
-Only native replay invokes FXC.
-
-To apply a viewer proof to a separate copy of the readable shared sources,
-unpack the HLSL ZIP and add `--shared` to native replay.
-
-```powershell
-uv run --extra cvc5 sm-shaders replay build/library --corpus output `
-  --shared build/unpacked/shared --require-all --cvc5 --report build/paired.json
-```
-
-Replay first proves the standalone input. It then compiles the corresponding
-shared entry point directly through FXC with the recovered definitions and
-the includes from the supplied directory. Each result must have the same
-SHA-256 as the raw compiler output that was just verified, before any operand
-permutations. The report's `shared` table records both the shared compiler
-input and output hashes. This also covers a differently formatted tree or
-refactored headers that still produce exactly the same bytes. If FXC produces
-a different program, run `prove --shared` on that tree for its own proof.
-
-The trusted boundary includes Microsoft's shader reflection and compiler
-toolchain, our DXBC decoder, symbolic execution and obligation generation,
-the selected instruction assumptions and the proof solvers. Both solvers
-receive the same formula. Neither can detect a mistake common to that
-formula. The method assumes valid SM5 programs, defined accesses and the
-same external pipeline state. It makes no claim about undefined behavior,
-unrelated compiler versions, game integration or rendered frames.
 
 ## Research behind the design
 

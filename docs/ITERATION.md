@@ -1,20 +1,20 @@
 # Faster shader iteration
 
-Run `sm-shaders check` in a checkout with a reconstructed corpus in `output`.
+Start with [a reconstructed corpus](../README.md#read-your-own-cache) in `output`.
 Use `--corpus DIR` to select a different corpus. Each check reads the selected
 original DXBC files and verifies their manifest hashes. It never writes to the
 corpus or game.
 
 ## Working on a shader
 
+Start with a single painted pixel shader. Then watch a sample of the
+family as you edit. Stop the watch with Ctrl+C before checking the
+whole module and writing the report.
+
 ```powershell
-uv run sm-shaders check main_part --selector 0005E3CE8AA239F3
+uv run sm-shaders check main_part --selector 9DDDCDCF5761B059
 uv run sm-shaders check main_part --program-exact --quick --watch
-uv run sm-shaders check main_part --quick
-uv run sm-shaders check main_part main_asset --quick 16 --watch
-uv run sm-shaders check main_part --quick 16 --restore-order --preview build/ordered-live --watch
-uv run sm-shaders check main_part --report build/material-check.json
-uv run --extra cvc5 sm-shaders check main_part --strict
+uv run sm-shaders check main_part --program-exact --report build/material-check.json
 ```
 
 By default the command examines **all** variants in the selected modules and
@@ -35,7 +35,8 @@ whole corpus. A single selector can be given with or without `SM_SHADER_`.
   The checker reuses cached evidence and remembers failed selectors for
   the next exact `--quick` run. This policy works with `--preview` and
   `--watch` and excludes `--restore-order`.
-* `--strict` cross-checks symbolic proofs with cvc5. This still permits
+* `--strict` cross-checks symbolic proofs with cvc5. Use
+  `uv run --extra cvc5 sm-shaders check main_part --strict`. This still permits
   explicit floating-point symmetry assumptions. Add `--ordered-only` to
   reject those assumptions. Exact binary matches need no solver.
 * `--restore-order` checks the raw compiler result, then restores operand
@@ -73,7 +74,7 @@ including inline entry points and shared headers. The module filter controls
 which consumers are checked. Choose the correct base commit and start with
 an unedited corpus. Missing blocks, overlaps, added or removed assets, and
 fixture changes are rejected. Structural recipe edits still require a real
-recipe refresh. The preview does not publish an updated corpus.
+[recipe refresh](../WORKFLOW.md#change-a-recipe). The preview leaves the corpus unchanged.
 
 ## Viewing changes
 
@@ -81,7 +82,7 @@ recipe refresh. The preview does not publish an updated corpus.
 uv run sm-shaders check main_part --quick --watch --preview build/material-live
 ```
 
-Open the printed `index.html`. The page follows new revisions through local
+Open the printed `index.html` in the [offline reader](SHADER-LIBRARY.md). The page follows new revisions through local
 scripts and keeps the selected shader and diff URL. Each revision has a
 separate directory so the previous comparison remains available. Use a new
 directory per watch session. These directories can grow during long sessions.
@@ -98,20 +99,18 @@ numbered revision directory.
 ```powershell
 uv run --extra cvc5 sm-shaders replay build/material-live/1 --corpus output --cvc5
 node build/material-live/1/_reader/check-library.js build/material-live/1
-node build/ordered-live/1/_reader/check-library.js --restored build/ordered-live/1
 ```
 
 ## Device checks and releases
 
-Build the current harness with `./scripts/build-gpu-harness.ps1`. Device
-comparisons are opt-in. The command below uses strict bit comparisons with a
-fixed seed and displays how many runs were reused.
+Build the [D3D11 test runner](GPU-TESTING.md#run-one-comparison) first.
+The development command below uses strict bit comparisons with a fixed
+seed and displays how many runs were reused. The release example checks
+all variants in one module from scratch.
 
 ```powershell
 uv run sm-shaders check main_part --quick --device both --cases 64
 uv run --extra cvc5 sm-shaders check main_slant --ordered-only --release build/slant-check
-uv run --extra cvc5 sm-shaders check post_fxaa --release build/fxaa-check --cases 256
-uv run --extra cvc5 sm-shaders check post_clouds --restore-order --release build/clouds-check
 ```
 
 `--device` accepts `warp`, `hardware` or `both`. Only candidates with
@@ -152,13 +151,13 @@ its output to match the verified standalone compilation. It publishes
 The report records the shared input and output hashes. By default the
 release also checks the reference FP32 lemmas. Conditional proofs retain
 their labels and reference-model restrictions.
-Use the separate [cache binding checks](TRANSLATION-VALIDATION.md) when
+Use the separate [cache checks](TRANSLATION-VALIDATION.md#reproduce-the-complete-cache-check) when
 shipping a rebuilt SBC. Refresh recipe edits into the corpus before release.
 
 With `--program-exact`, the release requires both the native checker and
 Node to confirm program identity before device tests and publication.
 This mode checks the selected modules. To verify the packed DXBC and
-the entire compressed SBC, use [`build --byte-exact`](TRANSLATION-VALIDATION.md#require-byte-identity-for-publication).
+the entire compressed SBC, use [`build --byte-exact`](../WORKFLOW.md#rebuild-the-cache).
 
 With `--ordered-only`, the release requires every raw FXC program to pass
 without any arithmetic swap assumptions. It skips the unused reference
