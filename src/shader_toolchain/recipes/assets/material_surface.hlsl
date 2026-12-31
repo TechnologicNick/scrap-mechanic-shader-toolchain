@@ -128,26 +128,20 @@ float2 RemapMetalResponse(float2 response)
 #endif
 
 #if SM_SURFACE
+struct MaterialResponse
+{
+    float gloss;
+    float specular;
+    float glow;
+};
+
 struct MaterialSurface
 {
-    // FXC uses the field order to schedule values across a dissolve discard.
-    // Returning the normal first for glass preserves both normalization products.
-#if PS_WATER
-    float3 albedo;
-    float gloss;
-    float specular;
-    float3 normal;
-#else
     float3 normal;
     float3 albedo;
-    float specular;
-    float gloss;
-#endif
-    float glow;
     float coverage;
-#if SM_THICKNESS
     float thickness;
-#endif
+    MaterialResponse response;
 };
 
 #if !TERRAIN_WATER
@@ -184,86 +178,91 @@ float3 MaterialAlbedo(MaterialVaryings input, float4 diffuse)
 #if PS_AGS_TEX
 // Mesh decals take coverage from the diffuse texture. AGS contains an
 // albedo boost, gloss, specular intensity and glow, in that order.
-MaterialSurface ReadAgsDecal(MaterialVaryings input)
+MaterialResponse ReadAgsDecal(MaterialVaryings input, out float3 normal,
+                              out float3 albedo, out float coverage)
 {
-    MaterialSurface surface;
+    MaterialResponse response;
     float4 ags = tAgs.SampleBias(LinearWrapWrap, input.uv.xy, cb_fMipBias);
     float albedoGain = 1.0 + ags.r;
-    surface.specular = ags.b;
-    surface.gloss = ags.g;
+    response.specular = ags.b;
+    response.gloss = ags.g;
 
     // Cutout decals evaluate the normal map only after the coverage test.
 #if !PS_ALPHA_CUTOFF
-    surface.normal = MaterialNormal(input);
+    normal = MaterialNormal(input);
 #endif
     float4 diffuse = SampleDiffuse(input, input.uv.xy);
-    surface.coverage = diffuse.a;
+    coverage = diffuse.a;
 #if PS_ALPHA_CUTOFF
-    if (surface.coverage < 0.5)
+    if (coverage < 0.5)
         discard;
 #endif
-    surface.albedo = MaterialAlbedo(input, diffuse) * albedoGain;
-    surface.glow = ags.a * MaterialTint(input).a;
+    albedo = MaterialAlbedo(input, diffuse) * albedoGain;
+    response.glow = ags.a * MaterialTint(input).a;
 #if PS_ALPHA_CUTOFF
-    surface.normal = MaterialNormal(input);
+    normal = MaterialNormal(input);
 #endif
-    return surface;
+    return response;
 }
 #endif
 
 #if SM_GRUNGE
-void ApplyGrunge(MaterialVaryings input, inout MaterialSurface surface)
+void ApplyGrunge(MaterialVaryings input, inout float3 albedo, inout MaterialResponse material)
 {
     float mask = GrungeMask(input.worldPosition);
 #if PS_GRUNGE_COLOR_ADD
-    surface.albedo += (cb_grunge.vColor - surface.albedo) * mask;
+    albedo += (cb_grunge.vColor - albedo) * mask;
 #else
-    surface.albedo = lerp(surface.albedo, surface.albedo * cb_grunge.vColor, mask);
+    albedo = lerp(albedo, albedo * cb_grunge.vColor, mask);
 #endif
 #if PS_GRUNGE_AO
     // The multiply-add negates the AO coefficient before multiplication.
     float occlusion = 1.0 + mask * -cb_grunge.fAo;
 #endif
-    float2 response = GrungeResponse(float2(surface.specular, surface.gloss), mask);
-    surface.specular = response.x;
-    surface.gloss = response.y;
+    float2 response = GrungeResponse(float2(material.specular, material.gloss), mask);
+    material.specular = response.x;
+    material.gloss = response.y;
 #if PS_GRUNGE_AO
 #if TRANSFER_OCCLUSION
     occlusion *= input.occlusion;
 #endif
-    surface.albedo *= occlusion;
+    albedo *= occlusion;
 #endif
 }
 #endif
 
-MaterialSurface ReadSurface(MaterialVaryings input)
+// Return the lighting channels together. FXC keeps these values live across
+// both the texture cutout and the dissolve discard in the original passes.
+MaterialResponse SampleSurface(MaterialVaryings input, out float3 normal, out float3 albedo,
+                               out float coverage, out float thickness)
 {
-    MaterialSurface surface;
+    MaterialResponse response;
+    thickness = 0.0;
 #if PS_SET_PARAMS
-    surface.normal = MaterialNormal(input);
-    surface.albedo = cb_offset.vDiffuse;
-    surface.gloss = cb_offset.fGloss;
-    surface.specular = cb_offset.fSpecular;
-    surface.glow = cb_offset.fGlow;
-    surface.coverage = cb_offset.fAlpha;
+    normal = MaterialNormal(input);
+    albedo = cb_offset.vDiffuse;
+    response.gloss = cb_offset.fGloss;
+    response.specular = cb_offset.fSpecular;
+    response.glow = cb_offset.fGlow;
+    coverage = cb_offset.fAlpha;
 #elif PS_AGS_TEX
-    surface = ReadAgsDecal(input);
+    response = ReadAgsDecal(input, normal, albedo, coverage);
 #else
     float3 view = normalize(-input.viewPosition);
 #if PS_ASG_TEX
     float4 asg = ReadAsg(input);
-    surface.coverage = asg.r;
-    surface.gloss = asg.g;
-    surface.glow = asg.b * MaterialTint(input).a;
-    surface.specular = asg.a;
+    coverage = asg.r;
+    response.gloss = asg.g;
+    response.glow = asg.b * MaterialTint(input).a;
+    response.specular = asg.a;
 #if PS_ALPHA_CUTOFF
-    if (surface.coverage < 0.5)
+    if (coverage < 0.5)
         discard;
 #endif
 #else
-    surface.specular = 0.0;
-    surface.gloss = 0.0;
-    surface.glow = 0.0;
+    response.specular = 0.0;
+    response.gloss = 0.0;
+    response.glow = 0.0;
 #endif
 #if TRANSFER_CUTOFF
     float distance = DissolveDistance(input);
@@ -271,33 +270,33 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     float fade = pow(inside, cb_dissolve.fFadePower);
 #endif
 
-    surface.normal = MaterialNormal(input);
+    normal = MaterialNormal(input);
 #if SM_CAP_UV
-    float2 capUv = MaterialCapUv(surface.normal, view);
+    float2 capUv = MaterialCapUv(normal, view);
 #endif
 #if SM_THICKNESS
-    surface.thickness = TranslucentThickness(input, surface.normal, view);
+    thickness = TranslucentThickness(input, normal, view);
 #endif
 #if PS_NO_DIF_TEX
     float4 diffuse = 0.0;
 #elif PS_TRANSLUCENT_MAP_DIF && !PS_FBDRF_DIF
     float4 diffuse = tDif.Sample(LinearClampClamp,
-        TranslucentUv(surface.normal, view, surface.thickness));
+        TranslucentUv(normal, view, thickness));
 #elif PS_MAT_CAP_DIF && !PS_FBDRF_DIF
     float4 diffuse = SampleDiffuse(input, capUv);
 #else
-    float4 diffuse = ReadDiffuse(input, surface.normal, view);
+    float4 diffuse = ReadDiffuse(input, normal, view);
 #endif
 #if !PS_ASG_TEX
-    surface.coverage = diffuse.a;
+    coverage = diffuse.a;
 #if PS_ALPHA_CUTOFF
-    if (surface.coverage < 0.5)
+    if (coverage < 0.5)
         discard;
 #endif
 #endif
 #if PS_TRANSLUCENT_MAP_ADD
     diffuse += tTranslucentMap.Sample(LinearClampClamp,
-        TranslucentUv(surface.normal, view, surface.thickness));
+        TranslucentUv(normal, view, thickness));
 #endif
 #if PS_PAINT_GRADIENT_MAP
     diffuse.rgb = UnpackPaint(input.accentColor).rgb;
@@ -306,54 +305,51 @@ MaterialSurface ReadSurface(MaterialVaryings input)
     float3 cap = tMatCap.Sample(LinearClampClamp, capUv).rgb;
     diffuse.rgb = lerp(diffuse.rgb, cap, asg.b);
 #if PS_MAT_CAP_MASKED
-    surface.glow = 0.0;
+    response.glow = 0.0;
 #endif
 #endif
-    surface.albedo = MaterialAlbedo(input, diffuse);
+    albedo = MaterialAlbedo(input, diffuse);
 #if PS_MATERIAL_SKIN
-    surface.albedo *= cb_profiles.arrSkin[vPaletteIndices.x].vSkinColor.rgb;
 #if PS_SHADER_QUALITY_LOW && PS_PERM_GBUFFER
-    float thickness = tThickness.Sample(LinearWrapWrap, input.uv.xy).r;
-    surface.albedo += (cb_profiles.arrSkin[vPaletteIndices.x].vSubdermalColor.rgb * thickness) * 1.2;
+    float skinThickness = tThickness.Sample(LinearWrapWrap, input.uv.xy).r;
+    float3 subsurface = (cb_profiles.arrSkin[vPaletteIndices.x].vSubdermalColor.rgb * skinThickness) * 1.2;
+#else
+    float3 subsurface = 0.0;
 #endif
+    albedo = albedo * cb_profiles.arrSkin[vPaletteIndices.x].vSkinColor.rgb + subsurface;
 #endif
 #if PS_AO_TEX && !(PS_NO_COLOR_BLEND && PS_NO_DIF_TEX)
-    surface.albedo *= tAo.SampleBias(LinearWrapWrap, input.detailUv, cb_fMipBias).r;
+    albedo *= tAo.SampleBias(LinearWrapWrap, input.detailUv, cb_fMipBias).r;
 #endif
 #if SM_GRUNGE
-    ApplyGrunge(input, surface);
+    ApplyGrunge(input, albedo, response);
 #elif TRANSFER_OCCLUSION && !PS_MATERIAL_FOILAGED
-    surface.albedo *= input.occlusion;
+    albedo *= input.occlusion;
 #endif
 #if PS_GLOBAL_PULSE
-    surface.glow *= cb_fGlobalPulse;
+    response.glow *= cb_fGlobalPulse;
 #endif
 #if PARALLAX_PLANE
-#if SM_THICKNESS
-    surface.albedo += ParallaxLayer(input, surface.normal, view, surface.thickness);
-#else
-    surface.albedo += ParallaxLayer(input, surface.normal, view, 0.0);
-#endif
+    albedo += ParallaxLayer(input, normal, view, thickness);
 #endif
 #if PS_LIGHT_CAP || PS_LIGHT_CAP_MASKED
-    float4 lit = ApplyLightCap(input, capUv, float4(surface.albedo, surface.glow));
-    surface.albedo = lit.rgb;
-    surface.glow = lit.a;
+    float4 lit = ApplyLightCap(input, capUv, float4(albedo, response.glow));
+    albedo = lit.rgb;
+    response.glow = lit.a;
 #endif
 #if TRANSFER_CUTOFF
     float4 edge = lerp(cb_dissolve.vStartColor, cb_dissolve.vEndColor, fade);
-    surface.albedo = lerp(edge.rgb, surface.albedo, fade);
-    surface.glow = lerp(edge.a, surface.glow, fade);
+    albedo = lerp(edge.rgb, albedo, fade);
+    response.glow = lerp(edge.a, response.glow, fade);
 #endif
+#endif
+    return response;
+}
 
-#if PS_MATERIAL_METAL && PS_METAL_REMAP_GLOSS_REFLECT && !PS_PERM_GBUFFER
-    // Previews use the final response here. PackMaterial handles the G-buffer pass.
-    float2 metal = RemapMetalResponse(float2(surface.specular, surface.gloss));
-    surface.specular = metal.x;
-    surface.gloss = metal.y;
-#endif
-#endif
-    return surface;
+void ReadSurface(MaterialVaryings input, out MaterialSurface surface)
+{
+    surface.response = SampleSurface(input, surface.normal, surface.albedo,
+                                     surface.coverage, surface.thickness);
 }
 #endif
 #endif

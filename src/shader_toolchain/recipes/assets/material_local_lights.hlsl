@@ -27,7 +27,7 @@ float3 LocalLightColor(MaterialSurface surface, float3 view, float3 direction,
 {
     float3 color = ScaleLightBytes(packed, diffuse);
 #if !PS_WATER
-    GlassResponse response = PrepareGlassResponse(surface);
+    GlassResponse response = PrepareGlassResponse(surface.response);
     float peak = GlassHighlight(response, surface.normal, view, direction, intensity);
     highlight = max(peak, highlight);
     transmitted = max(diffuse * intensity, transmitted);
@@ -147,12 +147,12 @@ float3 AccumulateClusterLights(MaterialVaryings input, MaterialSurface surface, 
 #if PS_WATER && PS_REFLECTION_MULTI
     // Water prepares reflection and ambient lighting together. Glass
     // computes the same ray after its point and spot highlights.
-    ProbeRay ray = MaterialProbeRay(reflect(-view, surface.normal), 1.0 - surface.gloss);
+    ProbeRay ray = MaterialProbeRay(reflect(-view, surface.normal), 1.0 - surface.response.gloss);
 #endif
     float3 world = mul(viewToWorld, float4(input.viewPosition, 1)).xyz;
     receiver.world = world;
 #if !PS_WATER && PS_REFLECTION_MULTI
-    float roughness = 1.0 - surface.gloss;
+    float roughness = 1.0 - surface.response.gloss;
 #endif
     receiver.neighbor = world + ddx_coarse(world) + ddy_coarse(world);
 #if PS_WATER

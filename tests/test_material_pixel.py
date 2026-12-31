@@ -615,7 +615,8 @@ void main(MaterialVaryings input, out float4 material : SV_Target0, out float2 n
 @pytest.mark.parametrize("high_quality", [False, True])
 def test_opaque_glass_limits_transmission_by_shadow_visibility(high_quality: bool) -> None:
     source = """
-struct MaterialSurface { float3 normal; float gloss, specular; };
+struct MaterialResponse { float gloss, specular, glow; };
+struct MaterialSurface { float3 normal; MaterialResponse response; };
 struct Glass { float fTransmissionRange, fTransmissionBase; };
 cbuffer Frame : register(b1) {
     Glass cb_glass;
@@ -635,7 +636,7 @@ float main(float4 normalAndShadow : NORMAL, float3 light : DIR) : SV_Target {
     float visibility = 1.0;
 #endif
     GlassView eye = (GlassView)0;
-    GlassResponse response = PrepareGlassResponse(surface);
+    GlassResponse response = PrepareGlassResponse(surface.response);
     return GlassSun(surface, eye, response, light, 1.0, visibility).transmitted;
 }
 """

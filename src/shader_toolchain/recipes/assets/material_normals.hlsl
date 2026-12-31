@@ -23,6 +23,7 @@ float2 OrientDetailNormal(MaterialVaryings input, float2 detail)
 #if (PS_SCROLL_MAP_UV0 || (PS_SCROLL_MAP_UV1 && !PS_PERM_VISUALIZATION)) && !PS_SHADER_QUALITY_LOW
 float2 ScrollUv(float2 uv)
 {
+    float phase = frac(cb_scroll_map.fScrollSpeed * cb_fTime);
     float2 encoded = tScrollMap.Sample(LinearWrapWrap, uv);
 #if PS_PERM_VISUALIZATION
     float2 speed = encoded == (128.0 / 255.0) ? 0.0 : encoded * 2.0 - 1.0;
@@ -30,7 +31,7 @@ float2 ScrollUv(float2 uv)
     encoded = encoded == (128.0 / 255.0) ? 0.5 : encoded;
     float2 speed = encoded * 2.0 - 1.0;
 #endif
-    return uv - speed * frac(cb_scroll_map.fScrollSpeed * cb_fTime);
+    return uv - speed * phase;
 }
 #endif
 

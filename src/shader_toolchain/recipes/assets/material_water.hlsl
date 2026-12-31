@@ -10,18 +10,18 @@ struct WaterResponse
 WaterResponse PrepareWaterResponse(MaterialSurface surface, float3 view)
 {
     float3 light = normalize(-cb_vDirectionalLightDirectionView);
-    float roughness = 1.0 - surface.gloss;
+    float roughness = 1.0 - surface.response.gloss;
     float smoothness = 1.0 - roughness * roughness;
     float3 halfVector = normalize(light + view);
     float alignment = abs(dot(halfVector, surface.normal) * 0.5 + 0.5);
     float facing = max(0.01, dot(surface.normal, view));
-    float fresnel = 1.0 - min(1.0, pow(facing, max(0.1, 4.0 * surface.gloss)));
+    float fresnel = 1.0 - min(1.0, pow(facing, max(0.1, 4.0 * surface.response.gloss)));
     float opacity = clamp(fresnel, 0.25, 0.8);
     float peak = smoothstep(0.995 * smoothness, 1.0, alignment * alignment);
     float highlight = saturate(peak * smoothness);
 
-    float alpha = opacity * surface.specular + highlight;
-    alpha = saturate((1.0 - surface.specular) * 0.25 + alpha);
+    float alpha = opacity * surface.response.specular + highlight;
+    alpha = saturate((1.0 - surface.response.specular) * 0.25 + alpha);
     WaterResponse response = { highlight, alpha };
     return response;
 }
@@ -31,13 +31,14 @@ ForwardOutput ShadeWater(MaterialVaryings input)
 {
     TestSceneDepth(input.screen);
     float3 view = normalize(-input.viewPosition);
-    MaterialSurface surface = ReadSurface(input);
+    MaterialSurface surface;
+    ReadSurface(input, surface);
     WaterResponse response = PrepareWaterResponse(surface, view);
     float3 illumination = cb_vDirectionalLightColor;
     float3 reflection = 0.12;
 #if PS_REFLECTION_SINGLE
     float3 ray = mul((float3x3)viewToWorld, reflect(-view, surface.normal));
-    float lod = ProbeLod(surface.gloss);
+    float lod = ProbeLod(surface.response.gloss);
     reflection = taReflection.SampleLevel(LinearMirrorMirror, float3(ProbeUv(ray), 0), lod).rgb;
     float3 ambient = 0.0;
     if (!bool(cb_fDirectionalLightIntensity))
@@ -48,7 +49,7 @@ ForwardOutput ShadeWater(MaterialVaryings input)
     illumination += ambient;
 #endif
     float3 color = surface.albedo * illumination + illumination * response.highlight;
-    color += reflection * surface.specular;
+    color += reflection * surface.response.specular;
     float alpha = max(1.2, 1.5 * (response.opacity * cb_fDirectionalLightIntensity));
     return AccumulateBehind(color, alpha, input.screen.z, color);
 }
@@ -74,14 +75,15 @@ float2 WaterFrameUv(MaterialVaryings input, float3 view, float3 normal)
 ForwardOutput ShadeWater(MaterialVaryings input)
 {
     float3 view = normalize(-input.viewPosition);
-    MaterialSurface surface = ReadSurface(input);
+    MaterialSurface surface;
+    ReadSurface(input, surface);
     WaterResponse response = PrepareWaterResponse(surface, view);
     float3 reflection = 0.0;
 #if PS_REFLECTION_SINGLE
     float3 ray = mul((float3x3)viewToWorld, reflect(-view, surface.normal));
-    float lod = ProbeLod(surface.gloss);
+    float lod = ProbeLod(surface.response.gloss);
     float3 address = float3(ProbeUv(ray), 0);
-    reflection = taReflection.SampleLevel(LinearMirrorMirror, address, lod).rgb * surface.specular;
+    reflection = taReflection.SampleLevel(LinearMirrorMirror, address, lod).rgb * surface.response.specular;
 #endif
     MaterialLighting lights = (MaterialLighting)0;
     lights.strongest = cb_vDirectionalLightColor;
@@ -91,7 +93,7 @@ ForwardOutput ShadeWater(MaterialVaryings input)
     if (InLightGrid(depth))
         probe = AccumulateClusterLights(input, surface, view, depth, normalizedDepth, lights);
 #if PS_REFLECTION_MULTI
-    reflection = probe * surface.specular;
+    reflection = probe * surface.response.specular;
 #endif
     float3 illumination = lights.strongest + lights.additive;
 #if PS_SHADER_QUALITY_HIGH
@@ -103,7 +105,7 @@ ForwardOutput ShadeWater(MaterialVaryings input)
     indirect *= range;
     reflection = lerp(reflection, indirect, 4.0 * (average * average));
 #endif
-    float3 color = lerp(surface.albedo * illumination, reflection, surface.specular);
+    float3 color = lerp(surface.albedo * illumination, reflection, surface.response.specular);
     color += illumination * response.highlight;
     if (response.opacity > 0.001)
     {

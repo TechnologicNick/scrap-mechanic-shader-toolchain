@@ -43,12 +43,12 @@ struct GlassResponse
     float exponent;
 };
 
-GlassResponse PrepareGlassResponse(MaterialSurface surface)
+GlassResponse PrepareGlassResponse(MaterialResponse material)
 {
     GlassResponse response;
-    float glossSquared = surface.gloss * surface.gloss;
-    response.roughness = 1.0 - surface.gloss;
-    response.scale = dot(surface.specular.xx, surface.gloss.xx);
+    float glossSquared = material.gloss * material.gloss;
+    response.roughness = 1.0 - material.gloss;
+    response.scale = dot(material.specular.xx, material.gloss.xx);
     response.exponent = glossSquared * 750.0 + 35.0;
     return response;
 }
@@ -95,11 +95,12 @@ MaterialLighting GlassSun(MaterialSurface surface, GlassView view, GlassResponse
 
 float GlassFresnel(MaterialSurface surface, float3 view)
 {
+    float gloss = surface.response.gloss;
     float facing = dot(view, surface.normal);
 #if PS_LEGACY_GLASS
-    float base = surface.gloss * 0.12 + 0.01;
+    float base = gloss * 0.12 + 0.01;
 #else
-    float base = surface.gloss * 0.5 + 0.01;
+    float base = gloss * 0.5 + 0.01;
 #endif
     return base + (1.0 - base) * pow(1.0 - facing, 5.0);
 }
@@ -109,19 +110,21 @@ float GlassFresnel(MaterialSurface surface, float3 view)
 #if PS_SHADER_QUALITY_LOW && !PS_GLASS_OPAQUE
 float SurfaceHighlight(MaterialSurface surface, float3 view, float3 light, float visibility)
 {
+    MaterialResponse material = surface.response;
     float3 halfVector = normalize(light + view);
     float alignment = abs(dot(halfVector, surface.normal) * 0.5 + 0.5);
-    float gloss2 = surface.gloss * surface.gloss;
-    float bias = (1.0 - surface.specular) + gloss2 * -0.5;
+    float diffuseShare = 1.0 - material.specular;
+    float gloss2 = material.gloss * material.gloss;
+    float bias = diffuseShare + gloss2 * -0.5;
     float peak = pow(alignment, gloss2 * 750.0 + 35.0);
-    float scale = dot(surface.specular.xx, surface.gloss.xx);
+    float scale = dot(material.specular.xx, material.gloss.xx);
 
     float grazing = 1.0 - abs(dot(view, surface.normal));
 #if PS_MATERIAL_METAL || PS_MATERIAL_HAIR
-    float rim = pow(max(0.01, grazing * (0.5 + surface.gloss)), gloss2 * 2.4 + 1.8);
+    float rim = pow(max(0.01, grazing * (0.5 + material.gloss)), gloss2 * 2.4 + 1.8);
 #else
-    float exponent = gloss2 * (surface.specular * 1.2 + 0.5) + 1.8;
-    float rim = pow(max(0.01, grazing * (1.0 + surface.gloss)), max(0.01, exponent));
+    float exponent = gloss2 * (material.specular * 1.2 + 0.5) + 1.8;
+    float rim = pow(max(0.01, grazing * (1.0 + material.gloss)), max(0.01, exponent));
 #endif
     float falloff = (alignment * alignment - bias) * (1.0 + bias);
     return max(saturate(rim * falloff * visibility), peak * visibility * scale);

@@ -48,7 +48,11 @@ float4 commonPS(MaterialVaryings input) : SV_Target0
 float4 commonPS(MaterialVaryings input) : SV_Target0
 {
     float3 view = normalize(-input.viewPosition);
-    MaterialSurface surface = ReadSurface(input);
+    MaterialSurface surface;
+    ReadSurface(input, surface);
+#if PS_MATERIAL_METAL && PS_METAL_REMAP_GLOSS_REFLECT
+    ApplyPreviewMetal(surface.response);
+#endif
 #if PS_ALPHA_CUTOFF
     float alpha = surface.coverage;
 #else

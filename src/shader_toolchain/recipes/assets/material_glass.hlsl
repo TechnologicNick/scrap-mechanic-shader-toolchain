@@ -7,7 +7,7 @@ float3 GlassReflection(MaterialSurface surface, float3 view, float roughness)
     float lod = ProbeLodFromRoughness(roughness);
     float3 address = float3(ProbeUv(ray), 0);
     float3 probe = taReflection.SampleLevel(LinearMirrorMirror, address, lod).rgb;
-    return probe * surface.specular;
+    return probe * surface.response.specular;
 #else
     return 0.12;
 #endif
@@ -77,9 +77,10 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
 {
     TestSceneDepth(input.screen);
     float3 view = normalize(-input.viewPosition);
-    MaterialSurface surface = ReadSurface(input);
+    MaterialSurface surface;
+    ReadSurface(input, surface);
     GlassView eye = PrepareGlassView(input.viewPosition, view);
-    GlassResponse response = PrepareGlassResponse(surface);
+    GlassResponse response = PrepareGlassResponse(surface.response);
     MaterialLighting sun = GlassSun(surface, eye, response, -cb_vDirectionalLightDirectionView, 1.0, 1.0);
 
     float3 ambient = 0.0;
@@ -91,11 +92,11 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
     }
 #endif
     float3 reflection = GlassReflection(surface, view, response.roughness);
-    float3 illumination = lerp(sun.strongest + ambient, 1.0, surface.glow);
+    float3 illumination = lerp(sun.strongest + ambient, 1.0, surface.response.glow);
     float fresnel = GlassFresnel(surface, view);
     float alpha = GlassOpacity(input.frontFace, sun.highlight, fresnel);
     float specular = sun.highlight + fresnel;
-    float3 color = surface.albedo * illumination + reflection * surface.gloss;
+    float3 color = surface.albedo * illumination + reflection * surface.response.gloss;
 #if PS_TRANSPARENT_TINTED && !PS_LEGACY_GLASS_BLOCKS
     // Measure the tint before the specular highlights brighten the glass.
     float darkness = 1.0 - dot(color, float3(0.299, 0.587, 0.114));
@@ -108,9 +109,10 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
 ForwardOutput ShadeGlass(MaterialVaryings input)
 {
     float3 view = normalize(-input.viewPosition);
-    MaterialSurface surface = ReadSurface(input);
+    MaterialSurface surface;
+    ReadSurface(input, surface);
     GlassView eye = PrepareGlassView(input.viewPosition, view);
-    GlassResponse response = PrepareGlassResponse(surface);
+    GlassResponse response = PrepareGlassResponse(surface.response);
     float distance = eye.distance;
     float occlusion = 1.0;
     float visibility = 1.0;
@@ -138,14 +140,14 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
         probe = AccumulateClusterLights(input, surface, view, eye.depth, normalizedDepth, lights);
 #endif
 #if PS_REFLECTION_MULTI && SM_CLUSTERED
-    float3 reflection = probe * surface.specular;
+    float3 reflection = probe * surface.response.specular;
 #elif PS_REFLECTION_MULTI
     float3 reflection = 0.0;
 #else
     float3 reflection = GlassReflection(surface, view, response.roughness);
 #endif
     float3 direct = lights.strongest + lights.additive;
-    float glow = surface.glow;
+    float glow = surface.response.glow;
 #if PS_RESPONSIVE_GLOW
     glow *= saturate(lights.transmitted) * cb_glass.fResponsiveGlowRange + cb_glass.fResponsiveGlowBase;
 #endif
@@ -159,7 +161,7 @@ ForwardOutput ShadeGlass(MaterialVaryings input)
 #if PS_SHADER_QUALITY_HIGH
     reflection += IndirectLight(input.screen.xy) * saturate(distance - 1.0);
 #endif
-    reflection *= surface.gloss;
+    reflection *= surface.response.gloss;
 #if PS_GLASS_OPAQUE
     float3 lit = surface.albedo * illumination + highlight + reflection;
     return WriteForward(ApplyGlowFog(lit, glow, distance, input.fog), glow, 1.0);

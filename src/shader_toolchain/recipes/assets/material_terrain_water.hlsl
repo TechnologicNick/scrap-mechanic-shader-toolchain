@@ -76,7 +76,7 @@ WaterLighting LightWater(MaterialVaryings input, WaterView eye, float3 normal)
 #if SM_CLUSTERED
     MaterialSurface surface = (MaterialSurface)0;
     surface.normal = normal;
-    surface.gloss = gloss;
+    surface.response.gloss = gloss;
     MaterialLighting lights = (MaterialLighting)0;
     lights.strongest = light.irradiance;
     float3 probe = 0.0;

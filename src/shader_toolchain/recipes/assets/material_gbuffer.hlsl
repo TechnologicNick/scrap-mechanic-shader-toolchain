@@ -27,7 +27,7 @@ float AnisotropyAngle(MaterialVaryings input, float3 normal, uint profile)
 // the model encoded in alpha.
 float4 PackMaterial(MaterialVaryings input, MaterialSurface surface)
 {
-    float2 response = float2(surface.specular, surface.gloss);
+    float2 response = float2(surface.response.specular, surface.response.gloss);
 #if PS_MATERIAL_METAL || PS_MATERIAL_HAIR
     uint profile = cb_materialIndex.uIdx;
     float orientation = AnisotropyAngle(input, surface.normal, profile);
@@ -65,12 +65,13 @@ GBuffer WriteGBuffer(MaterialVaryings input)
             discard;
     }
 #endif
-    MaterialSurface surface = ReadSurface(input);
+    MaterialSurface surface;
+    ReadSurface(input, surface);
     GBuffer output;
 #if PS_GBUFFER_BLEND
     output.albedoGlow = float4(surface.albedo, surface.coverage);
 #else
-    output.albedoGlow = float4(surface.albedo, surface.glow);
+    output.albedoGlow = float4(surface.albedo, surface.response.glow);
 #endif
     output.material = PackMaterial(input, surface);
     output.viewNormal = EncodeViewNormal(surface.normal);
