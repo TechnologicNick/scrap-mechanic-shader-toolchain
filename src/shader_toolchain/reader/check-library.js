@@ -206,13 +206,14 @@ async function* snapshots(target, shared, summary) {
 async function main(args) {
   const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
     "ordered-only": {type: "boolean"}, restored: {type: "boolean"}, corpus: {type: "string"},
-    "require-all": {type: "boolean"}, shared: {type: "string"},
+    "byte-exact": {type: "boolean"}, "require-all": {type: "boolean"}, shared: {type: "string"},
   }});
-  const {restored, corpus, shared} = values, ordered = values["ordered-only"];
+  const {restored, corpus, shared} = values, ordered = values["ordered-only"], exact = values["byte-exact"];
   if (positionals.length !== 1 || (values["require-all"] && !corpus)) {
-    throw new Error("Usage: node check-library.js [--ordered-only] [--restored] " +
+    throw new Error("Usage: node check-library.js [--ordered-only] [--byte-exact | --restored] " +
       "[--corpus DIR [--require-all]] [--shared DIR] <library-directory | replay-bundle.json>");
   }
+  if (exact && restored) throw new Error("--byte-exact checks raw FXC and cannot be combined with --restored");
   const summary = {snapshots: 0, exact: 0, program: 0, proved: 0, conditional: 0,
     unresolved: 0, translations: 0, instructions: 0, obligations: 0, open: 0};
   if (restored) Object.assign(summary, {restored: 0, reorderedInstructions: 0, splits: 0});
@@ -222,6 +223,14 @@ async function main(args) {
     ++summary.snapshots;
     try {
       const result = restored ? await checkRestoredSnapshot(data) : await checkShaderSnapshot(data);
+      if (exact) {
+        // checkShaderSnapshot recomputes both comparisons from the captured binaries.
+        if (!result.checkedBytes) throw new Error("--byte-exact found different FXC program bytes");
+        if (!data.packing?.fxc) throw new Error("--byte-exact requires a packed FXC capture");
+        if (!data.packing.fxc.record.packed_matches_original) {
+          throw new Error("--byte-exact found different DXBC after cache packing");
+        }
+      }
       for (const [key, entry] of Object.entries(data.packing || {})) {
         const name = key === "fxc" ? "packed" : "restoredPacked";
         summary[name] = (summary[name] || 0) + 1;

@@ -523,6 +523,51 @@ def test_reject_stale_dx_and_invalid_selections(demo, tmp_path):
     assert not directory.exists()
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="requires the portable checker")
+def test_offline_byte_identity_checks_the_actual_packed_container(demo, tmp_path):
+    row = json.loads((demo / "manifest.json").read_bytes())["shaders"][0]
+    row.update(
+        bundle_index=0, shader_key="0x000000000000000a", stage_value=2,
+        descriptor="demo:shade  PIXEL_SHADER", resource_id_indices=[],
+    )
+    manifest = {"shaders": [row], "jobs": [], "resource_ids": [], "summary": {"shader_cache_version": 1}}
+    compiler = D3DCompiler()
+    path = demo / row["dxbc_path"]
+    raw = path.read_bytes()
+    bundle = compiler.compress([raw])
+    packed, = compiler.extract(bundle, 1)
+    assert packed != raw and parse(packed).program == parse(raw).program
+    path.write_bytes(packed)
+    row["dxbc_sha256"] = hashlib.sha256(packed).hexdigest()
+    (demo / "manifest.json").write_text(json.dumps(manifest))
+    cache = tmp_path / "packed.sbc"
+    cache.write_bytes(serialize_cache(serialize_payload(manifest, bundle)))
+    view = tmp_path / "viewer"
+    export_library(demo, view, viewer=True, jobs=1, original_cache=cache, rebuilt_cache=cache, require_all=True)
+    command = ["node", view / "_reader/check-library.js", "--byte-exact", "--corpus", demo, "--require-all"]
+    good = subprocess.run([*command, view], check=True, capture_output=True)
+    report = json.loads(good.stdout)
+    assert report["program"] == report["packedExact"] == report["matchedCorpus"] == 1
+    assert report["exact"] == report["translations"] == 0
+    script, = (view / "_reader/diff").glob("*.js")
+    data = json.loads(gzip.decompress(base64.b64decode(json.loads(script.read_text()[15:-3])["gzip"])))
+    saved = tmp_path / "snapshot.json"
+    capture = data["packing"]["fxc"]
+    # A legitimate capture from the other packing order still has identical program bytes.
+    capture.pop("binary")
+    capture["record"].update(
+        packed_exact=True, packed_matches_original=False,
+        packed_dxbc_sha256=hashlib.sha256(raw).hexdigest(),
+    )
+    saved.write_text(json.dumps(data))
+    mismatch = subprocess.run([*command, saved], capture_output=True)
+    assert mismatch.returncode == 2 and b"different DXBC after cache packing" in mismatch.stderr
+    del data["packing"]
+    saved.write_text(json.dumps(data))
+    missing = subprocess.run([*command, saved], capture_output=True)
+    assert missing.returncode == 2 and b"requires a packed FXC capture" in missing.stderr
+
+
 def test_proof_and_replay_bind_to_both_cache_images_and_all_dispatch_metadata(demo, tmp_path):
     dest = tmp_path / "evidence"
     original, rebuilt = tmp_path / "before.sbc", tmp_path / "after.sbc"
@@ -576,6 +621,10 @@ def test_proof_and_replay_bind_to_both_cache_images_and_all_dispatch_metadata(de
     assert replay(saved, jobs=1)["summary"]["unresolved"] == 0
     if shutil.which("node"):
         command = ["node", view / "_reader/check-library.js"]
+        different = subprocess.run([*command, "--byte-exact", saved], capture_output=True)
+        assert different.returncode == 2 and b"different FXC program bytes" in different.stderr
+        conflict = subprocess.run([*command, "--byte-exact", "--restored", view], capture_output=True)
+        assert conflict.returncode == 1 and b"cannot be combined" in conflict.stderr
         if has_writer:
             command.append("--restored")
         portable = subprocess.run([*command, view], check=True, capture_output=True)
