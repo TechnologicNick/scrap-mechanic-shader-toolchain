@@ -228,7 +228,12 @@ The key idea is [congruence](https://www.cs.upc.edu/~roberto/papers/IC06.pdf).
 Equal terms receive a common ID. Applying the same operation to the same
 ordered input IDs gives equal results. Simple word and Boolean identities
 also account for branches. For example, `if p then x else (if p then y else z)`
-equals `if p then x else z`. [Tests](../tests/test_reader_proofs.py) prove
+equals `if p then x else z`. In `SlantUv`, FXC groups two side faces under
+one guard. The checker rewrites `(p || q) ? (p ? a : b) : c` to
+`p ? a : (q ? b : c)`. Where both faces use the same value it combines
+the guards. These rules preserve priority even for overlapping predicates
+and cover every face index, including the default case.
+[Tests](../tests/test_reader_proofs.py) prove
 the rewrite identities with Z3 on arbitrary words and include negative cases.
 When every goal has identical IDs on both sides, the disjunction of
 inequalities must be false. An open goal means this limited procedure

@@ -115,6 +115,41 @@ for (const bad of [
 """)
 
 
+def test_grouped_guards_preserve_priority_even_when_both_hold():
+    # Keep the three result words independent of both predicates. This
+    # covers the two components of SlantUv without assuming a face range.
+    def cases(pairs):
+        declarations = "".join(f"(declare-const ${name} W)\n" for name in "abc")
+        return query(pairs).replace(HEADER, HEADER + declarations)
+
+    def choose(first, second, a, b):
+        return f"(ite {first} {a} (ite {second} {b} $c))"
+
+    good, bad = [], []
+    for p, q in (("p1", "p2"), ("p2", "p1")):
+        separate = choose(p, q, "$a", "$b")
+        grouped = f"(ite (or p1 p2) (ite {p} $a $b) $c)"
+        shared = "(ite (or p1 p2) $a $c)"
+        good.extend([(grouped, separate), (shared, choose(p, q, "$a", "$a"))])
+        bad.extend([
+            (grouped, choose(q, p, "$b", "$a")),
+            (grouped, shared),
+            (grouped.replace("or ", "and "), separate),
+            (grouped.replace("$c", "$a"), separate),
+        ])
+    for pair in good + bad:
+        solver = z3.Solver()
+        solver.from_string(cases([pair]))
+        assert solver.check() == (z3.unsat if pair in good else z3.sat)
+    node([cases(good), cases(bad)], """
+const result = checkShaderQuery(data[0]);
+assert.equal(result.rules.get("Guarded cases"), 2);
+assert.equal(result.rules.get("Shared case result"), 2);
+assert.ok(result.goals.every(g => g.proved));
+assert.ok(checkShaderQuery(data[1]).goals.every(g => !g.proved));
+""")
+
+
 def test_all_permutations_require_the_explicit_assumption():
     queries = {}
     for op in ("add", "mul", "max", "min", "mad", "mad_mp1111", "dp2", "dp3", "dp4"):

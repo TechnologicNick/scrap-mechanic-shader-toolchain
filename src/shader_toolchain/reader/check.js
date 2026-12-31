@@ -34,6 +34,18 @@ function checkShaderQuery(query, disabled = new Set(), inspect = null) {
     }
     if (yes.op === "ite" && yes.args[0] === test) yes = rule("Repeat true branch", yes.args[1]);
     if (no.op === "ite" && no.args[0] === test) no = rule("Repeat false branch", no.args[2]);
+    // FXC can guard two cases together, then choose the value for each lane.
+    // Keep the inner test first, even when both cases can be true. Use
+    // intern directly so these local rewrites never expand an OR tree.
+    if (test.op === "or" && yes.op === "ite" && test.args.includes(yes.args[0])) {
+      const [first, a, b] = yes.args;
+      const other = test.args[first === test.args[0] ? 1 : 0];
+      return rule("Guarded cases", intern("ite", [first, a, intern("ite", [other, b, no])]));
+    }
+    if (no.op === "ite" && no.args[1] === yes) {
+      const either = apply("or", [test, no.args[0]]);
+      return rule("Shared case result", intern("ite", [either, yes, no.args[2]]));
+    }
     if (no === zero && yes.op === "ite" && yes.args[1] === ones && yes.args[2] === zero) {
       return rule("Nested mask", select(apply("and", [test, yes.args[0]]), ones, zero));
     }
